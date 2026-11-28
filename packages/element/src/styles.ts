@@ -68,6 +68,10 @@ export const styles = `
   .node-card:focus-visible { box-shadow:inset 0 0 0 2px Highlight }
   .port { position:absolute; width:7px; height:7px; transform:translate(-50%,-50%); border:1px solid CanvasText; background:Canvas; border-radius:50% }
   .port.input { left:0 } .port.output { left:100% }
+  .port-count { position:absolute; left:calc(100% + 7px); transform:translateY(-50%); padding:0 4px; border-radius:4px;
+    font-size:10px; line-height:15px; white-space:nowrap; pointer-events:none; background:Canvas; color:CanvasText;
+    border:1px solid #358360 }
+  .port-count[data-count="0"] { border-color:color-mix(in srgb, CanvasText 25%, Canvas); color:color-mix(in srgb, CanvasText 60%, Canvas) }
   .marquee { position:absolute; box-sizing:border-box; border:1px solid #518fe4; background:#518fe425; pointer-events:none }
   .view-controls { display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:4px 8px; background:Canvas;
     border-top:1px solid color-mix(in srgb, CanvasText 14%, Canvas) }

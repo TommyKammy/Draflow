@@ -2,6 +2,7 @@ import type { Translate } from '../locale.js';
 import { getVisibleParameters, isParameterVisible, resolveNodeSettings, type ExecutionEngine, type NodeRegistry, type NodeSettings,
   type ParamSchema, type ParamValue, type Item, type TaskData, type WorkflowNode } from '@draflow/core';
 import { choice, dataPanel, entries } from './data.js';
+import { portLabels } from '../ports.js';
 import { fieldPath, type Mapping } from './mapping.js';
 import { button, renderFields } from './fields.js';
 
@@ -349,14 +350,14 @@ export function nodeDetails(actions: Actions, t: Translate) {
     inputPanel.set(currentTask?.input);
     const output = actions.hasOutput(id) ? currentTask?.output : undefined;
     const pinned = actions.pinned(id);
-    outputPanel.set(output ?? (pinned !== undefined ? { main: [pinned] } : undefined));
+    const type = actions.registry.get(draft.type, draft.typeVersion);
+    const ports = type?.ports.outputs ?? [];
+    outputPanel.set(output ?? (pinned !== undefined ? { main: [pinned] } : undefined), portLabels(ports));
     if (mappingTask !== currentTask || !actions.canEdit()) {
       mappingTask = currentTask;
       renderMapping();
     }
     pinControls.replaceChildren();
-    const type = actions.registry.get(draft.type, draft.typeVersion);
-    const ports = type?.ports.outputs ?? [];
     const pinnable = ports.length === 1 && ports[0]?.type === 'main' && draft.settings?.onError !== 'errorOutput' &&
       (!output || (Object.keys(output).every(k => k === 'main') && (output.main?.length ?? 0) <= 1));
     const items = output?.main?.[0];

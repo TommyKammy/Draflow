@@ -2,6 +2,7 @@ import type { Translate } from '../locale.js';
 import type { JsonValue, PortData } from '@draflow/core';
 import { button } from './fields.js';
 import { fieldPath, type FieldPath } from './mapping.js';
+import { slotName } from '../ports.js';
 
 export function choice(name: string, options: [string, string][], value: string, change: (value: string) => void) {
   const el = document.createElement('select');
@@ -24,6 +25,7 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
   const heading = document.createElement('h3');
   heading.textContent = t(name);
   let data: PortData | undefined;
+  let labels: Record<string, (string | undefined)[]> = {};
   let mode = 'JSON', query = '', page = 0, item = 0, port = 'main', slot = 0;
   let explicitPort = false;
   const controls = document.createElement('div');
@@ -110,7 +112,7 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
     const current = slots.find(s => s.key === port && s.i === slot);
     const active = (explicitPort && current) || slots.find(s => s.length) || slots[0]!;
     port = active.key; slot = active.i; item = Math.min(item, Math.max(0, active.length - 1));
-    controls.append(choice(t(name + ' port'), slots.map((s, i) => [String(i), s.key + '[' + s.i + '] · ' + s.length]),
+    controls.append(choice(t(name + ' port'), slots.map((s, i) => [String(i), slotName(t, s.key, s.i, labels[s.key]?.[s.i]) + ' · ' + s.length]),
       String(slots.indexOf(active)), v => {
         const s = slots[Number(v)]!; port = s.key; slot = s.i; explicitPort = true; page = 0; pick(0);
       }));
@@ -125,7 +127,13 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
     }), search, count);
     renderBody();
   }
-  return { root, set(value?: PortData) { if (data !== value) { data = value; render(); } },
+  return { root,
+    /** `portLabels` names each slot, e.g. `True · main[0] · 1`. */
+    set(value?: PortData, names: Record<string, (string | undefined)[]> = {}) {
+      const renamed = JSON.stringify(names) !== JSON.stringify(labels);
+      labels = names;
+      if (data !== value || renamed) { data = value; render(); }
+    },
     reset() { data = undefined; controls.replaceChildren(); body.replaceChildren(); mode = 'JSON'; query = search.value = ''; page = item = slot = 0; port = 'main'; explicitPort = false; },
     selection() { return { port, slot, index: item, item: items()[item] }; },
   };

@@ -1,6 +1,8 @@
 import { groupsOf, type Group } from '../store/groups.js';
 import { groupBox, visibleBox, type Box } from './group-box.js';
-import type { Connection, NodePortRef, NodeRegistry, PortDef, Workflow, WorkflowNode } from '@draflow/core';
+import type { Connection, NodePortRef, NodeRegistry, PortData, PortDef, Workflow, WorkflowNode } from '@draflow/core';
+import { translator } from '../locale.js';
+import { itemCount, portSlots, slotName } from '../ports.js';
 
 export const cardWidth = 180;
 export const cardHeight = 72;
@@ -13,8 +15,11 @@ interface Card {
   inputs: PortDef[];
   outputs: PortDef[];
   badge: HTMLElement;
+  /** Per-output item counts, shown only for nodes with several outputs (e.g. If True/False). */
+  tallies: HTMLElement[];
   state?: State;
   count?: number;
+  output?: PortData;
 }
 
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -125,6 +130,7 @@ export class CanvasScene {
       const badge = document.createElement('span');
       badge.className = 'node-state';
       element.replaceChildren(title, kind, badge);
+      const tallies: HTMLElement[] = [];
       for (const [side, ports] of [['input', inputs], ['output', outputs]] as const) {
         const indices = new Map<string, number>();
         ports.forEach((port, slot) => {
@@ -137,10 +143,20 @@ export class CanvasScene {
           dot.dataset.index = String(index);
           dot.title = port.label ?? port.type;
           element.append(dot);
+          if (side === 'output' && ports.length > 1) {
+            const tally = document.createElement('span');
+            tally.className = 'port-count';
+            tally.style.top = dot.style.top;
+            tally.dataset.port = port.type;
+            tally.dataset.index = String(index);
+            tally.hidden = true;
+            tallies.push(tally);
+            element.append(tally);
+          }
         });
       }
       if (!element.parentNode) this.world.append(element);
-      this.cards.set(node.id, { ...previous, element, node, inputs, outputs, badge });
+      this.cards.set(node.id, { ...previous, element, node, inputs, outputs, badge, tallies });
     }
     for (const id of oldCards) {
       this.cards.get(id)?.element.remove();
@@ -242,16 +258,19 @@ export class CanvasScene {
     for (const card of this.cards.values()) {
       delete card.state;
       delete card.count;
+      delete card.output;
       this.#label(card);
     }
   }
 
-  mark(id: string, state: State, count?: number) {
+  mark(id: string, state: State, count?: number, output?: PortData) {
     const card = this.cards.get(id);
     if (!card) return;
     card.state = state;
     if (count === undefined) delete card.count;
     else card.count = count;
+    if (output === undefined) delete card.output;
+    else card.output = output;
     this.#label(card);
   }
 
@@ -265,5 +284,15 @@ export class CanvasScene {
     if (card.count !== undefined) parts.push(this.#locale === 'ja' ? card.count + '件' : String(card.count) + (card.count === 1 ? ' item' : ' items'));
     card.badge.textContent = parts.join(' · ');
     card.element.dataset.state = card.state ?? '';
+    const t = translator(this.#locale);
+    const slots = portSlots(card.outputs);
+    card.tallies.forEach((tally, i) => {
+      const slot = slots[i];
+      tally.hidden = !card.output || !slot;
+      if (tally.hidden || !slot) return;
+      const count = itemCount(card.output, slot.key, slot.index);
+      tally.dataset.count = String(count);
+      tally.textContent = (slot.port.label ? t(slot.port.label) : slotName(t, slot.key, slot.index)) + ' ' + count;
+    });
   }
 }
