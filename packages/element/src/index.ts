@@ -9,6 +9,7 @@ import {
   type RunData, type TaskData, type RunHandle, type RunOptions, type RunResult, type Workflow,
 } from '@draflow/core';
 import { translator } from './locale.js';
+import { itemCount, portSlots, slotName } from './ports.js';
 import { connectionDialog } from './connect.js';
 import { executionLog } from './execution-log.js';
 import { nodeDetails } from './details/view.js';
@@ -60,7 +61,8 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   let subscriptions: (() => void)[] = [];
   let labels = messages[options.locale ?? 'en'];
   let readonly = options.readonly ?? false;
-  let summary: { node?: string; count: number } | undefined;
+  // `ports` breaks a multi-output node's result down by branch, e.g. If → True 0 · False 1.
+  let summary: { node?: string; count: number; ports?: { key: string; index: number; label?: string; repeated?: boolean; count: number }[] } | undefined;
   let failure: string | undefined;
 
   const style = document.createElement('style');
@@ -335,7 +337,8 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   function refresh() {
     outputTitle.textContent = labels.output;
     status.textContent = active ? labels.running : failure ?? (summary
-      ? [summary.node, labels.count(summary.count)].filter(Boolean).join(' · ')
+      ? [summary.node, ...(summary.ports?.map(p => portName(p) + ' ' + labels.count(p.count)) ?? [labels.count(summary.count)])]
+        .filter(Boolean).join(' · ')
       : labels.empty);
     updateButton();
     archive?.updateCopy();
@@ -397,8 +400,23 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     );
     const items = last?.output?.main?.flatMap(port => port ?? []) ?? [];
     const node = workflow.nodes.find(entry => entry.id === last?.nodeId);
-    summary = { count: items.length, ...(node ? { node: node.name } : {}) };
-    output.textContent = JSON.stringify(items.map(item => item.json), null, 2);
+    const declared = node && registry.get(node.type, node.typeVersion)?.ports.outputs;
+    const slots = declared && declared.length > 1 ? portSlots(declared) : undefined;
+    // Labels need not be unique, so a repeated label keeps its slot (`Result · main[1]`) to stay distinct.
+    const repeated = (label?: string) => !!label && (slots?.filter(s => s.port.label === label).length ?? 0) > 1;
+    const ports = slots?.map(({ port, key, index }) => ({
+      key, index, count: itemCount(last?.output, key, index),
+      ...(port.label ? { label: port.label } : {}), ...(repeated(port.label) ? { repeated: true } : {}),
+    }));
+    summary = { count: items.length, ...(node ? { node: node.name } : {}), ...(ports ? { ports } : {}) };
+    output.textContent = JSON.stringify(ports
+      ? Object.fromEntries(ports.map(p => [portName(p), (last?.output?.[p.key]?.[p.index] ?? []).map(item => item.json)]))
+      : items.map(item => item.json), null, 2);
+  }
+
+  function portName(port: { key: string; index: number; label?: string; repeated?: boolean }) {
+    const t = translator(locale());
+    return port.label && !port.repeated ? t(port.label) : slotName(t, port.key, port.index, port.label);
   }
 
   function clearExecution() {
@@ -479,7 +497,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
         const count = Object.values(detail.task.output ?? {}).reduce(
           (total, ports) => total + ports.reduce((sum, items) => sum + (items?.length ?? 0), 0), 0,
         );
-        if (detail.task.status !== 'waiting') canvas.scene.mark(detail.nodeId, detail.task.status, count);
+        if (detail.task.status !== 'waiting') canvas.scene.mark(detail.nodeId, detail.task.status, count, detail.task.output);
         publish({ type: 'node:finish', detail });
       }),
       handle.on('run:finish', detail => {
