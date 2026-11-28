@@ -62,7 +62,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   let labels = messages[options.locale ?? 'en'];
   let readonly = options.readonly ?? false;
   // `ports` breaks a multi-output node's result down by branch, e.g. If → True 0 · False 1.
-  let summary: { node?: string; count: number; ports?: { key: string; index: number; label?: string; count: number }[] } | undefined;
+  let summary: { node?: string; count: number; ports?: { key: string; index: number; label?: string; repeated?: boolean; count: number }[] } | undefined;
   let failure: string | undefined;
 
   const style = document.createElement('style');
@@ -402,8 +402,11 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     const node = workflow.nodes.find(entry => entry.id === last?.nodeId);
     const declared = node && registry.get(node.type, node.typeVersion)?.ports.outputs;
     const slots = declared && declared.length > 1 ? portSlots(declared) : undefined;
+    // Labels need not be unique, so a repeated label keeps its slot (`Result · main[1]`) to stay distinct.
+    const repeated = (label?: string) => !!label && (slots?.filter(s => s.port.label === label).length ?? 0) > 1;
     const ports = slots?.map(({ port, key, index }) => ({
-      key, index, count: itemCount(last?.output, key, index), ...(port.label ? { label: port.label } : {}),
+      key, index, count: itemCount(last?.output, key, index),
+      ...(port.label ? { label: port.label } : {}), ...(repeated(port.label) ? { repeated: true } : {}),
     }));
     summary = { count: items.length, ...(node ? { node: node.name } : {}), ...(ports ? { ports } : {}) };
     output.textContent = JSON.stringify(ports
@@ -411,9 +414,9 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
       : items.map(item => item.json), null, 2);
   }
 
-  function portName(port: { key: string; index: number; label?: string }) {
+  function portName(port: { key: string; index: number; label?: string; repeated?: boolean }) {
     const t = translator(locale());
-    return port.label ? t(port.label) : slotName(t, port.key, port.index);
+    return port.label && !port.repeated ? t(port.label) : slotName(t, port.key, port.index, port.label);
   }
 
   function clearExecution() {

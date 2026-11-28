@@ -50,3 +50,30 @@ test('shows which If branch each run took on the canvas and in the output summar
   await expect(outputPort.locator('option')).toHaveText(['True · main[0] · 0', 'False · main[1] · 1']);
   await expect(outputPort).toHaveValue('1');
 });
+
+test('keeps every output slot when a custom node repeats a port label', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Manual → Set' })).toBeVisible();
+  await page.evaluate(() => {
+    const editor = document.querySelector('draflow-editor')!;
+    editor.nodeTypes = [...editor.nodeTypes!, {
+      type: 'test.split', version: 1, meta: { label: 'Split', category: 'flow' }, parameters: [],
+      ports: { inputs: [{ type: 'main' }], outputs: [{ type: 'main', label: 'Result' }, { type: 'main', label: 'Result' }] },
+      async execute() { return { main: [[{ json: { side: 'left' } }], [{ json: { side: 'right' } }]] }; },
+    }];
+    const sample = editor.workflow!;
+    const [manual, set] = sample.nodes;
+    editor.workflow = {
+      ...sample,
+      nodes: [manual!, { ...set!, id: 'split', name: 'Split', type: 'test.split', typeVersion: 1, parameters: {} }],
+      connections: [{ id: 'm-split', from: { node: manual!.id, port: 'main', index: 0 }, to: { node: 'split', port: 'main', index: 0 } }],
+    };
+  });
+  await page.getByRole('button', { name: '実行', exact: true }).click();
+  const editor = page.locator('draflow-editor');
+  await expect(editor.getByRole('status').filter({ hasText: /^Split · / }))
+    .toHaveText('Split · Result · main[0] 1件 · Result · main[1] 1件');
+  const json = editor.locator('pre').filter({ hasText: 'Result · main[1]' });
+  await expect(json).toContainText('"left"');
+  await expect(json).toContainText('"right"');
+});
