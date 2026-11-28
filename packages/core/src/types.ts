@@ -124,8 +124,24 @@ export interface TaskData {
   input?: PortData;
   output?: PortData;
   error?: SerializedError;
-  hints?: string[];
+  /** Explanations the node recorded while running, e.g. how each If condition evaluated. */
+  hints?: TaskHint[];
   source?: Array<SourceRef | null>;
+}
+
+/** Most hints kept per task, so large inputs do not bloat run data. */
+export const MAX_TASK_HINTS = 50;
+
+/**
+ * Why a node produced its result. `code` lets an editor render a known kind
+ * (such as `condition`) in its own words; `message` is a plain English fallback.
+ */
+export interface TaskHint {
+  code: string;
+  message: string;
+  /** Zero-based index of the primary input item the hint is about. */
+  itemIndex?: number;
+  data?: JsonValue;
 }
 
 export type RunData = Record<string, TaskData[]>;

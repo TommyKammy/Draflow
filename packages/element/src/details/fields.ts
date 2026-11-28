@@ -210,6 +210,7 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     });
     function read() {
       delete preview.dataset.type;
+      delete preview.dataset.hint;
       text.setCustomValidity('');
       text.removeAttribute('aria-invalid');
       try {
@@ -222,7 +223,7 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
           if (issue) throw new Error(issue.message);
           updatePreview(source);
         } else if (field.type === 'json') next = source ? JSON.parse(source) as JsonValue : undefined;
-        if (!source.startsWith('=')) preview.textContent = '';
+        if (!source.startsWith('=')) literalNote(source);
         if (text.validity.valid) write(next, false, text);
         else text.setAttribute('aria-invalid', 'true');
       } catch (error) {
@@ -232,6 +233,13 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
         preview.textContent = message;
       }
     }
+    function literalNote(source: string) {
+      const missing = !field.noExpression && looksLikeExpression(source);
+      preview.textContent = missing ? ctx.t(literalExpressionNote) : '';
+      if (missing) preview.dataset.hint = 'literal-expression';
+      else delete preview.dataset.hint;
+    }
+    if (!expressionValue && typeof value === 'string') literalNote(value);
     if (expressionValue) {
       const issue = ctx.expression.validate(value)[0];
       if (issue) { text.setCustomValidity(issue.message); text.setAttribute('aria-invalid', 'true'); }
@@ -246,4 +254,11 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     parent.append(preview);
     bindMapping(text);
   }
+}
+
+export const literalExpressionNote = 'This is used as plain text. Start with = to evaluate it as an expression.';
+
+/** Text such as `$json.color` or `Hi {{ $json.name }}` that was meant as an expression but lacks the leading `=`. */
+export function looksLikeExpression(source: string) {
+  return /^\s*(\$(json|input|node|vars|now|today|execution|workflow|itemIndex|runIndex)\b|\$\()/.test(source) || /\{\{[\s\S]*\}\}/.test(source);
 }

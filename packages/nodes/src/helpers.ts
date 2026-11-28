@@ -90,22 +90,75 @@ export function fixedValues(value: unknown): Array<Record<string, unknown>> {
   return [];
 }
 
+export interface ConditionTrace {
+  /** Resolved operands; omitted when the value was undefined. Long values are shortened. */
+  left?: JsonValue;
+  operator: FilterOperator;
+  right?: JsonValue;
+  passed: boolean;
+}
+
+export interface FilterTrace {
+  combinator: 'and' | 'or';
+  passed: boolean;
+  conditions: ConditionTrace[];
+}
+
+/** Operators that only read the left operand. */
+const unaryOperators = new Set<FilterOperator>(['isEmpty', 'isNotEmpty', 'isTrue', 'isFalse', 'exists', 'notExists']);
+
+/** Evaluates every condition (no short-circuit) and records the operands each one compared. */
+export function explainFilter(
+  filter: FilterValue | undefined,
+  loose: boolean,
+  resolve: (value: unknown) => unknown = (value) => value,
+): FilterTrace {
+  const combinator = filter?.combinator === 'or' ? 'or' : 'and';
+  const conditions = (filter?.conditions ?? []).map((condition): ConditionTrace => {
+    const left = resolve(condition.left);
+    const right = resolve(condition.right === undefined ? '' : condition.right);
+    const passed = matchCondition(condition, left, right, loose);
+    const leftValue = snapshot(left), rightValue = snapshot(right);
+    return {
+      ...(leftValue === undefined ? {} : { left: leftValue }),
+      operator: condition.operator,
+      ...(rightValue === undefined || unaryOperators.has(condition.operator) ? {} : { right: rightValue }),
+      passed,
+    };
+  });
+  const results = conditions.map((condition) => condition.passed);
+  const passed = results.length === 0 || (combinator === 'or' ? results.some(Boolean) : results.every(Boolean));
+  return { combinator, passed, conditions };
+}
+
 export function evaluateFilter(
   filter: FilterValue | undefined,
   loose: boolean,
   resolve: (value: unknown) => unknown = (value) => value,
 ): boolean {
-  if (filter === undefined) return true;
-  const conditions = filter.conditions ?? [];
-  if (conditions.length === 0) return true;
+  return explainFilter(filter, loose, resolve).passed;
+}
 
-  const results = conditions.map((condition) => {
-    const left = resolve(condition.left);
-    const right = resolve(condition.right === undefined ? '' : condition.right);
-    return matchCondition(condition, left, right, loose);
-  });
+/** `Item 2: "blue" equals "green" → false` — the English fallback for a condition hint. */
+export function describeFilter(trace: FilterTrace, itemIndex: number): string {
+  const parts = trace.conditions.map((c) =>
+    [show(c.left), c.operator, ...(unaryOperators.has(c.operator) ? [] : [show(c.right)])].join(' ') + ' → ' + c.passed);
+  return 'Item ' + (itemIndex + 1) + ': ' + (parts.length ? parts.join(trace.combinator === 'or' ? ' or ' : ' and ') : 'no conditions')
+    + (parts.length > 1 || !parts.length ? ' → ' + trace.passed : '');
+}
 
-  return filter.combinator === 'or' ? results.some(Boolean) : results.every(Boolean);
+function show(value: JsonValue | undefined) {
+  return value === undefined ? 'undefined' : JSON.stringify(value);
+}
+
+/** A JSON-safe copy of an operand, shortened so hints stay small. */
+function snapshot(value: unknown): JsonValue | undefined {
+  if (value === undefined) return undefined;
+  let text: string | undefined;
+  try { text = JSON.stringify(value); } catch { return String(value); }
+  if (text === undefined) return String(value);
+  if (text.length <= 200) return JSON.parse(text) as JsonValue;
+  return text.slice(0, 199) + '…';
 }
 
 function matchCondition(

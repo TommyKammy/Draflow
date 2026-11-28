@@ -5,6 +5,7 @@ import {
   createConnection,
   createNode,
   createWorkflow,
+  MAX_TASK_HINTS,
   type Connection,
   type NodeType,
   type Workflow,
@@ -269,6 +270,67 @@ describe('standard nodes', () => {
     const result = await run(wf, seed({}));
     expect(result.status).toBe('error');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('explains each If and Filter decision with per-condition hints', async () => {
+    const conditions = {
+      combinator: 'or',
+      conditions: [
+        { left: '$json.color', operator: 'equals', right: 'green' },
+        { left: '={{ $json.color }}', operator: 'equals', right: 'green' },
+        { left: '={{ $json.missing }}', operator: 'exists' },
+      ],
+    };
+    const wf = workflow(
+      [
+        node('m', 'draflow.manualTrigger', 'Manual', 0),
+        node('if', 'draflow.if', 'If', 200, { conditions }),
+        node('filter', 'draflow.filter', 'Filter', 200, { conditions }),
+      ],
+      [connect('m', 'if'), connect('m', 'filter')],
+    );
+    const result = await run(wf, seed({ color: 'green' }, { color: 'blue' }));
+    expect(result.status).toBe('success');
+    const [green, blue] = result.runData.if![0]!.hints!;
+    expect(green).toMatchObject({
+      code: 'condition',
+      itemIndex: 0,
+      data: {
+        combinator: 'or', passed: true, branch: 'True',
+        conditions: [
+          { left: '$json.color', operator: 'equals', right: 'green', passed: false },
+          { left: 'green', operator: 'equals', right: 'green', passed: true },
+          { operator: 'exists', passed: false },
+        ],
+      },
+    });
+    expect(blue!.message).toBe(
+      'Item 2: "$json.color" equals "green" → false or "blue" equals "green" → false or undefined exists → false → false (False)',
+    );
+    expect(result.runData.filter![0]!.hints!.map((hint) => (hint.data as { branch: string }).branch)).toEqual(['Kept', 'Discarded']);
+  });
+
+  it('caps hints per task and keeps only the final attempt of a retry', async () => {
+    let attempts = 0;
+    const noisy: NodeType = {
+      type: 'test.noisy', version: 1, meta: { label: 'Noisy', category: 'core' }, parameters: [],
+      ports: { inputs: [{ type: 'main' }], outputs: [{ type: 'main' }] },
+      execute(ctx) {
+        attempts += 1;
+        for (let i = 0; i < 80; i += 1) ctx.hint({ code: 'note', message: 'attempt ' + attempts + ' #' + i });
+        if (attempts === 1) throw new Error('retry me');
+        return ctx.items.slice();
+      },
+    };
+    const engine = new ExecutionEngine({ registry: new NodeRegistry().registerAll([...standardNodes, noisy]) });
+    const wf = workflow(
+      [node('m', 'draflow.manualTrigger', 'Manual', 0), { ...node('n', 'test.noisy', 'Noisy', 200), settings: { retryOnFail: true, maxTries: 2, waitBetweenTries: 0 } }],
+      [connect('m', 'n')],
+    );
+    const result = await engine.run(wf, seed({})).done;
+    const hints = result.runData.n![0]!.hints!;
+    expect(hints).toHaveLength(MAX_TASK_HINTS);
+    expect(hints.every((hint) => hint.message.startsWith('attempt 2 '))).toBe(true);
   });
 
   it('routes items through If branches', async () => {

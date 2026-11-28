@@ -1,5 +1,5 @@
-import type { FilterValue, Item, NodeType } from '@draflow/core';
-import { evaluateFilter, pairing } from './helpers.js';
+import type { FilterValue, Item, JsonValue, NodeType } from '@draflow/core';
+import { describeFilter, explainFilter, pairing } from './helpers.js';
 
 export const ifNode: NodeType = {
   type: 'draflow.if',
@@ -44,7 +44,10 @@ export const ifNode: NodeType = {
         conditions: [],
       });
       const loose = itemCtx.param<boolean>('looseTypeValidation', false);
-      const match = evaluateFilter(filter, loose);
+      const trace = explainFilter(filter, loose);
+      const match = trace.passed;
+      ctx.hint({ code: 'condition', itemIndex: index, message: describeFilter(trace, index) + (match ? ' (True)' : ' (False)'),
+        data: { ...trace, branch: match ? 'True' : 'False' } as unknown as JsonValue });
       const target = match ? passed : failed;
       target.push({ ...input, pairedItem: pairing(input, index) });
     });

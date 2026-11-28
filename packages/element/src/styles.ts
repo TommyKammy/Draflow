@@ -115,6 +115,9 @@ export const styles = `
   .mapping-fields button:not([aria-pressed=true]) {color:CanvasText;background:Canvas;border:1px solid GrayText}
   .node-details:not([data-mapping]) .insert-mapping {display:none}
   .node-details small[data-type]::after {content:" · " attr(data-type);opacity:.7}
+  .node-details small[data-hint] { color:#9a5b00 }
+  .task-hints ol { margin:.25rem 0 .5rem; padding-left:1.25rem } .task-hints ul { margin:.15rem 0; padding-left:1rem }
+  .task-hints li[data-passed=false] { color:color-mix(in srgb, CanvasText 70%, Canvas) }
   .node-details nav { display:flex; gap:.35rem }
   .node-details nav button:not([aria-pressed=true]) { color:CanvasText; background:Canvas; border:1px solid GrayText }
   .node-details h3,.node-details h4 { margin:.5rem 0 }
