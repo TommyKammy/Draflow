@@ -6,7 +6,7 @@ import type { Translate } from './locale.js';
 
 export function connectionDialog(scene: CanvasScene, commit: (from: NodePortRef, to: NodePortRef) => void) {
   const dialog = document.createElement('dialog');
-  dialog.className = 'node-creator';
+  dialog.className = 'connect-dialog';
   const title = document.createElement('h2');
   title.id = 'connect-title';
   dialog.setAttribute('aria-labelledby', title.id);

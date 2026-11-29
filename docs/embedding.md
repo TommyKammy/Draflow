@@ -151,6 +151,62 @@ const editor = createWorkflowEditor(host, {
 const unmount = () => { editor.destroy(); host.remove(); };
 ```
 
+## 見た目をホストに合わせる
+
+エディタは Shadow DOM の中にあるため、ホストの CSS はそのままでは届かない。見た目は次の2つの方法で変更する。どちらも `<draflow-editor>` と `createWorkflowEditor` の両方で使える。
+
+**CSS 変数** をホスト要素に設定すると、エディタ全体とダイアログに反映される。未設定の変数は既定値のままになる。
+
+| 変数 | 既定値 | 用途 |
+| --- | --- | --- |
+| `--draflow-background` | `Canvas` | 背景色 |
+| `--draflow-text` | `CanvasText` | 文字色 |
+| `--draflow-accent` | `#1f6f50` | 「実行」などの主ボタン、選択中の表示 |
+| `--draflow-on-accent` | `#fff` | 主ボタンの文字色 |
+| `--draflow-success` / `--draflow-error` / `--draflow-warning` | `#1f7a4d` / `#c0392b` / `#b25e09` | 成功・エラー・待機中の表示 |
+| `--draflow-border` / `--draflow-border-strong` | 背景と文字色から算出 | 区切り線、入力欄やボタンの枠 |
+| `--draflow-muted` | 背景と文字色から算出 | 補足の文字 |
+| `--draflow-edge` | 背景と文字色から算出 | 接続線 |
+| `--draflow-selection` | `#518fe4` | 選択中の接続線と範囲選択 |
+| `--draflow-group` | `#708da5` | グループの枠 |
+| `--draflow-category-trigger` などのカテゴリ名 | カテゴリごとの色 | ノードのアイコンの色（`trigger`・`flow`・`transform`・`network`・`human`・`core`） |
+| `--draflow-font-family` / `--draflow-font-mono` | Inter とシステムフォント / 等幅のシステムフォント | 本文 / JSON や式 |
+| `--draflow-radius` | `12px` | エディタ外枠と大きなダイアログの角丸 |
+
+`--draflow-border`・`--draflow-muted`・`--draflow-edge` は、未設定なら `--draflow-background` と `--draflow-text` から算出される。そのため通常は背景と文字色だけを変えればよい。`theme="dark"` やシステムのダークモードでは既定値の `Canvas`・`CanvasText` が切り替わる。背景や文字色を自分で指定する場合は、ダーク用の値もホスト側で指定する。
+
+```css
+draflow-editor {
+  --draflow-accent: #6d28d9;
+  --draflow-font-family: "Noto Sans JP", sans-serif;
+  --draflow-radius: 6px;
+}
+draflow-editor[theme="dark"] {
+  --draflow-background: #17151f;
+  --draflow-text: #ece9f5;
+}
+```
+
+**`::part()`** を使うと、主な部品に任意の CSS を指定できる。部品名は互換性を保つ公開 API として扱う。
+
+| 部品名 | 対象 |
+| --- | --- |
+| `editor` | エディタ全体 |
+| `header` / `title` / `run-button` | ヘッダー / ワークフロー名 / 「実行」ボタン |
+| `canvas` / `toolbar` / `view-controls` / `add-node` / `node-actions` | キャンバス / 左上の編集ツール / 拡大縮小 / 「ノードを追加」/ 選択中ノードの操作バー |
+| `node` / `node-icon` | ノードのカード / そのアイコン（実行リプレイ内のカードも含む） |
+| `results` | 実行結果 |
+| `dialog` | すべてのダイアログ |
+| `node-details` / `node-creator` / `execution-history` / `command-palette` / `connect-dialog` / `note-dialog` / `group-dialog` | 各ダイアログ |
+
+```css
+draflow-editor::part(header) { background: #f3ead8; }
+draflow-editor::part(node) { border-radius: 4px; box-shadow: none; }
+draflow-editor::part(run-button) { border-radius: 999px; }
+```
+
+`::part()` は指定した要素そのものにだけ適用され、その内側の要素は選択できない。色やフォントのようにエディタ全体へ揃えたい設定は CSS 変数で指定する。
+
 ## 実行履歴を有効にする
 
 ホストが `ports.executions` にストアを渡すと「実行履歴」が表示される。デモはページ内だけで共有するメモリストアを使用する。ワークフローの自動保存とは個別に設定できる。
