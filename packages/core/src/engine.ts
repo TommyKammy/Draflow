@@ -921,7 +921,10 @@ export class ExecutionEngine {
     const context: NodeContext = {
       items,
       hint: (hint) => {
-        if (hints.length < MAX_TASK_HINTS) hints.push(cloneJson(hint as unknown as JsonValue) as unknown as TaskHint);
+        if (hints.length >= MAX_TASK_HINTS) return false;
+        const value = typeof hint === 'function' ? hint() : hint;
+        hints.push(cloneJson(value as unknown as JsonValue) as unknown as TaskHint);
+        return true;
       },
       callablePairing: (index) => {
         const start = workflow.nodes.find((n) => n.type === 'draflow.childInput' && !n.disabled);

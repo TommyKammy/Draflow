@@ -49,6 +49,7 @@ const japanese: Record<string, string> = {
   'Condition results': '条件の評価', '{n} more': 'ほか {n} 件', 'Only the first {n} items are explained.': '説明は最初の {n} 件のみ記録されます。',
   true: '真', false: '偽', Kept: '残す', Discarded: '除外',
   'This is used as plain text. Start with = to evaluate it as an expression.': 'この値は文字列のまま使われます。式として評価するには先頭に = を付けてください。',
+  'This is used as plain text. To evaluate it, write {expr}.': 'この値は文字列のまま使われます。式として評価するには {expr} と書いてください。',
 };
 export function translator(locale: Locale) {
   return (label: string) => locale === 'ja' && Object.hasOwn(japanese, label) ? japanese[label]! : label;

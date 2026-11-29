@@ -1,6 +1,6 @@
 import { isPlainObject, MAX_TASK_HINTS, type JsonValue, type TaskHint, type WorkflowNode } from '@draflow/core';
 import type { Translate } from '../locale.js';
-import { literalExpressionNote, looksLikeExpression } from './fields.js';
+import { literalExpression, literalExpressionMessage } from './fields.js';
 
 const shown = 20;
 
@@ -55,10 +55,12 @@ function condition(hint: TaskHint, node: WorkflowNode | undefined, t: Translate)
     row.textContent = [show(c.left, 'left' in c), t(operator), ...('right' in c ? [show(c.right, true)] : [])].join(' ')
       + ' → ' + t(c.passed === true ? 'true' : 'false');
     const source = raw?.[i];
-    if (source && [source.left, source.right].some(v => typeof v === 'string' && !v.startsWith('=') && looksLikeExpression(v))) {
+    for (const operand of [source?.left, source?.right]) {
+      const literal = typeof operand === 'string' ? literalExpression(operand) : undefined;
+      if (!literal) continue;
       const note = document.createElement('small');
       note.dataset.hint = 'literal-expression';
-      note.textContent = t(literalExpressionNote);
+      note.textContent = literalExpressionMessage(t, literal);
       row.append(document.createElement('br'), note);
     }
     rows.append(row);

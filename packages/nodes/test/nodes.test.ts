@@ -11,7 +11,7 @@ import {
   type Workflow,
   type WorkflowNode,
 } from '@draflow/core';
-import { standardNodes } from '../src/index.js';
+import { snapshot, standardNodes } from '../src/index.js';
 
 const registry = new NodeRegistry().registerAll(standardNodes);
 
@@ -310,8 +310,37 @@ describe('standard nodes', () => {
     expect(result.runData.filter![0]!.hints!.map((hint) => (hint.data as { branch: string }).branch)).toEqual(['Kept', 'Discarded']);
   });
 
+  it('keeps condition operands small without serializing large payloads', async () => {
+    const huge = 'x'.repeat(1024 * 1024);
+    const deep = { list: Array.from({ length: 50_000 }, (_, i) => ({ i })) };
+    expect(snapshot(huge)).toBe(JSON.stringify(huge.slice(0, 201)).slice(0, 199) + '…');
+    expect(String(snapshot(deep)).length).toBe(200);
+    expect(snapshot({ a: 1, skip: undefined, when: new Date(0) })).toEqual({ a: 1, when: '1970-01-01T00:00:00.000Z' });
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic.self = cyclic;
+    expect(snapshot(cyclic)).toEqual({ a: 1, self: '[Circular]' });
+
+    const items = Array.from({ length: 200 }, () => ({ body: huge }));
+    const wf = workflow(
+      [
+        node('m', 'draflow.manualTrigger', 'Manual', 0),
+        node('if', 'draflow.if', 'If', 200, {
+          conditions: { combinator: 'and', conditions: [{ left: '={{ $json.body }}', operator: 'exists' }] },
+        }),
+      ],
+      [connect('m', 'if')],
+    );
+    const result = await run(wf, seed(...items));
+    const task = result.runData.if![0]!;
+    expect(task.output!.main![0]).toHaveLength(200);
+    expect(task.hints).toHaveLength(MAX_TASK_HINTS);
+    expect(JSON.stringify(task.hints![0]!.data).length).toBeLessThan(400);
+  });
+
   it('caps hints per task and keeps only the final attempt of a retry', async () => {
     let attempts = 0;
+    let built = 0;
+    const recorded: boolean[] = [];
     const noisy: NodeType = {
       type: 'test.noisy', version: 1, meta: { label: 'Noisy', category: 'core' }, parameters: [],
       ports: { inputs: [{ type: 'main' }], outputs: [{ type: 'main' }] },
@@ -319,6 +348,8 @@ describe('standard nodes', () => {
         attempts += 1;
         for (let i = 0; i < 80; i += 1) ctx.hint({ code: 'note', message: 'attempt ' + attempts + ' #' + i });
         if (attempts === 1) throw new Error('retry me');
+        // Past the limit, a lazy hint is neither built nor recorded.
+        for (let i = 0; i < 3; i += 1) recorded.push(ctx.hint(() => { built += 1; return { code: 'note', message: 'lazy' }; }));
         return ctx.items.slice();
       },
     };
@@ -331,6 +362,8 @@ describe('standard nodes', () => {
     const hints = result.runData.n![0]!.hints!;
     expect(hints).toHaveLength(MAX_TASK_HINTS);
     expect(hints.every((hint) => hint.message.startsWith('attempt 2 '))).toBe(true);
+    expect(recorded).toEqual([false, false, false]);
+    expect(built).toBe(0);
   });
 
   it('routes items through If branches', async () => {

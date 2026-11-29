@@ -22,7 +22,7 @@ test('explains why If took a branch and flags text that looks like an expression
       ],
     };
   });
-  const literal = 'この値は文字列のまま使われます。式として評価するには先頭に = を付けてください。';
+  const literal = 'この値は文字列のまま使われます。式として評価するには ={{ $json.color }} と書いてください。';
   const card = page.locator('.node-card[data-node-id="if"]');
   const dialog = page.getByRole('dialog');
   const reasons = dialog.locator('.task-hints');
@@ -39,6 +39,10 @@ test('explains why If took a branch and flags text that looks like an expression
   const row = reasons.locator('li[data-passed]');
   await expect(row).toContainText('"$json.color" 等しい "blue" → 偽');
   await expect(row.locator('small[data-hint=literal-expression]')).toHaveText(literal);
+
+  // Adding only "=" still leaves literal text, so the full syntax is still suggested.
+  await left.fill('=$json.color');
+  await expect(dialog.locator('small[data-hint=literal-expression]').first()).toHaveText(literal);
 
   // Fixing the operand clears the warning, and the rerun explains the True branch with the resolved value.
   await left.fill('={{ $json.color }}');
