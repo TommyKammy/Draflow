@@ -261,12 +261,20 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   outputArea.append(outputTitle, status, output);
   results.append(log.panel, outputArea);
   shell.append(palette.dialog, header, stage, results, groupForm.dialog, sticky.dialog, wiring.dialog, creator.dialog, details.dialog);
+  // Public `::part()` names. Keep these stable: hosts style the editor through them.
+  const parts: [Element, string][] = [[shell, 'editor'], [header, 'header'], [title, 'title'], [button, 'run-button'],
+    [stage, 'canvas'], [tools, 'toolbar'], [add, 'add-node'], [nodeBar, 'node-actions'], [results, 'results'],
+    [canvas.panel.querySelector('.view-controls')!, 'view-controls'],
+    [palette.dialog, 'dialog command-palette'], [groupForm.dialog, 'dialog group-dialog'], [sticky.dialog, 'dialog note-dialog'],
+    [wiring.dialog, 'dialog connect-dialog'], [creator.dialog, 'dialog node-creator']];
+  for (const [element, name] of parts) element.setAttribute('part', name);
   const executions = options.ports?.executions;
   const archive = executions && executionHistory(executions, () => workflow, () => !readonly, translator(locale()), registry, canEdit, copyReplay);
   if (archive) {
     header.insertBefore(archive.button, button);
     header.after(archive.warning);
     shell.append(archive.dialog);
+    archive.dialog.setAttribute('part', 'dialog execution-history');
   }
   root.append(style, shell);
 

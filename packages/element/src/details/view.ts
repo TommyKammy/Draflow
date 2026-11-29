@@ -46,6 +46,7 @@ const settings: ParamSchema[] = [
 export function nodeDetails(actions: Actions, t: Translate) {
   const dialog = document.createElement('dialog');
   dialog.className = 'node-details';
+  dialog.setAttribute('part', 'dialog node-details');
   dialog.setAttribute('aria-labelledby', 'details-title');
   const title = document.createElement('h2');
   title.id = 'details-title';

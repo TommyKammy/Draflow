@@ -123,6 +123,7 @@ export class CanvasScene {
       element.hidden = hidden;
       element.type = 'button';
       element.className = 'node-card';
+      element.setAttribute('part', 'node');
       element.dataset.nodeId = node.id;
       element.style.left = node.position.x + 'px';
       element.style.top = node.position.y + 'px';
@@ -130,6 +131,7 @@ export class CanvasScene {
       element.dataset.category = type?.meta.category ?? 'unknown';
       const tile = document.createElement('span');
       tile.className = 'node-icon';
+      tile.setAttribute('part', 'node-icon');
       tile.append(nodeIcon(type?.meta.icon, type?.meta.category ?? ''));
       const title = document.createElement('strong');
       title.textContent = node.name;
