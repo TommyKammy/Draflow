@@ -12,6 +12,8 @@
  *    - type-check and bundle the embedding guide's custom element and vanilla
  *      snippets from that project, with no aliases or source conditions;
  *    - run a headless Manual → Set → If workflow in Node.
+ * 4. Install @draflow/rules alone into a second empty project, use it from Node,
+ *    and bundle it for browsers from its dist files only.
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +24,7 @@ import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const packages = ['core', 'nodes', 'element', 'runtime', 'storage'];
+const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules'];
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
@@ -142,6 +144,40 @@ console.log('headless: Manual → Set → If routed 1 item to True');
     sizes.push(`${entry.replace('.ts', '')} ${(gzipSync(result.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
   }
   console.log(run('node', ['headless.mjs'], host).trim());
+
+  // Rules alone: a host that only needs conditions must not pull in the workflow packages.
+  const rulesTarball = files.find((file) => file.startsWith('draflow-rules-'));
+  if (!rulesTarball) throw new Error('no @draflow/rules tarball');
+  const rulesHost = join(work, 'rules-host');
+  mkdirSync(rulesHost);
+  writeFileSync(join(rulesHost, 'package.json'), JSON.stringify({
+    name: 'draflow-rules-host', private: true, type: 'module',
+    dependencies: { '@draflow/rules': 'file:' + join(tarballs, rulesTarball) },
+  }, null, 2));
+  run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock'], rulesHost);
+  const installedPackages = readdirSync(join(rulesHost, 'node_modules')).filter((entry) => !entry.startsWith('.'));
+  const installedScoped = readdirSync(join(rulesHost, 'node_modules', '@draflow'));
+  if (installedPackages.join() !== '@draflow' || installedScoped.join() !== 'rules') {
+    problems.push(`@draflow/rules installed more than itself: ${[...installedPackages, ...installedScoped.map((name) => '@draflow/' + name)].join(', ')}`);
+  }
+  writeFileSync(join(rulesHost, 'rules.mjs'), `
+import { RULE_SCHEMA, SEMANTICS_STRICT_1 } from '@draflow/rules';
+if (RULE_SCHEMA !== 'draflow.rule' || SEMANTICS_STRICT_1 !== 'strict/1') throw new Error('Unexpected @draflow/rules exports');
+console.log('rules: @draflow/rules runs alone in Node');
+`);
+  console.log(run('node', ['rules.mjs'], rulesHost).trim());
+  const rulesInstalled = join(rulesHost, 'node_modules', '@draflow', 'rules', 'dist') + sep;
+  const rulesBundle = await build({
+    entryPoints: [join(rulesHost, 'rules.mjs')], absWorkingDir: rulesHost, bundle: true, write: false, format: 'esm',
+    platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',
+  });
+  for (const input of Object.keys(rulesBundle.metafile.inputs)) {
+    const path = resolve(rulesHost, input);
+    if (path !== join(rulesHost, 'rules.mjs') && !path.startsWith(rulesInstalled)) {
+      problems.push(`rules.mjs: bundled ${relative(rulesHost, path)} instead of an installed @draflow/rules dist file`);
+    }
+  }
+  sizes.push(`rules ${(gzipSync(rulesBundle.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
 
   if (out) {
     mkdirSync(out, { recursive: true });

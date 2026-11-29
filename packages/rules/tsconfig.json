@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "composite": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    // Rules must behave the same in browsers and Node: no DOM or Node globals.
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src"]
+}
