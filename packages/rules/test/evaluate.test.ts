@@ -217,7 +217,7 @@ describe('never throws', () => {
 
   it.each([
     ['null options', null],
-    ['an unknown trace mode', { trace: 'conditionsWithValues' }],
+    ['an unknown trace mode', { trace: 'everything' }],
     ['an unknown limit', { limits: { maxSeconds: 1 } }],
     ['a zero limit', { limits: { maxDepth: 0 } }],
   ])('rejects %s', (_, options) => {
@@ -233,5 +233,67 @@ describe('limits', () => {
     const long = 'x'.repeat(31);
     const result = evaluate({ delayDays: long }, resolved(rule({ title: long })), { limits: { maxStringLength: 30 } });
     expect(issuesOf(result)).toEqual([{ code: 'limit_exceeded', reason: 'string_too_long', path: '/title' }]);
+  });
+});
+
+describe('constant output', () => {
+  const withThen = (then: unknown) =>
+    resolved(
+      rule({
+        outputSchema: {
+          id: 'due-change.approval-route',
+          revision: 1,
+          type: 'object',
+          fields: { route: { type: 'string', required: true, nullable: false }, reviewers: { type: 'array', items: { type: 'string' }, maxItems: 3, required: true, nullable: false } },
+        },
+        then,
+      }),
+    );
+
+  it('is returned only on a match', () => {
+    const definition = withThen({ route: 'projectAdmin', reviewers: ['lead'] });
+    expect(evaluate({ delayDays: 14 }, definition)).toMatchObject({ status: 'matched', output: { route: 'projectAdmin', reviewers: ['lead'] } });
+    for (const input of [{ delayDays: 3 }, { delayDays: 'x' }]) {
+      expect(Object.hasOwn(evaluate(input, definition), 'output')).toBe(false);
+    }
+  });
+
+  it('is absent for a predicate rule without then', () => {
+    const result = evaluate({ delayDays: 14 });
+    expect(result.status).toBe('matched');
+    expect(Object.hasOwn(result, 'output')).toBe(false);
+  });
+
+  it('is a copy that shares nothing with the definition or other results', () => {
+    const definition = deepFreeze(withThen({ route: 'projectAdmin', reviewers: ['lead'] }));
+    const first = evaluate({ delayDays: 14 }, definition);
+    const output = (first as { output: { route: string; reviewers: string[] } }).output;
+    output.route = 'changed';
+    output.reviewers.push('changed');
+    expect(evaluate({ delayDays: 14 }, definition)).toMatchObject({ output: { route: 'projectAdmin', reviewers: ['lead'] } });
+  });
+});
+
+describe('what the result reveals', () => {
+  const secret = 'salary-9876543';
+  const definition = resolved(rule({ when: { all: [{ field: 'note', op: 'eq', value: 'x' }] } }));
+  const input = { delayDays: 14, note: secret };
+
+  it('carries no input value in the default trace, the none trace, evidence or issues', () => {
+    for (const options of [undefined, { trace: 'conditions' }, { trace: 'none' }]) {
+      expect(JSON.stringify(evaluate(input, definition, options))).not.toContain(secret);
+    }
+    expect(JSON.stringify(evaluate({ delayDays: secret, note: secret }, definition))).not.toContain(secret);
+  });
+
+  it('carries input values only in a value-carrying trace, and never in evidence', () => {
+    const result = evaluate(input, definition, { trace: 'conditionsWithValues' });
+    expect(result.trace?.conditions[1]).toEqual({ path: '/when/all/0', op: 'eq', field: 'note', result: 'false', value: secret });
+    expect(JSON.stringify(result.evidence)).not.toContain(secret);
+  });
+
+  it('copies the host digest into evidence without computing or checking it', () => {
+    const result = evaluate({ delayDays: 14 }, resolved(rule(), { contentDigest: 'not-a-real-digest' }));
+    expect(result.evidence?.definition.contentDigest).toBe('not-a-real-digest');
   });
 });
