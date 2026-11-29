@@ -34,8 +34,8 @@ export const styles = `
   .group-frame button {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:Canvas;color:CanvasText;padding:.2rem .45rem}
   .group-frame button+button {cursor:grab;touch-action:none}
   .world .node-card[hidden] {display:none}
-  .world svg { position:absolute; top:0; left:0; overflow:visible; pointer-events:none }
-  .world path { fill:none; stroke:color-mix(in srgb, CanvasText 49%, Canvas); stroke-width:2 }
+  .world > svg.edges { position:absolute; top:0; left:0; overflow:visible; pointer-events:none }
+  .world > svg.edges path { fill:none; stroke:color-mix(in srgb, CanvasText 42%, Canvas); stroke-width:2 }
   .sticky-card { position:absolute; display:flex; flex-direction:column; box-sizing:border-box; overflow:hidden;
     color:#27231a; background:#f9e8a4; border:1px solid #70664b; border-radius:5px }
   .sticky-card[data-color=blue] {background:#c6dff1}
@@ -56,26 +56,45 @@ export const styles = `
   .sticky-dialog label:nth-child(-n+2),.sticky-dialog form>div {grid-column:1/-1}
   .sticky-dialog form>div {display:flex;flex-wrap:wrap;gap:.5rem}
   .node-card { position:absolute; box-sizing:border-box; width:180px; height:72px; display:grid;
-    align-content:center; justify-items:start; gap:1px; padding:5px 14px; text-align:start;
-    border:1px solid color-mix(in srgb, CanvasText 34%, Canvas); border-radius:9px; background:Canvas;
-    color:CanvasText; box-shadow:0 2px 5px #0001; font:inherit }
+    grid-template-columns:32px minmax(0,1fr); column-gap:10px; row-gap:1px; align-content:center; align-items:center;
+    padding:0 12px; text-align:start; border:1px solid var(--line-strong); border-radius:12px; background:Canvas;
+    color:CanvasText; box-shadow:0 1px 2px #1018280f; font:inherit; font-size:13px; --tint:#5b6670 }
+  .node-card[data-category=trigger] { --tint:#c25a0a } .node-card[data-category=flow] { --tint:#2a63c4 }
+  .node-card[data-category=transform] { --tint:#7444c2 } .node-card[data-category=network] { --tint:#0f7c80 }
+  .node-card[data-category=human] { --tint:#b03a74 }
+  .node-icon { grid-row:1 / span 3; width:32px; height:32px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+    color:var(--tint); background:color-mix(in srgb, var(--tint) 14%, Canvas) }
+  .node-icon .icon { width:17px; height:17px }
+  .node-card strong,.node-card small,.node-state { grid-column:2 }
   .node-card strong,.node-card small,.node-state { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
   .node-card small,.node-state { font-size:11px; line-height:1.35 }
+  .node-card small { color:var(--muted) }
   .node-state { color:color-mix(in srgb, CanvasText 80%, Canvas) }
-  .node-card[data-state=success] { border-color:#358360 }
-  .node-card[data-state=error] { border-color:#c45942 }
-  .node-card[aria-pressed=true] { outline:3px solid #518fe4; outline-offset:2px }
+  .node-state:empty { display:none }
+  .node-card[data-state] .node-state::before { content:""; display:inline-block; width:7px; height:7px; margin-right:5px;
+    border-radius:50%; vertical-align:1px; background:var(--accent) }
+  .node-card[data-state=success] { border-color:color-mix(in srgb, var(--ok) 55%, Canvas) }
+  .node-card[data-state=success] .node-state::before { background:var(--ok) }
+  .node-card[data-state=error] { border-color:var(--error) }
+  .node-card[data-state=error] .node-state::before { background:var(--error) }
+  .node-card[data-state=canceled] .node-state::before { background:var(--muted) }
+  .node-card[data-state=""] .node-state::before { display:none }
+  .node-card[aria-pressed=true] { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent) }
   .node-card:focus-visible { box-shadow:inset 0 0 0 2px Highlight }
-  .port { position:absolute; width:7px; height:7px; transform:translate(-50%,-50%); border:1px solid CanvasText; background:Canvas; border-radius:50% }
+  .port { position:absolute; box-sizing:border-box; width:11px; height:11px; transform:translate(-50%,-50%);
+    border:2px solid color-mix(in srgb, CanvasText 45%, Canvas); background:Canvas; border-radius:50% }
+  .port:hover { border-color:var(--accent) }
   .port.input { left:0 } .port.output { left:100% }
-  .port-count { position:absolute; left:calc(100% + 7px); transform:translateY(-50%); padding:0 4px; border-radius:4px;
-    font-size:10px; line-height:15px; white-space:nowrap; pointer-events:none; background:Canvas; color:CanvasText;
-    border:1px solid #358360 }
+  .port-count { position:absolute; left:calc(100% + 9px); transform:translateY(-50%); padding:0 6px; border-radius:9px;
+    font-size:11px; font-weight:600; line-height:16px; white-space:nowrap; pointer-events:none; background:Canvas;
+    color:var(--ok); border:1px solid var(--ok) }
+  .edge-count { position:absolute; transform:translate(-50%,-50%); padding:0 6px; border-radius:9px; font-size:11px; line-height:16px;
+    white-space:nowrap; pointer-events:none; background:Canvas; color:color-mix(in srgb, CanvasText 78%, Canvas); border:1px solid var(--line-strong) }
   .port-count[data-count="0"] { border-color:color-mix(in srgb, CanvasText 25%, Canvas); color:color-mix(in srgb, CanvasText 60%, Canvas) }
   .marquee { position:absolute; box-sizing:border-box; border:1px solid #518fe4; background:#518fe425; pointer-events:none }
-  .view-controls { display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:4px 8px; background:Canvas;
-    border-top:1px solid color-mix(in srgb, CanvasText 14%, Canvas) }
-  .view-controls button { background:transparent; color:CanvasText; font-size:13px; padding:5px 9px; min-width:30px }
+  .view-controls { position:absolute; left:12px; bottom:12px; z-index:2; display:flex; align-items:center; gap:2px; padding:4px;
+    background:Canvas; border:1px solid var(--line); border-radius:12px; box-shadow:0 2px 6px #1018280f }
+  .view-controls button { background:transparent; color:CanvasText; font-size:13px; padding:0 9px; min-width:34px; height:34px; border-radius:8px }
   .view-controls button:hover { background:color-mix(in srgb, CanvasText 8%, Canvas) }
   .view-controls span { font:12px/1.5 ui-monospace,monospace; min-width:4ch; text-align:center }
   .expression-suggestions {max-height:10rem;overflow:auto;background:Canvas;color:CanvasText;border:1px solid GrayText}
@@ -142,14 +161,54 @@ export const styles = `
   .node-creator h3 { margin:1rem 0 .25rem; font-size:.85rem }
   .node-creator div button { display:block; text-align:start; width:100%; color:CanvasText; background:Canvas }
   .node-creator div button:hover,.node-creator div button:focus-visible { background:color-mix(in srgb,CanvasText 10%,Canvas) }
-  .edit-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin-top:1rem }
-  .edit-tools[hidden] { display:none }
-  .edit-tools button,.edit-tools select { color:CanvasText; background:Canvas; font:inherit; font-size:.85rem;
-    border:1px solid color-mix(in srgb,CanvasText 25%,Canvas); border-radius:5px; padding:.3rem .55rem }
-  .edit-tools span { margin-inline-start:auto; font-size:.8rem }
   .node-card {cursor:grab; -webkit-user-select:none}
-  .port {width:10px;height:10px;cursor:crosshair}
-  .world path[data-edge-id] {pointer-events:stroke;cursor:pointer;stroke-width:3}
-  .world path.selected-edge,.world path.wire-preview {stroke:#518fe4;stroke-width:4}
-  .world path.wire-preview {pointer-events:none;stroke-dasharray:6 3}
+  .port {cursor:crosshair}
+  .world > svg.edges path[data-edge-id] {pointer-events:stroke;cursor:pointer;stroke-width:3}
+  .world > svg.edges path.selected-edge,.world > svg.edges path.wire-preview {stroke:#518fe4;stroke-width:4}
+  .world > svg.edges path.wire-preview {pointer-events:none;stroke-dasharray:6 3}
+
+  /* Editor layout: header, a canvas that fills the remaining height with floating tools, and results below. */
+  .editor { --accent:#1f6f50; --ok:#1f7a4d; --error:#c0392b; --line:color-mix(in srgb, CanvasText 13%, Canvas);
+    --line-strong:color-mix(in srgb, CanvasText 24%, Canvas); --muted:color-mix(in srgb, CanvasText 64%, Canvas);
+    display:flex; flex-direction:column; height:100%; padding:0; overflow:auto }
+  .editor [hidden] { display:none !important }
+  .editor > header, .canvas-stage, .results { font-size:14px }
+  .editor > header { flex:none; justify-content:flex-start; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line) }
+  .editor-title { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0 }
+  .editor-title h2 { font-size:15px; font-weight:600 }
+  .save-state { font-size:12px; color:var(--muted) }
+  .save-state[data-state=error] { color:var(--error) }
+  .editor > header .spacer { flex:1 }
+  .icon { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+  .icon.filled { fill:currentColor; stroke:none }
+  .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+  :is(.editor > header, .edit-tools, .node-actions, .results) button, .canvas-stage > .add-node { position:relative; display:inline-flex; align-items:center; justify-content:center;
+    gap:6px; height:36px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px; background:Canvas; color:CanvasText;
+    font-size:13px; font-weight:500; white-space:nowrap }
+  :is(.editor > header, .edit-tools, .node-actions, .results) button:not(:disabled):hover, .canvas-stage > .add-node:not(:disabled):hover { background:color-mix(in srgb, CanvasText 6%, Canvas) }
+  .editor > header button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+  .editor > header button.primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
+  :is(.editor > header, .edit-tools, .node-actions) button.icon-button { width:36px; padding:0; border-color:transparent; background:transparent }
+  .editor > header button.quiet { height:28px; padding:0 8px; font-size:12px }
+  /* The basis sizes the canvas in an auto-height host; in a sized host it grows or shrinks to the remaining height. */
+  .canvas-stage { position:relative; flex:1 1 clamp(320px,55vh,640px); min-height:200px; display:flex }
+  .canvas-stage .canvas-panel { flex:1; display:flex; flex-direction:column; margin:0; border:0; border-radius:0; min-height:0 }
+  .canvas-stage .canvas { flex:1; height:auto; min-height:0 }
+  .edit-tools { position:absolute; left:12px; top:12px; z-index:2; display:flex; flex-direction:column; gap:2px; padding:4px;
+    background:Canvas; border:1px solid var(--line); border-radius:12px; box-shadow:0 2px 6px #1018280f }
+  .canvas-stage > .add-node { position:absolute; right:12px; top:12px; z-index:2; box-shadow:0 2px 6px #1018280f }
+  .node-actions { position:absolute; z-index:3; display:flex; gap:2px; padding:3px; white-space:nowrap; background:Canvas;
+    border:1px solid var(--line); border-radius:10px; box-shadow:0 4px 12px #1018281a }
+  .canvas-stage .node-actions button { height:32px; padding:0 9px; font-size:12px; border-color:transparent; background:transparent }
+  .canvas-stage .node-actions button.icon-button { width:32px; padding:0 }
+  .results { flex:0 1 auto; min-height:min(8rem,100%); display:flex; flex-wrap:wrap; max-height:min(45vh,26rem); overflow:auto; border-top:1px solid var(--line) }
+  .results > .execution-log { flex:999 1 30rem; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px;
+    border-right:1px solid var(--line) }
+  .results-output { flex:1 1 22rem; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px }
+  .results h3 { margin:0; font-size:13px; font-weight:600 }
+  .results p { margin:0; font-size:12.5px; color:color-mix(in srgb, CanvasText 82%, Canvas) }
+  .results pre { padding:10px 12px; font:12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; max-height:16rem;
+    border:1px solid var(--line); background:color-mix(in srgb, CanvasText 3%, Canvas); border-radius:8px }
+  .results .execution-log details { border-top:1px solid var(--line); padding:6px 0; font-size:12.5px }
+  .results .execution-log > button { align-self:flex-start; height:30px; font-size:12px }
 `;

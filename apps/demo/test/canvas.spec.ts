@@ -15,13 +15,15 @@ test.beforeEach(async ({ page }) => {
 test('pans on two axes, zooms around the cursor, and fits the graph again', async ({ page }) => {
   const canvas = page.getByRole('group', { name: 'ワークフローキャンバス' });
   const card = canvas.locator('[data-node-id="manual"]');
-  await expect(canvas.locator('svg path')).toHaveCount(1);
+  await expect(canvas.locator('path[data-edge-id]')).toHaveCount(1);
   await card.hover({ trial: true }); // Wait for the initial fit before measuring the pan delta.
   const before = await bounds(card);
   const area = await bounds(canvas);
-  await page.mouse.move(area.x + 20, area.y + 20);
+  // Start gestures at the top centre: the floating tools occupy the canvas corners.
+  const free = area.x + area.width / 2;
+  await page.mouse.move(free, area.y + 20);
   await page.mouse.down({ button: 'middle' });
-  await page.mouse.move(area.x + 65, area.y + 50);
+  await page.mouse.move(free + 45, area.y + 50);
   await page.mouse.up({ button: 'middle' });
   await expect.poll(async () => Math.round((await bounds(card)).x - before.x)).toBe(45);
   expect(Math.round((await bounds(card)).y - before.y)).toBe(30);
@@ -38,9 +40,9 @@ test('pans on two axes, zooms around the cursor, and fits the graph again', asyn
   expect((await bounds(card)).width).toBeCloseTo(before.width, 1);
   await canvas.focus();
   await page.keyboard.down('Space');
-  await page.mouse.move(area.x + 30, area.y + 20);
+  await page.mouse.move(free + 30, area.y + 20);
   await page.mouse.down();
-  await page.mouse.move(area.x + 8, area.y + 60);
+  await page.mouse.move(free + 8, area.y + 60);
   await page.mouse.up();
   await page.keyboard.up('Space');
   await expect.poll(async () => Math.round((await bounds(card)).x - before.x)).toBe(-22);
@@ -92,7 +94,7 @@ test('keeps indexed ports distinct, fits negative coordinates, and shows executi
     });
     editor.workflow = wf;
   });
-  const paths = await editor.locator('svg path').evaluateAll(paths => paths.map(p => p.getAttribute('d')));
+  const paths = await editor.locator('path[data-edge-id]').evaluateAll(paths => paths.map(p => p.getAttribute('d')));
   expect(new Set(paths).size).toBe(2);
   const area = await bounds(editor.locator('.canvas'));
   await expect.poll(async () => (await bounds(editor.locator('[data-node-id="manual"]'))).x).toBeGreaterThan(area.x);
