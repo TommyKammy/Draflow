@@ -25,7 +25,7 @@ for (const phase of ['running', 'finished']) {
       await page.getByRole('button', { name: 'Execution history' }).click();
       await page.getByRole('button', { name: 'Replay' }).click();
       const replay = page.getByRole('region', { name: 'Execution replay' });
-      await expect(replay.getByRole('heading').first()).toContainText(summary.id);
+      await expect(replay).toContainText(summary.id);
       if (phase === 'running') {
         await expect(replay.getByText(/Check external effects/)).toBeVisible();
         await expect(replay.getByText(/Not visited/)).toHaveCount(0);

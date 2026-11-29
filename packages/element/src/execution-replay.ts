@@ -7,15 +7,30 @@ import type { Locale, Translate } from './locale.js';
 import { groupLayer } from './canvas/groups.js';
 import { noteLayer } from './canvas/notes.js';
 import { notesOf } from './store/notes.js';
+import { icon, labelButton } from './icons.js';
+
+/** `11/29 10:42:03` in the editor's language. */
+export function runTime(at: number, lang: string | undefined) {
+  return new Date(at).toLocaleString(lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
 
 export function executionReplay(detail: ExecutionDetail, summary: ExecutionSummary, registry: NodeRegistry,
   locale: Locale, t: Translate, copy: ((workflow: Workflow) => void) | undefined) {
   const { workflow, tasks } = detail;
   const root = document.createElement('section');
+  root.className = 'replay';
   root.setAttribute('aria-label', t('Execution replay'));
   const title = document.createElement('h3');
-  title.textContent = workflow.name + ' · ' + summary.id + ' · ' + t(summary.status);
+  title.textContent = t('Replay') + ' · ' + runTime(summary.startedAt, locale);
   title.tabIndex = -1;
+  const about = document.createElement('small');
+  about.textContent = [summary.id, t(summary.status), t('Reads the record only; no node runs.')].join(' · ');
+  const identity = document.createElement('div');
+  identity.className = 'replay-identity';
+  identity.append(title, about);
+  const head = document.createElement('div');
+  head.className = 'replay-head';
+  head.append(identity);
   const names = new Map(workflow.nodes.map(n => [n.id, n.name]));
   const scene = new CanvasScene();
   scene.setWorkflow(workflow, registry, new Map());
@@ -42,7 +57,7 @@ export function executionReplay(detail: ExecutionDetail, summary: ExecutionSumma
   resize.observe(graph);
   const topology = document.createElement('details');
   const caption = document.createElement('summary');
-  caption.textContent = t('Recorded workflow');
+  caption.textContent = t('Connections and JSON');
   const ports = (ref: NodePortRef) => (names.get(ref.node) ?? ref.node) + ' · ' + ref.port + '[' + ref.index + ']';
   const wiring = document.createElement('ul');
   for (const edge of workflow.connections) {
@@ -55,7 +70,12 @@ export function executionReplay(detail: ExecutionDetail, summary: ExecutionSumma
   topology.append(caption, wiring, json);
   const visited = new Set(tasks.map(entry => entry.nodeId));
   const skipped = workflow.nodes.filter(node => !visited.has(node.id));
-  root.append(title, graph, topology);
+  const recordedTitle = document.createElement('strong');
+  recordedTitle.textContent = t('Recorded workflow');
+  const recorded = document.createElement('div');
+  recorded.className = 'replay-recorded';
+  recorded.append(recordedTitle, graph, topology);
+  root.append(head, recorded);
   const info = detail.orchestration;
   if (info) {
     for (const page of info.pages) {
@@ -70,7 +90,7 @@ export function executionReplay(detail: ExecutionDetail, summary: ExecutionSumma
         fields.push(t('Next retry') + ' ' + new Date(page.retryAt).toLocaleString(locale));
       if (page.error) fields.push(String(page.error));
       line.textContent = fields.join(' · ');
-      root.append(line);
+      recorded.append(line);
     }
     const detail = document.createElement('details'),
       label = document.createElement('summary');
@@ -83,16 +103,26 @@ export function executionReplay(detail: ExecutionDetail, summary: ExecutionSumma
         : '';
     };
     detail.append(label, data);
-    root.append(detail);
+    recorded.append(detail);
   }
   for (const line of [detail.error?.message, !summary.interrupted && skipped.length && t('Not visited') + ' · ' + skipped.map(n => n.name).join(', ')]) {
-    if (line) { const p = document.createElement('p'); p.textContent = line; root.append(p); }
+    if (line) { const p = document.createElement('p'); p.textContent = line; recorded.append(p); }
   }
 
   let index = 0;
   const previous = button(t('Previous task'), () => step(-1)), next = button(t('Next task'), () => step(1));
+  labelButton(previous, 'chevron-left', t('Previous task'));
+  const nextLabel = document.createElement('span');
+  nextLabel.textContent = t('Next task');
+  next.replaceChildren(nextLabel, icon('chevron'));
   const state = document.createElement('p');
   state.setAttribute('aria-live', 'polite');
+  const position = document.createElement('strong');
+  const facts = document.createElement('span');
+  state.append(position, facts);
+  const stepper = document.createElement('div');
+  stepper.className = 'replay-stepper';
+  stepper.append(previous, next, state);
   const input = dataPanel('Input', t, () => {}), output = dataPanel('Output', t, () => {});
   const panes = document.createElement('div');
   panes.className = 'replay-data';
@@ -116,18 +146,23 @@ export function executionReplay(detail: ExecutionDetail, summary: ExecutionSumma
     if (focused === next && next.disabled && !previous.disabled) previous.focus();
     if (focused === previous && previous.disabled && !next.disabled) next.focus();
     input.reset(); output.reset();
-    if (!entry) { state.textContent = t('No recorded tasks'); return; }
+    if (!entry) { position.textContent = ''; facts.textContent = t('No recorded tasks'); return; }
     const { task } = entry;
-    state.textContent = [`${index + 1} / ${tasks.length}`, names.get(entry.nodeId) ?? entry.nodeId, t('Run') + ' ' + entry.runIndex,
+    position.textContent = t('Task') + ` ${index + 1} / ${tasks.length}`;
+    facts.textContent = ' · ' + [names.get(entry.nodeId) ?? entry.nodeId, t('Run') + ' ' + entry.runIndex,
       t(task?.status ?? 'Interrupted'), entry.reused && t('reused'), task?.error?.message].filter(Boolean).join(' · ');
     scene.cards.get(entry.nodeId)?.element.setAttribute('aria-pressed', 'true');
     input.set(task?.input ?? entry.input);
     output.set(task?.output);
     showRaw();
   }
-  root.append(previous, next, state, panes, raw);
+  root.append(stepper, panes, raw);
   const copyButton = copy && button(t('Copy to editor'), () => copy(workflow));
-  if (copyButton) root.append(copyButton);
+  if (copyButton) {
+    copyButton.className = 'primary';
+    labelButton(copyButton, 'copy', t('Copy to editor'));
+    head.append(copyButton);
+  }
   step(0);
   return { root, updateCopy(enabled: boolean) { if (copyButton) copyButton.disabled = !enabled; }, focus: () => title.focus(), destroy() { resize.disconnect(); root.remove(); } };
 }

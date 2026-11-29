@@ -101,12 +101,6 @@ export const styles = `
   .expression-suggestions {max-height:10rem;overflow:auto;background:Canvas;color:CanvasText;border:1px solid GrayText}
   .expression-suggestions [role=option] {padding:.35rem .6rem;cursor:pointer;overflow-wrap:anywhere}
   .expression-suggestions [aria-selected=true] {background:Highlight;color:HighlightText}
-  .execution-history {box-sizing:border-box;width:min(42rem,94vw);max-height:90dvh;overflow:auto;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px}
-  .execution-history .replay-graph {height:12rem}
-  .replay-data {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.75rem}
-  .replay-data>div {min-width:0}
-  .replay-data input,.replay-data select {max-width:100%;box-sizing:border-box}
-  .execution-history li {margin-block:.5rem;overflow-wrap:anywhere}
   header+p:empty {display:none}
   .command-palette {box-sizing:border-box;width:min(26rem,94vw);max-height:90dvh;overflow:auto;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px}
   .command-palette input {box-sizing:border-box;width:100%;font:inherit;padding:.45rem}
@@ -117,24 +111,25 @@ export const styles = `
   .command-palette p:empty {display:none}
   dialog { color-scheme:inherit }
   :where(button,select,input,textarea,summary):focus-visible { outline:2px solid Highlight; outline-offset:2px }
+  /* Node details and execution history: near-full-screen dialogs. Node details shows input, parameters and output side by side. */
   /* Node details: a near-full-screen dialog with input, parameters and output side by side. */
-  .node-details { box-sizing:border-box; width:min(96rem,calc(100vw - 40px)); height:calc(100dvh - 40px); max-width:none; max-height:none;
+  :is(.node-details, .execution-history) { box-sizing:border-box; width:min(96rem,calc(100vw - 40px)); height:calc(100dvh - 40px); max-width:none; max-height:none;
     padding:0; overflow:hidden; color:CanvasText; background:Canvas; border:0; border-radius:14px; font-size:13px; line-height:1.45;
     box-shadow:0 24px 48px #1018283d; overscroll-behavior:contain; --pane:color-mix(in srgb, CanvasText 2.5%, Canvas) }
-  .node-details[open] { display:flex; flex-direction:column }
-  .node-details::backdrop { background:#1b212766 }
-  .node-details button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px;
+  :is(.node-details, .execution-history)[open] { display:flex; flex-direction:column }
+  :is(.node-details, .execution-history)::backdrop { background:#1b212766 }
+  :is(.node-details, .execution-history) button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px;
     border:1px solid var(--line-strong); border-radius:8px; background:Canvas; color:CanvasText; font:inherit; font-size:12.5px;
     font-weight:500; white-space:nowrap }
-  .node-details button:not(:disabled):hover { background:color-mix(in srgb, CanvasText 6%, Canvas) }
-  .node-details button:disabled { color:GrayText; cursor:default }
-  .node-details button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
-  .node-details button.primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
-  .node-details button.primary:disabled { opacity:.55; color:#fff }
-  .node-details button.icon-button { width:34px; padding:0; border-color:transparent; background:transparent }
-  .node-details > header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:56px; padding:8px 12px 8px 16px;
+  :is(.node-details, .execution-history) button:not(:disabled):hover { background:color-mix(in srgb, CanvasText 6%, Canvas) }
+  :is(.node-details, .execution-history) button:disabled { color:GrayText; cursor:default }
+  :is(.node-details, .execution-history) button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+  :is(.node-details, .execution-history) button.primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
+  :is(.node-details, .execution-history) button.primary:disabled { opacity:.55; color:#fff }
+  :is(.node-details, .execution-history) button.icon-button { width:34px; padding:0; border-color:transparent; background:transparent }
+  :is(.node-details, .execution-history) > header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:56px; padding:8px 12px 8px 16px;
     border-bottom:1px solid var(--line) }
-  .node-details > header .spacer { flex:1 }
+  :is(.node-details, .execution-history) > header .spacer { flex:1 }
   .details-identity { display:flex; align-items:center; gap:10px; min-width:0 }
   .details-identity > div { display:flex; flex-direction:column; min-width:0 }
   .details-identity h2 { margin:0; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
@@ -184,7 +179,6 @@ export const styles = `
   .segmented button[aria-pressed=true] { background:Canvas; color:CanvasText; font-weight:600; box-shadow:0 1px 2px #10182814 }
   .data-scroll { padding:0; max-height:none }
   .replay-data .pane-body > :is(pre,dl,.data-scroll) { max-height:18rem }
-  .replay-data .pane-head, .replay-data .pane-tools, .replay-data .pane-body { padding-inline:0 }
   .data-scroll table { border-collapse:separate; border-spacing:0; width:100%; font:12px ui-monospace, SFMono-Regular, Menlo, monospace }
   .data-scroll th, .data-scroll td { padding:6px 10px; text-align:start; border-bottom:1px solid var(--line); white-space:nowrap }
   .data-scroll thead th { position:sticky; top:0; background:Canvas; font:500 11.5px system-ui, sans-serif; color:var(--muted) }
@@ -256,6 +250,62 @@ export const styles = `
     .details-panes>section { border:0 }
     .node-details .details-tabs { display:flex; gap:4px; padding:6px 12px; border-bottom:1px solid var(--line) }
     .node-details .details-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+  }
+  /* Execution history: the runs on the left, the selected run's replay on the right. */
+  .history-identity { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; min-width:0 }
+  .history-identity h2 { margin:0; font-size:15px; font-weight:600 }
+  .history-identity small { font-size:12px; color:var(--muted) }
+  .history-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(18rem,24rem) minmax(0,1fr) }
+  .history-runs { min-height:0; display:flex; flex-direction:column; border-right:1px solid var(--line); background:var(--pane) }
+  .history-tools { display:flex; align-items:center; gap:8px; padding:12px 16px; border-bottom:1px solid var(--line) }
+  .history-tools label { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted) }
+  .execution-history select { height:32px; padding:0 8px; border:1px solid var(--line-strong); border-radius:8px; background:Canvas; color:CanvasText; font:inherit; font-size:12px }
+  .history-message { margin:0; padding:12px 16px 0; font-size:12px; color:var(--muted) }
+  .history-message:empty { display:none }
+  .history-runs ul { flex:1; min-height:0; overflow:auto; margin:0; padding:8px; list-style:none; display:flex; flex-direction:column; gap:4px }
+  .history-runs li { position:relative }
+  .execution-history .run-card { width:100%; height:auto; display:flex; flex-direction:column; align-items:stretch; gap:4px; padding:10px 44px 10px 12px;
+    border:1px solid transparent; border-radius:10px; background:transparent; text-align:start; font-weight:400; font-size:12px; color:var(--muted);
+    white-space:normal; overflow-wrap:anywhere }
+  .execution-history button.run-card:not(:disabled):hover { background:Canvas; border-color:var(--line) }
+  .execution-history .run-card[aria-current=true] { background:Canvas; border-color:var(--accent) }
+  .run-top { display:flex; align-items:center; gap:8px; color:CanvasText }
+  .run-top time, .run-duration, .run-id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px }
+  .run-duration { margin-left:auto; color:var(--muted) }
+  .run-id { font-size:11px; opacity:.85 }
+  .run-status { display:inline-flex; align-items:center; height:20px; padding:0 7px; border-radius:10px; font-size:11.5px; font-weight:600;
+    --tone:#5b6670; color:var(--tone); background:color-mix(in srgb, var(--tone) 13%, Canvas) }
+  .run-status[data-status=success] { --tone:var(--ok) } .run-status[data-status=error] { --tone:var(--error) }
+  .run-status[data-status=waiting] { --tone:#b25e09 } .run-status[data-status=running] { --tone:#2a63c4 }
+  .history-runs li > .icon-button { position:absolute; top:6px; right:6px; color:var(--muted) }
+  .history-replay { min-width:0; min-height:0; overflow:auto }
+  .replay-empty { margin:0; padding:48px 24px; text-align:center; color:var(--muted) }
+  .replay { display:flex; flex-direction:column; min-height:100% }
+  .replay-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid var(--line) }
+  .replay-identity { flex:1; display:flex; flex-direction:column; min-width:0 }
+  .replay-identity h3 { margin:0; font-size:14px; font-weight:600 }
+  .replay-identity small { font-size:12px; color:var(--muted); overflow-wrap:anywhere }
+  .replay-recorded { display:flex; flex-direction:column; gap:8px; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--pane); font-size:12px }
+  .replay-recorded > strong { font-size:12px; color:var(--muted) }
+  .replay-recorded p { margin:0 }
+  .replay-recorded ul { margin:4px 0; padding-left:1.2rem }
+  .replay-recorded pre { max-height:16rem; overflow:auto; margin:4px 0 0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:Canvas; font-size:12px }
+  .execution-history .replay-graph { height:12rem; border:1px solid var(--line); border-radius:10px }
+  .replay-stepper { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line) }
+  .replay-stepper p { margin:0 0 0 4px; font-size:12px }
+  .replay-data { flex:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)) }
+  .replay-data > .data-panel { min-width:0; padding-bottom:12px }
+  .replay-data > .data-panel + .data-panel { border-left:1px solid var(--line) }
+  .replay-data input,.replay-data select { max-width:100%; box-sizing:border-box }
+  .replay > details { padding:10px 16px; border-top:1px solid var(--line); font-size:12px }
+  .replay > details pre { max-height:18rem; overflow:auto; font-size:12px }
+  @media(max-width:760px) {
+    .execution-history { width:100vw; height:100dvh; border-radius:0 }
+    .history-body { display:block; overflow:auto }
+    .history-runs { border-right:0; border-bottom:1px solid var(--line) }
+    .history-runs ul { max-height:16rem }
+    .history-replay { overflow:visible }
+    .replay-data > .data-panel + .data-panel { border-left:0; border-top:1px solid var(--line) }
   }
   /* Node creator: a panel docked to the right edge, over a lightly dimmed canvas. */
   .node-creator { box-sizing:border-box; width:min(28rem,100vw); max-width:none; height:100dvh; max-height:none; margin:0 0 0 auto; padding:0;

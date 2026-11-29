@@ -114,9 +114,9 @@ test('published order sync sends once per webhook delivery or scheduled instant 
       await editor.ports.executions.append(summary, detail);
     }, { summary, detail });
     await page.getByRole('button', { name: 'Execution history' }).click();
-    await page.getByRole('button', { name: 'Replay', exact: true }).click();
+    await page.getByRole('button', { name: /^Replay/ }).click();
     const replay = page.getByRole('region', { name: 'Execution replay' });
-    await expect(replay.getByRole('heading').first()).toContainText(hookId);
+    await expect(replay).toContainText(hookId);
     for (let i = 1; i < detail.tasks.length; i++) {
       await replay.getByRole('button', { name: 'Next task' }).click();
     }
