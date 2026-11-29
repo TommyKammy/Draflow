@@ -155,6 +155,37 @@ describe('definition limits at the boundary', () => {
   });
 });
 
+describe('objects with many long keys', () => {
+  /** A plain object behind a proxy that counts the properties read. */
+  function counted(keyLength: number, count: number) {
+    const target: Json = {};
+    for (let index = 0; index < count; index++) target[String(index).padStart(keyLength, 'k')] = 0;
+    const reads = { count: 0 };
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor: (object, key) => {
+        reads.count++;
+        return Reflect.getOwnPropertyDescriptor(object, key);
+      },
+    });
+    return { proxy, reads };
+  }
+
+  it('stop the walk once the keys alone are over the size', () => {
+    // 2,000 keys of 4,000 characters: about 8 MB of JSON against the default 64 KiB.
+    const { proxy, reads } = counted(4000, 2000);
+    expect(definitionIssues(rule({ metadata: proxy }), {})).toEqual([{ code: 'limit_exceeded', reason: 'too_large', path: '' }]);
+    expect(reads.count).toBeLessThan(20);
+  });
+
+  it('stop the walk when the keys are also too long', () => {
+    const { proxy, reads } = counted(5000, 2000);
+    const issues = definitionIssues(rule({ metadata: proxy }), {});
+    expect(issues.at(-1)).toEqual({ code: 'limit_exceeded', reason: 'too_large', path: '' });
+    expect(issues.slice(0, -1).every((issue) => issue.reason === 'string_too_long')).toBe(true);
+    expect(reads.count).toBeLessThan(20);
+  });
+});
+
 describe('input limits at the boundary', () => {
   it('maxStringLength', () => {
     const options = { limits: { maxStringLength: 40 } };

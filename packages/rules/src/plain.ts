@@ -109,7 +109,6 @@ export function checkPlainData(
     if (!grow(jsonContainerBytes(array ? keys.length - 1 : keys.length))) return false;
     const children: { value: unknown; path: Path }[] = [];
     let valid = true;
-    let keyBytes = 0;
     for (const key of keys) {
       if (typeof key !== 'string') {
         fail('not_plain_data', path);
@@ -117,6 +116,12 @@ export function checkPlainData(
         break;
       }
       if (array && key === 'length') continue;
+      if (!array) {
+        // Charge each key, with its colon, as it is read, so an object of many long keys stops the
+        // walk as soon as it is over. A key past maxStringLength is charged a lower bound (its
+        // length plus quotes and colon) without being scanned; it is reported below.
+        if (!grow(key.length > maxStringLength ? key.length + 3 : jsonStringBytes(key) + 1)) return false;
+      }
       const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
       if (!('value' in descriptor) || !descriptor.enumerable) {
         fail('not_plain_data', [...path, key]);
@@ -140,7 +145,6 @@ export function checkPlainData(
         valid = false;
         continue;
       }
-      if (!array) keyBytes += jsonStringBytes(key) + 1; // the key and its colon
       children.push({ value: descriptor.value, path: [...path, array ? Number(key) : key] });
     }
     if (array && keys.length - 1 !== length) {
@@ -148,7 +152,6 @@ export function checkPlainData(
       valid = false;
     }
     if (!valid) continue;
-    if (!grow(keyBytes)) return false;
     onPath.add(value);
     stack.push({ value: undefined, path, exit: value });
     // Reverse so children are visited, and their issues reported, in key order.
