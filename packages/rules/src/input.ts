@@ -2,6 +2,7 @@ import { type Collector, FIELD_ID } from './collector.js';
 import type { RuleLimits } from './limits.js';
 import { isDangerousKey, isPlainObject } from './plain.js';
 import type { FieldSchema, Scalar } from './types.js';
+import { jsonContainerBytes, jsonScalarBytes, jsonStringBytes } from './utf8.js';
 
 /** Input values by field ID. A field is absent from the map exactly when it is missing from the input. */
 export type InputValues = ReadonlyMap<string, Scalar | null>;
@@ -33,6 +34,8 @@ export function readInput(
   }
   const values = new Map<string, Scalar | null>();
   const present = new Set<string>();
+  // Compact JSON size of the input. Values that fail their checks are not counted: the input is invalid anyway.
+  let bytes = jsonContainerBytes(keys.length);
   for (const key of keys) {
     if (typeof key !== 'string') {
       issues.add('invalid_input', 'not_plain_data');
@@ -40,6 +43,11 @@ export function readInput(
     }
     present.add(key);
     const field = FIELD_ID.test(key) ? key : undefined;
+    if (key.length > limits.maxStringLength) {
+      issues.add('limit_exceeded', 'string_too_long');
+      continue;
+    }
+    bytes += jsonStringBytes(key) + 1;
     const descriptor = Object.getOwnPropertyDescriptor(input, key);
     if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
       issues.add('invalid_input', 'not_plain_data', undefined, field);
@@ -54,8 +62,12 @@ export function readInput(
       continue;
     }
     const value: unknown = descriptor.value;
-    if (checkValue(value, fields[key]!, key, limits, issues)) values.set(key, value as Scalar | null);
+    if (checkValue(value, fields[key]!, key, limits, issues)) {
+      values.set(key, value as Scalar | null);
+      bytes += jsonScalarBytes(value as Scalar | null);
+    }
   }
+  if (bytes > limits.maxInputBytes) issues.add('limit_exceeded', 'too_large');
   for (const [id, schema] of Object.entries(fields)) {
     if (schema.required && !present.has(id)) issues.add('invalid_input', 'missing_required', undefined, id);
   }

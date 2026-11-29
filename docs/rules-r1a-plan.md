@@ -100,6 +100,7 @@ export type DecisionIssue = {
 | 文字列の長さ（定数・入力値） | 4,096 | 同上 |
 | 入力スキーマの field 数 | 128 | 同上 |
 | 出力定数の UTF-8 サイズ | 16 KiB | 同上 |
+| 値つき trace の文字列の長さ | 256 | 切り詰めて `truncated: true`（invalid にしない） |
 
 ホストは `limits` で値を下げることも上げることもできる。定義の JSON からは変更できない。超過は常に `invalid` で、false や未一致には丸めない。
 
@@ -121,12 +122,16 @@ export type DecisionIssue = {
 
 - **R1a-00**　`package-check.mjs` の空ホスト検査に「rules だけを導入した consumer」を加える。`@draflow/rules` だけを依存に持つ project で評価を実行し、esbuild でブラウザ向けにバンドルしたときの入力に `@draflow/rules` の dist 以外が含まれないことを確認する。
 - **R1a-01**　検証は最初の誤りで止めず、全 issue を定義の走査順に集める（100件で打ち切り、`too_many_issues` を付ける）。同じ定義からは常に同じ配列を返す。`schemaVersion` と `semanticsVersion` が未対応のときは、文書の意味を推測せずその issue だけを返す。`hasField`/`isMissing` は任意 field、`isNull`/`isNotNull` は nullable な field にだけ書ける（正しい入力では常に同じ結果になる条件は定義の誤りとする）。定義は木でなければならず、循環参照に加えて共有参照（同じオブジェクトを2か所から参照）も拒否する。JSON から読んだ定義には現れず、共有を許すと後続の走査が深さに対して指数的になるため。
-- **R1a-02**　評価中に例外を外へ投げない。想定外の値も `invalid` に変換する（proxy の trap が投げた場合などは `unexpected_error`）。fixture は `{ name, definition, input, options?, expected }` の JSON（`packages/rules/test/fixtures/evaluation.json`）とし、R1a-04 の同値性試験と共有する。`definition` は `ResolvedRuleDefinition`、`expected` は照合する結果のキーだけを持つ。import せず `JSON.parse` で読む（`__proto__` キーと `-0` を保つため）。次の細部をここで確定した。
+- **R1a-02**　評価中に例外を外へ投げない。想定外の値も `invalid` に変換する（proxy の trap が投げた場合などは `unexpected_error`）。fixture は `{ name, definition, input, options?, expected }` の JSON（`packages/rules/test/fixtures/evaluation.json`）とし、R1a-04 の同値性試験と共有する。`definition` は `ResolvedRuleDefinition`、`expected` は照合する結果のキーだけを持ち、任意の `absent` に結果が持ってはならないキーを並べる（R1a-03 で追加）。import せず `JSON.parse` で読む（`__proto__` キーと `-0` を保つため）。次の細部をここで確定した。
   - 入力は getter を実行せずに一度だけ読み、値を複写してから評価する。issue は値を含めず、キーが field ID の形のときだけ `field` に名前を入れる。キー数が `maxInputFields` を超える入力は個々のキーを読まずに `too_many_fields` とする。
   - 比較演算子が欠落値に当たると `missing_value`、null に当たると `null_value`（いずれも `invalid_input`、`path` は条件の JSON Pointer）。最初の `invalid` で評価を止め、残りの条件は `skipped`、外側のグループは `invalid` とする。
   - trace の `result` は文字列 `'true' | 'false' | 'skipped' | 'invalid'`。グループも1件として記録し、`when` の全条件を文書順に1回ずつ含む。
-  - `then` の定数出力と `conditionsWithValues` は R1a-03 で加える。R1a-02 の `trace` は `'none' | 'conditions'` だけを受理する。
-- **R1a-03**　`conditionsWithValues` でも文字列は上限の長さで切り詰める。evidence には定義の参照、`semanticsVersion`、入出力スキーマの参照だけを入れ、入力値を入れない。
+  - `then` の定数出力と `conditionsWithValues` は R1a-03 で加えた。
+- **R1a-03**　`conditionsWithValues` でも文字列は上限の長さで切り詰める。evidence には定義の参照、`semanticsVersion`、入出力スキーマの参照だけを入れ、入力値を入れない。次の細部をここで確定した。
+  - バイト数は compact JSON（`JSON.stringify` の出力）の UTF-8 バイト数で、エスケープ（`\"`、`\n`、`\u0001`、単独のサロゲート）も含めて自前で数える。全 UTF-16 コード単位で Node の計測と一致することを試験する。
+  - 定義のサイズは plain data の検査と同じ走査で数え、上限を超えた時点で走査を止める（`too_large`、path は `""`）。巨大なオブジェクト・配列は、キーを読む前に括弧とカンマの分で超過を検出する。出力のサイズは `then` 部分木に同じ検査を `maxOutputBytes` で適用する（path `/then`）。入力のサイズは検査を通った値とすべてのキーで数える。入力のキーにも `maxStringLength` を適用する。
+  - `conditionsWithValues` の trace は、評価した葉が読んだ入力値だけを `value` に入れる。欠落した field と `skipped` の葉には入れない。定数は繰り返さない（`path` で固定された定義から引ける）。`maxTraceStringLength`（既定 256）を超える文字列はサロゲートペアを分割せずに切り、`truncated: true` を付ける。trace 全体の大きさは条件数とこの長さで抑えられるので、別の上限は設けない。
+  - 出力は `matched` のときだけ、`then` の複製（JSON の値として再帰的に複製）を返す。`notMatched` と `invalid` には `output` キー自体がない。
 - **R1a-04**　サイズ予算は暫定で「バンドル・minify 後 8 KB gzip 以下」とし、計測値 +20% に締め直して `size-report.mjs` に固定する。評価時間は、条件数 16 と 256 の定義で p50/p95/p99 を、trace の有無に分けて記録する。収容件数や応答時間の保証値は、この計測を元に後で決める。
 
 ## v0.3 受入ケースとの対応

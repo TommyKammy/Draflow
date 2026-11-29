@@ -332,5 +332,69 @@
     "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
     "options": {"trace":"everything"},
     "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"invalid_options"}]}
+  },
+  {
+    "name": "a false output is returned, not mistaken for no output",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false},"outputSchema":{"id":"fixture.output","revision":1,"type":"boolean"},"then":false},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "options": {"trace":"none"},
+    "expected": {"status":"matched","value":true,"output":false}
+  },
+  {
+    "name": "a zero output is returned",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false},"outputSchema":{"id":"fixture.output","revision":1,"type":"number"},"then":0},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "options": {"trace":"none"},
+    "expected": {"status":"matched","value":true,"output":0}
+  },
+  {
+    "name": "an empty string output is returned",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false},"outputSchema":{"id":"fixture.output","revision":1,"type":"string"},"then":""},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "options": {"trace":"none"},
+    "expected": {"status":"matched","value":true,"output":""}
+  },
+  {
+    "name": "a null output is returned",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false},"outputSchema":{"id":"fixture.output","revision":1,"type":"string","nullable":true},"then":null},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "options": {"trace":"none"},
+    "expected": {"status":"matched","value":true,"output":null}
+  },
+  {
+    "name": "an object output is returned whole",
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "options": {"trace":"none"},
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false},"outputSchema":{"id":"fixture.output","revision":1,"type":"object","fields":{"approvalRoute":{"type":"string","required":true,"nullable":false},"reviewers":{"type":"array","items":{"type":"string"},"maxItems":4,"required":true,"nullable":false},"escalate":{"type":"boolean","required":false,"nullable":true}}},"then":{"approvalRoute":"projectAdmin","reviewers":["lead","owner"],"escalate":null}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "expected": {"status":"matched","value":true,"output":{"approvalRoute":"projectAdmin","reviewers":["lead","owner"],"escalate":null}}
+  },
+  {
+    "name": "no output without a match",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false},"outputSchema":{"id":"fixture.output","revision":1,"type":"boolean"},"then":false},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":true,"owner":"alice"},
+    "options": {"trace":"none"},
+    "expected": {"status":"notMatched","value":false},
+    "absent": ["output"]
+  },
+  {
+    "name": "a value-carrying trace records what each evaluated leaf read",
+    "options": {"trace":"conditionsWithValues"},
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"all":[{"field":"note","op":"isNull"},{"field":"ratio","op":"isMissing"},{"field":"delayDays","op":"gte","value":7},{"field":"urgent","op":"eq","value":true},{"field":"priority","op":"eq","value":"high"}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":null},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"all","result":"false"},{"path":"/when/all/0","op":"isNull","field":"note","result":"true","value":null},{"path":"/when/all/1","op":"isMissing","field":"ratio","result":"true"},{"path":"/when/all/2","op":"gte","field":"delayDays","result":"true","value":14},{"path":"/when/all/3","op":"eq","field":"urgent","result":"false","value":false},{"path":"/when/all/4","op":"eq","field":"priority","result":"skipped"}]}}
+  },
+  {
+    "name": "a value-carrying trace cuts long strings without splitting a surrogate pair",
+    "options": {"trace":"conditionsWithValues","limits":{"maxTraceStringLength":4}},
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"any":[{"field":"priority","op":"eq","value":"x"},{"field":"owner","op":"eq","value":"abcd"}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"abc😀z","urgent":false,"owner":"abcd"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"any","result":"true"},{"path":"/when/any/0","op":"eq","field":"priority","result":"false","value":"abc","truncated":true},{"path":"/when/any/1","op":"eq","field":"owner","result":"true","value":"abcd"}]}}
+  },
+  {
+    "name": "a value-carrying trace records the null that made a comparison invalid",
+    "options": {"trace":"conditionsWithValues"},
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"owner","op":"eq","value":"alice"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":null},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"null_value","path":"/when","field":"owner"}],"trace":{"conditions":[{"path":"/when","op":"eq","field":"owner","result":"invalid","value":null}]}}
   }
 ]

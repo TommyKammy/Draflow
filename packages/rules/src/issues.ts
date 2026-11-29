@@ -45,6 +45,7 @@ export type IssueReason =
   | 'too_many_values'
   | 'too_many_fields'
   | 'string_too_long'
+  | 'too_large'
   | 'too_many_issues';
 
 export interface DecisionIssue {

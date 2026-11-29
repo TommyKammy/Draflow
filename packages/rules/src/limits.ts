@@ -1,6 +1,6 @@
 /**
  * Limits the host sets through options. A definition can never change them.
- * Byte-size limits for definitions, inputs and outputs arrive with R1a-03.
+ * Byte sizes are UTF-8 bytes of compact JSON, as `JSON.stringify` writes it.
  */
 export interface RuleLimits {
   /** Nesting depth of `all`/`any` groups, and of object/array output schemas. */
@@ -11,8 +11,16 @@ export interface RuleLimits {
   maxInValues: number;
   /** Length, in UTF-16 code units, of any string in a definition or input. */
   maxStringLength: number;
-  /** Fields in an input schema. */
+  /** Fields in an input schema, and keys in an input. */
   maxInputFields: number;
+  /** Size of the definition document. */
+  maxDefinitionBytes: number;
+  /** Size of the input. */
+  maxInputBytes: number;
+  /** Size of the constant output (`then`). */
+  maxOutputBytes: number;
+  /** Length, in UTF-16 code units, beyond which a string in a value-carrying trace is cut. */
+  maxTraceStringLength: number;
 }
 
 export const DEFAULT_RULE_LIMITS: Readonly<RuleLimits> = Object.freeze({
@@ -21,6 +29,10 @@ export const DEFAULT_RULE_LIMITS: Readonly<RuleLimits> = Object.freeze({
   maxInValues: 256,
   maxStringLength: 4096,
   maxInputFields: 128,
+  maxDefinitionBytes: 64 * 1024,
+  maxInputBytes: 64 * 1024,
+  maxOutputBytes: 16 * 1024,
+  maxTraceStringLength: 256,
 });
 
 /**

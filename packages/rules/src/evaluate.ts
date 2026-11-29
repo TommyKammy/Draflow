@@ -3,13 +3,17 @@ import { type CheckedDefinition, checkResolved } from './definition.js';
 import { type InputValues, readInput } from './input.js';
 import type { DecisionIssue, IssueReason } from './issues.js';
 import { type RuleLimits, resolveLimits } from './limits.js';
-import type { Condition, JsonObject, LeafCondition, Operator, ResolvedRuleDefinition, Scalar } from './types.js';
+import { copyJson } from './output.js';
+import type { Condition, JsonObject, JsonValue, LeafCondition, Operator, ResolvedRuleDefinition, Scalar } from './types.js';
+import { truncate } from './utf8.js';
 
 /**
- * `conditions` (the default) records each condition's outcome without values;
- * `none` records nothing. A mode that also records values arrives with R1a-03.
+ * `conditions` (the default) records each condition's outcome without values.
+ * `conditionsWithValues` also records the input value each evaluated leaf read;
+ * enable it only where the host may show input values, never in a browser by
+ * default. `none` records nothing.
  */
-export type TraceMode = 'none' | 'conditions';
+export type TraceMode = 'none' | 'conditions' | 'conditionsWithValues';
 
 export interface EvaluationOptions {
   /** Host-set limits. A definition can never change them. */
@@ -27,6 +31,14 @@ export interface TraceEntry {
   /** Input field ID, for leaf conditions. */
   field?: string;
   result: ConditionOutcome;
+  /**
+   * `conditionsWithValues` only: the input value an evaluated leaf read. Absent when
+   * the field was missing or the leaf was skipped. Constants are not repeated here;
+   * `path` locates them in the pinned definition.
+   */
+  value?: Scalar | null;
+  /** Set when `value` was cut to `maxTraceStringLength`. */
+  truncated?: true;
 }
 
 export interface DecisionTrace {
@@ -45,12 +57,14 @@ export interface DecisionEvidence {
 
 /**
  * The outcome of one evaluation. `invalid` is never a kind of `notMatched`: hosts
- * must route it to an explicit error path. Constant outputs arrive with R1a-03.
+ * must route it to an explicit error path. `output` is a copy of `then`, present
+ * exactly when the rule matched and has a `then`, whatever its value (`false`, `0`,
+ * `""` and `null` included).
  */
 export type RuleResult =
-  | { status: 'matched'; value: true; evidence: DecisionEvidence; trace?: DecisionTrace }
-  | { status: 'notMatched'; value: false; evidence: DecisionEvidence; trace?: DecisionTrace }
-  | { status: 'invalid'; issues: DecisionIssue[]; evidence?: DecisionEvidence; trace?: DecisionTrace };
+  | { status: 'matched'; value: true; output?: JsonValue; evidence: DecisionEvidence; trace?: DecisionTrace }
+  | { status: 'notMatched'; value: false; output?: never; evidence: DecisionEvidence; trace?: DecisionTrace }
+  | { status: 'invalid'; issues: DecisionIssue[]; output?: never; evidence?: DecisionEvidence; trace?: DecisionTrace };
 
 type Outcome = 'true' | 'false' | 'invalid';
 
@@ -70,7 +84,7 @@ export function evaluateRule(resolved: ResolvedRuleDefinition, input: JsonObject
     }
     const limits = resolveLimits(options.limits);
     const mode = options.trace ?? 'conditions';
-    if (!limits || (mode !== 'none' && mode !== 'conditions')) {
+    if (!limits || (mode !== 'none' && mode !== 'conditions' && mode !== 'conditionsWithValues')) {
       issues.add('invalid_input', 'invalid_options');
       return { status: 'invalid', issues: issues.issues };
     }
@@ -82,13 +96,15 @@ export function evaluateRule(resolved: ResolvedRuleDefinition, input: JsonObject
     const values = readInput(input, checked.definition.inputSchema.fields, limits, issues);
     if (!values) return { status: 'invalid', issues: issues.issues, evidence };
 
-    const evaluator = new Evaluator(values, mode === 'conditions', issues);
-    const outcome = evaluator.condition(checked.definition.when, '/when');
+    const { definition } = checked;
+    const evaluator = new Evaluator(values, mode, limits.maxTraceStringLength, issues);
+    const outcome = evaluator.condition(definition.when, '/when');
     const trace = evaluator.trace ? { trace: { conditions: evaluator.trace } } : {};
     if (outcome === 'invalid') return { status: 'invalid', issues: issues.issues, evidence, ...trace };
-    return outcome === 'true'
-      ? { status: 'matched', value: true, evidence, ...trace }
-      : { status: 'notMatched', value: false, evidence, ...trace };
+    if (outcome === 'false') return { status: 'notMatched', value: false, evidence, ...trace };
+    // Whether there is an output depends on `then` being present, not on its value.
+    const output = Object.hasOwn(definition, 'then') ? { output: copyJson(definition.then!) } : {};
+    return { status: 'matched', value: true, ...output, evidence, ...trace };
   } catch {
     // Reachable only through objects that are not plain data (such as proxies that throw) or
     // limits so large that the stack runs out. Values are never included.
@@ -113,13 +129,16 @@ function evidenceOf({ definition, contentDigest }: CheckedDefinition): DecisionE
 /** Evaluates a checked definition; every condition, field and constant is known to be valid. */
 class Evaluator {
   readonly trace: TraceEntry[] | undefined;
+  readonly #withValues: boolean;
 
   constructor(
     readonly values: InputValues,
-    tracing: boolean,
+    mode: TraceMode,
+    readonly maxTraceStringLength: number,
     readonly issues: Collector,
   ) {
-    this.trace = tracing ? [] : undefined;
+    this.trace = mode === 'none' ? undefined : [];
+    this.#withValues = mode === 'conditionsWithValues';
   }
 
   condition(condition: Condition, path: string): Outcome {
@@ -127,8 +146,21 @@ class Evaluator {
     if (Object.hasOwn(condition, 'any')) return this.#group((condition as { any: Condition[] }).any, 'any', path);
     const leaf = condition as LeafCondition;
     const result = this.#leaf(leaf, path);
-    this.trace?.push({ path, op: leaf.op, field: leaf.field, result });
+    if (this.trace) {
+      const entry: TraceEntry = { path, op: leaf.op, field: leaf.field, result };
+      if (this.#withValues && this.values.has(leaf.field)) this.#record(entry, this.values.get(leaf.field)!);
+      this.trace.push(entry);
+    }
     return result;
+  }
+
+  #record(entry: TraceEntry, value: Scalar | null): void {
+    if (typeof value === 'string' && value.length > this.maxTraceStringLength) {
+      entry.value = truncate(value, this.maxTraceStringLength);
+      entry.truncated = true;
+    } else {
+      entry.value = value;
+    }
   }
 
   #group(items: Condition[], kind: 'all' | 'any', path: string): Outcome {

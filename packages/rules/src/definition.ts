@@ -63,7 +63,8 @@ export function checkResolved(resolved: unknown, limits: RuleLimits, issues: Col
   if (!Array.isArray(dependencies) || dependencies.length !== 0) issues.definition('unsupported_dependency');
 
   const definition = ownData(resolved, 'definition');
-  if (!checkPlainData(definition, [], limits.maxStringLength, maxNesting(limits), (code, reason, path) => issues.add(code, reason, path), 'invalid_definition')) {
+  const plain = { maxStringLength: limits.maxStringLength, maxNesting: maxNesting(limits), maxBytes: limits.maxDefinitionBytes };
+  if (!checkPlainData(definition, [], plain, (code, reason, path) => issues.add(code, reason, path), 'invalid_definition')) {
     return undefined;
   }
   validateDocument(definition, limits, issues);
@@ -114,6 +115,11 @@ function validateDocument(definition: unknown, limits: RuleLimits, issues: Colle
   if (hasOutput) {
     const schema = validateValueSchema(definition['outputSchema'], ['outputSchema'], 'root', 1, limits, issues);
     if (schema && hasThen) checkConstant(definition['then'] as JsonValue, schema, ['then'], issues);
+  }
+  if (hasThen) {
+    // The definition already passed the plain-data check, so this walk can only find the output too large.
+    const plain = { maxStringLength: limits.maxStringLength, maxNesting: maxNesting(limits), maxBytes: limits.maxOutputBytes };
+    checkPlainData(definition['then'], ['then'], plain, (code, reason, path) => issues.add(code, reason, path), 'invalid_definition');
   }
 
   if (Object.hasOwn(definition, 'when')) {

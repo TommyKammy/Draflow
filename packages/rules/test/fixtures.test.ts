@@ -1,7 +1,8 @@
 /// <reference types="node" />
 /**
  * Runs the shared evaluation fixtures (R-02). R1a-04 evaluates the same files in
- * Chromium and compares. Each case's `expected` lists the result keys it checks.
+ * Chromium and compares. Each case's `expected` lists the result keys it checks,
+ * and `absent` the keys the result must not have.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -13,6 +14,7 @@ interface Fixture {
   input: JsonObject;
   options?: EvaluationOptions;
   expected: Record<string, unknown>;
+  absent?: string[];
 }
 
 // Parsed with JSON.parse, not imported, so keys such as `__proto__` stay own data properties.
@@ -27,5 +29,6 @@ describe('evaluation fixtures', () => {
     const result = evaluateRule(fixture.definition, fixture.input, fixture.options) as unknown as Record<string, unknown>;
     const checked = Object.fromEntries(Object.keys(fixture.expected).map((key) => [key, result[key]]));
     expect(checked).toEqual(fixture.expected);
+    for (const key of fixture.absent ?? []) expect(Object.hasOwn(result, key), key).toBe(false);
   });
 });
