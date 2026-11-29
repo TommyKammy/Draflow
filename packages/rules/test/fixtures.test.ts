@@ -1,0 +1,31 @@
+/// <reference types="node" />
+/**
+ * Runs the shared evaluation fixtures (R-02). R1a-04 evaluates the same files in
+ * Chromium and compares. Each case's `expected` lists the result keys it checks.
+ */
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { type EvaluationOptions, evaluateRule, type JsonObject, type ResolvedRuleDefinition } from '../src/index.js';
+
+interface Fixture {
+  name: string;
+  definition: ResolvedRuleDefinition;
+  input: JsonObject;
+  options?: EvaluationOptions;
+  expected: Record<string, unknown>;
+}
+
+// Parsed with JSON.parse, not imported, so keys such as `__proto__` stay own data properties.
+const fixtures = JSON.parse(readFileSync(new URL('./fixtures/evaluation.json', import.meta.url), 'utf8')) as Fixture[];
+
+describe('evaluation fixtures', () => {
+  it('have unique names', () => {
+    expect(new Set(fixtures.map((fixture) => fixture.name)).size).toBe(fixtures.length);
+  });
+
+  it.each(fixtures.map((fixture) => [fixture.name, fixture] as const))('%s', (_, fixture) => {
+    const result = evaluateRule(fixture.definition, fixture.input, fixture.options) as unknown as Record<string, unknown>;
+    const checked = Object.fromEntries(Object.keys(fixture.expected).map((key) => [key, result[key]]));
+    expect(checked).toEqual(fixture.expected);
+  });
+});

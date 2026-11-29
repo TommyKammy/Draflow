@@ -7,6 +7,16 @@
 
 export { RULE_SCHEMA, SEMANTICS_STRICT_1, validateRuleDefinition } from './definition.js';
 export type { ValidationOptions, ValidationResult } from './definition.js';
+export { evaluateRule } from './evaluate.js';
+export type {
+  ConditionOutcome,
+  DecisionEvidence,
+  DecisionTrace,
+  EvaluationOptions,
+  RuleResult,
+  TraceEntry,
+  TraceMode,
+} from './evaluate.js';
 export type { DecisionIssue, IssueCode, IssueReason } from './issues.js';
 export { DEFAULT_RULE_LIMITS } from './limits.js';
 export type { RuleLimits } from './limits.js';

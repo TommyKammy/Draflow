@@ -31,7 +31,10 @@ export type IssueReason =
   | 'type_mismatch'
   | 'null_value'
   | 'not_integer'
-  // Output
+  // Input and evaluation
+  | 'missing_value'
+  | 'unexpected_error'
+  // Output (missing_required also marks a required input field that is absent)
   | 'then_without_output_schema'
   | 'output_schema_without_then'
   | 'missing_required'
