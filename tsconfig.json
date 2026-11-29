@@ -6,6 +6,7 @@
     { "path": "packages/runtime" },
     { "path": "packages/element" },
     { "path": "packages/storage" },
+    { "path": "packages/rules" },
     { "path": "apps/server" }
   ]
 }
