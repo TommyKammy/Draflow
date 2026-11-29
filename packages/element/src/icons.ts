@@ -29,6 +29,8 @@ const shapes: Record<string, string[]> = {
   fit: ['M4 9V4h5', 'M20 9V4h-5', 'M4 15v5h5', 'M20 15v5h-5'],
   open: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5H5V6h5'],
   previous: ['M5 5v14', 'M19 5l-9 7 9 7z'],
+  copy: ['M9 9h11v11H9z', 'M15 9V4H4v11h5'],
+  close: ['M6 6l12 12', 'M18 6L6 18'],
 };
 
 /** Fallback icon for a node type without one, by `meta.category`. */

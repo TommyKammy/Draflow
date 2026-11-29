@@ -42,7 +42,7 @@ test('authors and runs a mapped node with the keyboard in Japanese', async ({ pa
   await activate(button('挿入先 値'));
   await expect(dialog.getByLabel('値', { exact: true })).toHaveValue('={{ $json.message }}');
   await activate(button('このノードを実行'));
-  await expect(dialog.getByRole('heading', { name: '出力' }).locator('..').locator('pre')).toContainText('"mapped": "Hello Draflow"');
+  await expect(dialog.locator('section').filter({ has: page.getByRole('heading', { name: '出力' }) }).locator('pre')).toContainText('"mapped": "Hello Draflow"');
   await activate(button('閉じる'));
   await expect(card).toBeFocused();
   await page.keyboard.press('Enter');

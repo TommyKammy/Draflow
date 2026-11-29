@@ -6,6 +6,7 @@ import { portLabels } from '../ports.js';
 import { renderHints } from './hints.js';
 import { fieldPath, type Mapping } from './mapping.js';
 import { button, renderFields } from './fields.js';
+import { labelButton, nodeIcon } from '../icons.js';
 
 interface Actions {
   registry: NodeRegistry;
@@ -49,6 +50,13 @@ export function nodeDetails(actions: Actions, t: Translate) {
   const title = document.createElement('h2');
   title.id = 'details-title';
   const version = document.createElement('small');
+  const tile = document.createElement('span');
+  tile.className = 'node-icon';
+  const identity = document.createElement('div');
+  identity.className = 'details-identity';
+  const names = document.createElement('div');
+  names.append(title, version);
+  identity.append(tile, names);
   const header = document.createElement('header');
   const step = button(t('Execute step'), () => {
     if (!draft || !flush(true)) return;
@@ -110,7 +118,14 @@ export function nodeDetails(actions: Actions, t: Translate) {
   discard.hidden = true;
   const dismiss = button(t('Close'), () => { if (flush(true)) close(); });
   dismiss.autofocus = true;
-  header.append(title, version, previous, step, stop, duplicate, rename, dismiss, discard);
+  step.className = 'primary';
+  labelButton(step, 'run', t('Execute step'), false, true);
+  for (const [control, name] of [[duplicate, 'copy'], [rename, 'edit'], [dismiss, 'close']] as const) {
+    control.classList.add('icon-button');
+    labelButton(control, name, control.textContent!, true);
+  }
+  const spacer = document.createElement('span');
+  spacer.className = 'spacer';
   const panes = document.createElement('div');
   panes.className = 'details-panes';
   const tabs = document.createElement('nav');
@@ -129,10 +144,13 @@ export function nodeDetails(actions: Actions, t: Translate) {
     });
   }
   const mode = document.createElement('nav');
+  mode.className = 'details-mode';
+  mode.setAttribute('aria-label', t('Parameters') + ' / ' + t('Settings'));
   const form = document.createElement('form');
   form.setAttribute('aria-labelledby', 'details-title');
   form.onsubmit = e => { e.preventDefault(); flush(true); };
   const feedback = document.createElement('p');
+  feedback.className = 'details-feedback';
   feedback.setAttribute('aria-live', 'polite');
   let settingsMode = false;
   for (const name of ['Parameters', 'Settings']) mode.append(button(t(name), () => {
@@ -140,18 +158,21 @@ export function nodeDetails(actions: Actions, t: Translate) {
     settingsMode = name === 'Settings';
     renderForm();
   }));
-  sections[1]!.append(mode, form, feedback);
+  sections[1]!.append(form, feedback);
+  ['details-input', 'details-node', 'details-output'].forEach((name, i) => sections[i]!.classList.add(name));
   dialog.append(header, tabs, panes, renameDialog);
   let draft: WorkflowNode | undefined;
   const previews: (() => void)[] = [];
   let runIndex = -1;
   const runChoice = document.createElement('span');
-  header.insertBefore(runChoice, step);
+  header.append(identity, mode, spacer, runChoice, previous, step, stop, duplicate, rename, discard, dismiss);
   let ancestor = '', append = false, dragging = false;
   let mapping: Mapping | undefined;
   let mappingTask: TaskData | undefined;
   const mappingControls = document.createElement('div');
+  mappingControls.className = 'mapping-controls';
   const pinControls = document.createElement('div');
+  pinControls.className = 'pin-controls';
   const inputPanel = dataPanel('Input', t, () => {
     clearMapping();
     renderMapping();
@@ -163,7 +184,9 @@ export function nodeDetails(actions: Actions, t: Translate) {
   const reasons = document.createElement('div');
   reasons.className = 'task-hints';
   reasons.hidden = true;
-  sections[2]!.append(reasons, outputPanel.root, pinControls);
+  // The branch reasons sit between the output's controls and its data, as part of the output.
+  outputPanel.root.insertBefore(reasons, outputPanel.root.lastElementChild);
+  sections[2]!.append(outputPanel.root, pinControls);
   function task() { return draft && actions.tasks(draft.id)[runIndex]; }
   function clearMapping() {
     mapping = undefined;
@@ -370,7 +393,11 @@ export function nodeDetails(actions: Actions, t: Translate) {
     });
     pin.disabled = !actions.canEdit() || (pinned === undefined && (!pinnable || !items || currentTask?.status !== 'success'));
     pinControls.append(pin);
-    if (!pinnable) pinControls.append(' ' + t('Pinning requires a single main[0] output.'));
+    if (!pinnable) {
+      const note = document.createElement('small');
+      note.textContent = t('Pinning requires a single main[0] output.');
+      pinControls.append(note);
+    }
     for (const update of previews) update();
     feedback.textContent = currentTask?.error?.message ?? actions.failure() ?? '';
     renderHints(reasons, actions.hasOutput(id) ? currentTask?.hints : undefined, draft, t);
@@ -384,6 +411,9 @@ export function nodeDetails(actions: Actions, t: Translate) {
       draft = structuredClone(node);
       title.textContent = node.name;
       version.textContent = node.type + ' · v' + node.typeVersion;
+      const meta = actions.registry.get(node.type, node.typeVersion)?.meta;
+      dialog.dataset.category = meta?.category ?? 'unknown';
+      tile.replaceChildren(nodeIcon(meta?.icon, meta?.category ?? ''));
       settingsMode = false;
       showPane(1);
       refresh();
