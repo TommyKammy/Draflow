@@ -170,7 +170,7 @@ export const styles = `
   /* Editor layout: header, a canvas that fills the remaining height with floating tools, and results below. */
   .editor { --accent:#1f6f50; --ok:#1f7a4d; --error:#c0392b; --line:color-mix(in srgb, CanvasText 13%, Canvas);
     --line-strong:color-mix(in srgb, CanvasText 24%, Canvas); --muted:color-mix(in srgb, CanvasText 64%, Canvas);
-    display:flex; flex-direction:column; height:100%; padding:0; overflow:clip }
+    display:flex; flex-direction:column; height:100%; padding:0; overflow:auto }
   .editor [hidden] { display:none !important }
   .editor > header, .canvas-stage, .results { font-size:14px }
   .editor > header { flex:none; justify-content:flex-start; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line) }
@@ -190,7 +190,8 @@ export const styles = `
   .editor > header button.primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
   :is(.editor > header, .edit-tools, .node-actions) button.icon-button { width:36px; padding:0; border-color:transparent; background:transparent }
   .editor > header button.quiet { height:28px; padding:0 8px; font-size:12px }
-  .canvas-stage { position:relative; flex:1 1 auto; min-height:clamp(320px,55vh,640px); display:flex }
+  /* The basis sizes the canvas in an auto-height host; in a sized host it grows or shrinks to the remaining height. */
+  .canvas-stage { position:relative; flex:1 1 clamp(320px,55vh,640px); min-height:200px; display:flex }
   .canvas-stage .canvas-panel { flex:1; display:flex; flex-direction:column; margin:0; border:0; border-radius:0; min-height:0 }
   .canvas-stage .canvas { flex:1; height:auto; min-height:0 }
   .edit-tools { position:absolute; left:12px; top:12px; z-index:2; display:flex; flex-direction:column; gap:2px; padding:4px;
@@ -200,7 +201,7 @@ export const styles = `
     border:1px solid var(--line); border-radius:10px; box-shadow:0 4px 12px #1018281a }
   .canvas-stage .node-actions button { height:32px; padding:0 9px; font-size:12px; border-color:transparent; background:transparent }
   .canvas-stage .node-actions button.icon-button { width:32px; padding:0 }
-  .results { flex:none; display:flex; flex-wrap:wrap; max-height:min(45vh,26rem); overflow:auto; border-top:1px solid var(--line) }
+  .results { flex:0 1 auto; min-height:min(8rem,100%); display:flex; flex-wrap:wrap; max-height:min(45vh,26rem); overflow:auto; border-top:1px solid var(--line) }
   .results > .execution-log { flex:999 1 30rem; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px;
     border-right:1px solid var(--line) }
   .results-output { flex:1 1 22rem; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px }

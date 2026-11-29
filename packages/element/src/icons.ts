@@ -41,7 +41,7 @@ export function icon(name: string, filled = false) {
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', filled ? 'icon filled' : 'icon');
-  for (const shape of shapes[name] ?? shapes.box!) {
+  for (const shape of Object.hasOwn(shapes, name) ? shapes[name]! : shapes.box!) {
     if (shape.startsWith('c:')) {
       const [cx, cy, r] = shape.slice(2).split(',');
       const circle = document.createElementNS(svgNS, 'circle');
@@ -57,7 +57,9 @@ export function icon(name: string, filled = false) {
 }
 
 export function nodeIcon(name: string | undefined, category: string) {
-  return icon(name && shapes[name] ? name : categoryIcons[category] ?? 'box');
+  // Own-property checks so names like `constructor` fall back instead of resolving to Object.prototype.
+  if (name && Object.hasOwn(shapes, name)) return icon(name);
+  return icon(Object.hasOwn(categoryIcons, category) ? categoryIcons[category]! : 'box');
 }
 
 /**
