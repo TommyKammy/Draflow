@@ -13,7 +13,9 @@ any web app.
 The browser demo includes a persistent blank canvas, a Manual → Set example,
 and an HTTP example with a host-supplied mock. Follow the
 [embedding guide](docs/embedding.md) to build Manual → Set → If and embed
-the editor using either the custom element or the vanilla API.
+the editor using either the custom element or the vanilla API. Draflow is not on
+npm yet: `pnpm build && pnpm pack:packages` writes installable tarballs to
+`packages-dist/` for hosts outside this repository.
 
 ## Quick start
 
@@ -25,6 +27,7 @@ pnpm test
 pnpm build
 node examples/run-workflow.mjs
 pnpm size
+pnpm package:check
 ```
 
 Run `pnpm dev` to open the demo at the URL printed by Vite. Select **実行** in the

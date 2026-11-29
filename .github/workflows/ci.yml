@@ -29,6 +29,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Packed packages install into an empty host
+        run: pnpm package:check
       - run: node examples/run-workflow.mjs
       - run: pnpm size
       - run: pnpm bench:expression

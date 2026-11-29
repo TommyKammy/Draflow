@@ -4,7 +4,13 @@
   "description": "Pure TypeScript workflow model, expression engine, and executor for Draflow.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TommyKammy/Draflow.git",
+    "directory": "packages/core"
+  },
   "sideEffects": false,
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "draflow-source": "./src/index.ts",
@@ -12,7 +18,11 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },

@@ -1,12 +1,19 @@
 {
   "name": "@draflow/element",
   "version": "0.1.0",
+  "description": "Embeddable workflow editor for Draflow, as a custom element or a vanilla function.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TommyKammy/Draflow.git",
+    "directory": "packages/element"
+  },
   "sideEffects": [
     "./dist/define.js",
     "./src/define.ts"
   ],
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "draflow-source": "./src/index.ts",
@@ -21,7 +28,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "!dist/.tsbuildinfo"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json"

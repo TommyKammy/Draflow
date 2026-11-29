@@ -53,9 +53,45 @@ Vite が表示した URL を開く。「ワークフローを選択」で選び�
 
 所属と折りたたみ状態は `meta.draflowEditor.groups` に保存される。各グループは `id, label, members, collapsed` を持ち、`members` は所属ノードの ID の配列。閲覧専用での展開・折りたたみは表示中だけ有効になる。
 
+## パッケージを入手する
+
+Draflow はまだ npm に公開していない。リポジトリの外のホストでは、このリポジトリでパッケージを tarball にしてからインストールする。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm pack:packages
+```
+
+`packages-dist/` に5つの tarball ができる。ホストのプロジェクトで、そのすべてをまとめてインストールする。
+
+```sh
+npm install /path/to/Draflow/packages-dist/draflow-*.tgz
+```
+
+| パッケージ | 用途 | 実行時の依存 |
+| --- | --- | --- |
+| `@draflow/core` | ワークフローの型・検証・式・実行エンジン | なし |
+| `@draflow/nodes` | 標準ノード | `@draflow/core` |
+| `@draflow/runtime` | 公開とトリガー発火（メモリ内） | `@draflow/core` |
+| `@draflow/storage` | ワークフローと実行履歴のストア | `@draflow/core` |
+| `@draflow/element` | エディタ（Custom Element と関数 API） | `@draflow/core`, `@draflow/storage` |
+
+すべて ESM のみで、TypeScript の型定義を同梱している。UI なしで実行するだけなら `core` と `nodes`（必要なら `runtime` と `storage`）で足り、`element` は不要。
+
+`pnpm pack:packages` は tarball を作るたびに次のことを確かめる。CI でも `pnpm package:check` として同じ確認をしている。
+
+- 公開エントリが tarball に含まれている。
+- 外部パッケージに依存していない。
+- 空のプロジェクトにオフラインでインストールできる。
+- この文書の Custom Element と関数 API の例が、インストールしたパッケージだけで型チェックとバンドルを通る。
+- UI なしの Manual → Set → If が Node で動く。
+
+このリポジトリ内のホストは、`workspace:*` で依存に追加し、ルートで `pnpm build` してから使う。デモのホスト実装は [main.ts](../apps/demo/main.ts) にある。
+
 ## Web Component をホストする
 
-このリポジトリ内のホストでは、利用する `@draflow/core`、`@draflow/element`、`@draflow/nodes`、`@draflow/storage` を `workspace:*` で依存に追加する。先にルートで `pnpm build` を実行し、Vite などの ESM バンドラーから各パッケージの公開エントリを読み込む。デモのホスト実装は [main.ts](../apps/demo/main.ts) にある。
+Vite などの ESM バンドラーから各パッケージの公開エントリを読み込む。
 
 ```html
 <draflow-editor locale="ja" theme="auto"></draflow-editor>
