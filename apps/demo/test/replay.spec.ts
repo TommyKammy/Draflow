@@ -36,8 +36,9 @@ test('replays historical HTTP → Filter → Set data offline and copies without
   const dialog = page.getByRole('dialog');
   await launcher.click();
   const replay = dialog.getByRole('region', { name: 'Execution replay' });
-  await dialog.getByRole('button', { name: 'Replay', exact: true }).click();
-  await replay.getByText('Recorded workflow', { exact: true }).click();
+  await dialog.getByRole('button', { name: /^Replay/ }).click();
+  await expect(replay.getByText('Recorded workflow', { exact: true })).toBeVisible();
+  await replay.getByText('Connections and JSON', { exact: true }).click();
   await expect(replay.getByText('Recorded HTTP · main[0] → Filter · main[0]', { exact: true })).toBeVisible();
   await expect(replay.getByText('Filter · main[0] → Set · main[0]', { exact: true })).toBeVisible();
   const next = replay.getByRole('button', { name: 'Next task' });
@@ -50,7 +51,7 @@ test('replays historical HTTP → Filter → Set data offline and copies without
   await replay.getByRole('button', { name: 'Previous task' }).click();
   await page.keyboard.press('Escape');
   await expect(launcher).toBeFocused();
-  await launcher.click(); await dialog.getByRole('button', { name: 'Replay', exact: true }).click();
+  await launcher.click(); await dialog.getByRole('button', { name: /^Replay/ }).click();
   expect(await fixture.evaluate(f => f.calls())).toBe(2);
   await replay.getByRole('button', { name: 'Copy to editor' }).click();
   const copied = await page.evaluate(() => document.querySelector('draflow-editor')!.workflow!);
@@ -97,7 +98,7 @@ test('late detail never replaces another replay, a closed dialog or a new docume
   const open = (run: string) => dialog.getByRole('listitem').filter({ hasText: run }).getByRole('button', { name: 'Replay' }).click();
   await page.getByRole('button', { name: 'Execution history' }).click();
   await open('slow'); await open('fast');
-  const visible = dialog.getByRole('region', { name: 'Execution replay' }).getByRole('heading').first();
+  const visible = dialog.getByRole('region', { name: 'Execution replay' });
   await expect(visible).toContainText('fast');
   await state.evaluate(s => s.release()); await expect(visible).toContainText('fast');
   await open('slow'); await page.keyboard.press('Escape'); await state.evaluate(s => s.release());
@@ -227,7 +228,7 @@ test('follows recorded run indices and ports when a node runs repeatedly', async
   });
   await page.getByRole('button', { name: 'Execution history' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Replay', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Replay/ }).click();
   const replay = dialog.getByRole('region', { name: 'Execution replay' });
   const next = replay.getByRole('button', { name: 'Next task' });
   await next.click(); await next.click();
@@ -255,9 +256,11 @@ test('a delayed deletion preserves a different replay and its keyboard focus', a
   await page.getByRole('button', { name: 'Execution history' }).click();
   const rows = page.getByRole('dialog').getByRole('listitem');
   const deleted = rows.filter({ hasText: 'delete-A' });
-  await deleted.getByRole('button', { name: 'Delete' }).click();
+  await deleted.getByRole('button', { name: 'Delete', exact: true }).click();
   await rows.filter({ hasText: 'inspect-B' }).getByRole('button', { name: 'Replay' }).click();
-  const heading = page.getByRole('heading', { name: /inspect-B/ });
+  const replay = page.getByRole('region', { name: 'Execution replay' });
+  await expect(replay).toContainText('inspect-B');
+  const heading = replay.getByRole('heading', { name: /^Replay · / });
   await expect(heading).toBeFocused();
   await release.evaluate(resume => resume());
   await expect(deleted).toHaveCount(0);
@@ -298,9 +301,10 @@ test('deleting the replayed run shows executions recorded while replay was open'
   await page.getByRole('button', { name: 'Execution history' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Replay' }).click();
-  await expect(dialog.getByRole('heading', { name: /older/ })).toBeFocused();
+  await expect(dialog.getByRole('region', { name: 'Execution replay' })).toContainText('older');
+  await expect(dialog.getByRole('heading', { name: /^Replay · / })).toBeFocused();
   await run('newer');
-  await dialog.getByRole('listitem').filter({ hasText: 'older' }).getByRole('button', { name: 'Delete' }).click();
+  await dialog.getByRole('listitem').filter({ hasText: 'older' }).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(dialog.getByRole('listitem')).toHaveText(/newer/);
   await expect(dialog.getByRole('region', { name: 'Execution replay' })).toHaveCount(0);
 });
