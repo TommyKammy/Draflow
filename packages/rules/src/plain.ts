@@ -16,7 +16,10 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 /**
  * Checks, without reading any property through a getter, that `root` is JSON data:
  * plain objects and dense arrays of own enumerable data properties, finite numbers,
- * strings no longer than `maxStringLength`, no cycles and no prototype-reaching keys.
+ * strings no longer than `maxStringLength`, no prototype-reaching keys, and a tree:
+ * an object or array reached twice is a cycle or a shared reference. Data parsed
+ * from JSON never shares values, and rejecting sharing keeps every later walk over
+ * the definition linear in its size instead of exponential in its depth.
  * Values nested more than `maxNesting` levels below `root` are reported and not
  * visited, so a hostile document costs time and memory in proportion to that
  * bound. Iterative, so deep nesting cannot overflow the stack.
@@ -38,6 +41,7 @@ export function checkPlainData(
     report(reason === 'string_too_long' || reason === 'too_deep' ? 'limit_exceeded' : code, reason, pointer(path));
   };
   const onPath = new Set<object>();
+  const seen = new Set<object>();
   const stack: { value: unknown; path: Path; exit?: object }[] = [{ value: root, path: rootPath }];
   while (stack.length > 0) {
     const { value, path, exit } = stack.pop()!;
@@ -65,16 +69,18 @@ export function checkPlainData(
       fail('too_deep', path);
       continue;
     }
-    if (onPath.has(value)) {
-      fail('circular_reference', path);
+    if (seen.has(value)) {
+      fail(onPath.has(value) ? 'circular_reference' : 'shared_reference', path);
       continue;
     }
+    seen.add(value);
     const array = Array.isArray(value);
     if (array ? Object.getPrototypeOf(value) !== Array.prototype : !isPlainObject(value)) {
       fail('not_plain_data', path);
       continue;
     }
     const keys = Reflect.ownKeys(value);
+    const length = array ? (value as unknown[]).length : 0;
     const children: { value: unknown; path: Path }[] = [];
     let valid = true;
     for (const key of keys) {
@@ -91,8 +97,9 @@ export function checkPlainData(
         continue;
       }
       if (array) {
-        // Dense arrays only: own keys are exactly 0..length-1 plus length.
-        if (!/^(?:0|[1-9]\d*)$/.test(key)) {
+        // Dense arrays only: own keys are exactly the indices 0..length-1 plus length.
+        // A numeric-looking key at or past length is not an index and cannot fill a hole.
+        if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length) {
           fail('not_plain_data', [...path, key]);
           valid = false;
           continue;
@@ -108,7 +115,7 @@ export function checkPlainData(
       }
       children.push({ value: descriptor.value, path: [...path, array ? Number(key) : key] });
     }
-    if (array && keys.length - 1 !== (value as unknown[]).length) {
+    if (array && keys.length - 1 !== length) {
       fail('not_plain_data', path);
       valid = false;
     }

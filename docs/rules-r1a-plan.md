@@ -120,7 +120,7 @@ export type DecisionIssue = {
 ### 各 Issue の補足
 
 - **R1a-00**　`package-check.mjs` の空ホスト検査に「rules だけを導入した consumer」を加える。`@draflow/rules` だけを依存に持つ project で評価を実行し、esbuild でブラウザ向けにバンドルしたときの入力に `@draflow/rules` の dist 以外が含まれないことを確認する。
-- **R1a-01**　検証は最初の誤りで止めず、全 issue を定義の走査順に集める（100件で打ち切り、`too_many_issues` を付ける）。同じ定義からは常に同じ配列を返す。`schemaVersion` と `semanticsVersion` が未対応のときは、文書の意味を推測せずその issue だけを返す。`hasField`/`isMissing` は任意 field、`isNull`/`isNotNull` は nullable な field にだけ書ける（正しい入力では常に同じ結果になる条件は定義の誤りとする）。
+- **R1a-01**　検証は最初の誤りで止めず、全 issue を定義の走査順に集める（100件で打ち切り、`too_many_issues` を付ける）。同じ定義からは常に同じ配列を返す。`schemaVersion` と `semanticsVersion` が未対応のときは、文書の意味を推測せずその issue だけを返す。`hasField`/`isMissing` は任意 field、`isNull`/`isNotNull` は nullable な field にだけ書ける（正しい入力では常に同じ結果になる条件は定義の誤りとする）。定義は木でなければならず、循環参照に加えて共有参照（同じオブジェクトを2か所から参照）も拒否する。JSON から読んだ定義には現れず、共有を許すと後続の走査が深さに対して指数的になるため。
 - **R1a-02**　評価中に例外を外へ投げない。想定外の値も `invalid` に変換する。fixture は `{ name, definition, input, options?, expected }` の JSON とし、R1a-04 の同値性試験と共有する。
 - **R1a-03**　`conditionsWithValues` でも文字列は上限の長さで切り詰める。evidence には定義の参照、`semanticsVersion`、入出力スキーマの参照だけを入れ、入力値を入れない。
 - **R1a-04**　サイズ予算は暫定で「バンドル・minify 後 8 KB gzip 以下」とし、計測値 +20% に締め直して `size-report.mjs` に固定する。評価時間は、条件数 16 と 256 の定義で p50/p95/p99 を、trace の有無に分けて記録する。収容件数や応答時間の保証値は、この計測を元に後で決める。

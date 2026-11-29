@@ -1,11 +1,13 @@
 import { type DecisionIssue, type IssueCode, type IssueReason, type Path, pointer } from './issues.js';
 import { MAX_ISSUES } from './limits.js';
 
-/** Collects issues in the order they are found, up to MAX_ISSUES. */
+/** Collects issues in the order they are found, keeping the first MAX_ISSUES. */
 export class Collector {
   readonly issues: DecisionIssue[] = [];
+  #found = 0;
 
   add(code: IssueCode, reason: IssueReason, path?: Path | string, field?: string): void {
+    this.#found++;
     if (this.issues.length > MAX_ISSUES) return;
     if (this.issues.length === MAX_ISSUES) {
       this.issues.push({ code: 'limit_exceeded', reason: 'too_many_issues' });
@@ -22,8 +24,12 @@ export class Collector {
     this.add('invalid_definition', reason, path, field);
   }
 
+  /**
+   * Issues found so far, including those past the cap. Callers compare counts to
+   * tell whether a part was valid, so this must keep growing after the cap.
+   */
   get count(): number {
-    return this.issues.length;
+    return this.#found;
   }
 }
 

@@ -280,12 +280,32 @@ describe('plain data', () => {
     expect(reasons(issuesOf(rule({ metadata: { constructor: 1 } })))).toEqual(['dangerous_key /metadata/constructor']);
   });
 
-  it('rejects cycles but allows shared values', () => {
+  it('rejects cycles and shared references, as JSON cannot express either', () => {
     const shared = { a: 1 };
-    expect(issuesOf(rule({ metadata: { x: shared, y: shared } }))).toEqual([]);
+    expect(reasons(issuesOf(rule({ metadata: { x: shared, y: shared } })))).toEqual(['shared_reference /metadata/y']);
     const cyclic: Json = {};
     cyclic['self'] = cyclic;
     expect(reasons(issuesOf(rule({ metadata: cyclic })))).toEqual(['circular_reference /metadata/self']);
+  });
+
+  it('stays linear on graphs that share values at every level', () => {
+    // 35 levels of { a: node, b: node }: 36 objects, but 2^35 paths if sharing were walked.
+    let node: Json = { leaf: true };
+    for (let level = 0; level < 35; level++) node = { a: node, b: node };
+    const started = Date.now();
+    const found = reasons(issuesOf(rule({ metadata: node })));
+    expect(found[0]).toMatch(/^shared_reference \/metadata(\/a)+\/b$/);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('accepts only real indices as array keys', () => {
+    // A numeric-looking key past length is a plain property, not an index, and cannot fill the hole.
+    const holed = new Array(1) as unknown as Json;
+    holed['4294967295'] = { field: 'delayDays', op: 'gt', value: 0 };
+    expect(reasons(issuesOf(rule({ when: { all: holed } })))).toEqual(['not_plain_data /when/all/4294967295']);
+    const extra = [{ field: 'delayDays', op: 'gt', value: 0 }] as unknown as Json;
+    extra['1'] = undefined;
+    expect(issuesOf(rule({ when: { all: extra } }))).not.toEqual([]);
   });
 
   it('escapes JSON Pointer segments', () => {
@@ -334,9 +354,9 @@ describe('limits', () => {
   });
 
   it('limits the number of conditions', () => {
-    const leaves = Array.from({ length: 3 }, () => ({ field: 'delayDays', op: 'gt', value: 0 }));
-    expect(issuesOf(rule({ when: { all: leaves } }), { limits: { maxConditions: 4 } })).toEqual([]);
-    expect(reasons(issuesOf(rule({ when: { all: [...leaves, ...leaves] } }), { limits: { maxConditions: 4 } }))).toEqual([
+    const leaves = (count: number) => Array.from({ length: count }, () => ({ field: 'delayDays', op: 'gt', value: 0 }));
+    expect(issuesOf(rule({ when: { all: leaves(3) } }), { limits: { maxConditions: 4 } })).toEqual([]);
+    expect(reasons(issuesOf(rule({ when: { all: leaves(6) } }), { limits: { maxConditions: 4 } }))).toEqual([
       'too_many_conditions /when/all/3',
     ]);
   });
@@ -357,6 +377,16 @@ describe('limits', () => {
     const issues = issuesOf(rule({ when: { all: leaves } }));
     expect(issues).toHaveLength(101);
     expect(issues[100]).toEqual({ code: 'limit_exceeded', reason: 'too_many_issues' });
+  });
+
+  it('still rejects an invalid part found after the cap, without throwing', () => {
+    // Before counting issues past the cap, an invalid output schema found here looked
+    // valid and the constant check then read its missing items.
+    const extra = Object.fromEntries(Array.from({ length: 101 }, (_, index) => ['x' + index, 1]));
+    const definition = rule({ ...extra, outputSchema: { id: 'out', revision: 1, type: 'array', maxItems: 2 }, then: [1] });
+    const result = validateRuleDefinition(resolved(definition));
+    expect(result.ok).toBe(false);
+    expect(result.ok ? [] : result.issues.at(-1)).toEqual({ code: 'limit_exceeded', reason: 'too_many_issues' });
   });
 
   it('returns the same issues every time', () => {

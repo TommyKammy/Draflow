@@ -12,6 +12,7 @@ export type IssueReason =
   | 'not_plain_data'
   | 'dangerous_key'
   | 'circular_reference'
+  | 'shared_reference'
   | 'not_finite'
   | 'unknown_property'
   | 'missing_property'
