@@ -40,6 +40,11 @@ test('lists runs beside the replay of the chosen run', async ({ page }) => {
   await expect(replay.locator('.replay-stepper [aria-live]')).toContainText('タスク 1 / 2');
   await expect(dialog.getByText('実行を選ぶとリプレイを表示します。')).toBeHidden();
 
+  // Dialog button styles leave the recorded canvas's node cards at their canvas size.
+  const node = replay.locator('.replay-graph .node-card').first();
+  await expect(node).toHaveCSS('display', 'grid');
+  await expect(node).toHaveCSS('height', '72px');
+
   const [list, pane] = await Promise.all([dialog.locator('.history-runs').boundingBox(), replay.boundingBox()]);
   expect(list!.x + list!.width).toBeLessThanOrEqual(pane!.x + 1);
   const panels = await replay.locator('.replay-data > .data-panel').all();

@@ -118,15 +118,16 @@ export const styles = `
     box-shadow:0 24px 48px #1018283d; overscroll-behavior:contain; --pane:color-mix(in srgb, CanvasText 2.5%, Canvas) }
   :is(.node-details, .execution-history)[open] { display:flex; flex-direction:column }
   :is(.node-details, .execution-history)::backdrop { background:#1b212766 }
-  :is(.node-details, .execution-history) button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px;
+  /* Dialog controls; the replay canvas keeps its own node card and port styles. */
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)) { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px;
     border:1px solid var(--line-strong); border-radius:8px; background:Canvas; color:CanvasText; font:inherit; font-size:12.5px;
     font-weight:500; white-space:nowrap }
-  :is(.node-details, .execution-history) button:not(:disabled):hover { background:color-mix(in srgb, CanvasText 6%, Canvas) }
-  :is(.node-details, .execution-history) button:disabled { color:GrayText; cursor:default }
-  :is(.node-details, .execution-history) button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
-  :is(.node-details, .execution-history) button.primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
-  :is(.node-details, .execution-history) button.primary:disabled { opacity:.55; color:#fff }
-  :is(.node-details, .execution-history) button.icon-button { width:34px; padding:0; border-color:transparent; background:transparent }
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)):not(:disabled):hover { background:color-mix(in srgb, CanvasText 6%, Canvas) }
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)):disabled { color:GrayText; cursor:default }
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)).primary { background:var(--accent); border-color:var(--accent); color:#fff }
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)).primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)).primary:disabled { opacity:.55; color:#fff }
+  :is(.node-details, .execution-history) button:where(:not(.replay-graph *)).icon-button { width:34px; padding:0; border-color:transparent; background:transparent }
   :is(.node-details, .execution-history) > header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:56px; padding:8px 12px 8px 16px;
     border-bottom:1px solid var(--line) }
   :is(.node-details, .execution-history) > header .spacer { flex:1 }
