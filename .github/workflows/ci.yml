@@ -34,6 +34,7 @@ jobs:
       - run: node examples/run-workflow.mjs
       - run: pnpm size
       - run: pnpm bench:expression
+      - run: pnpm bench:rules
 
       - uses: actions/setup-node@v4
         with:
