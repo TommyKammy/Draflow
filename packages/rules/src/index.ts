@@ -5,11 +5,12 @@
  * randomness, no DOM or Node APIs. See docs/rules-r1a-plan.md.
  */
 
-/** The `schema` value every rule definition carries. */
-export const RULE_SCHEMA = 'draflow.rule';
-
-/** The only evaluation semantics this build implements. */
-export const SEMANTICS_STRICT_1 = 'strict/1';
+export { RULE_SCHEMA, SEMANTICS_STRICT_1, validateRuleDefinition } from './definition.js';
+export type { ValidationOptions, ValidationResult } from './definition.js';
+export type { DecisionIssue, IssueCode, IssueReason } from './issues.js';
+export { DEFAULT_RULE_LIMITS } from './limits.js';
+export type { RuleLimits } from './limits.js';
+export type * from './types.js';
 
 /**
  * Evaluator build information, for hosts to record as audit metadata.

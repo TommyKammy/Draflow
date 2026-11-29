@@ -45,7 +45,7 @@ export type ResolvedRuleDefinition = {
 };
 
 export function validateRuleDefinition(
-  resolved: ResolvedRuleDefinition, options?: EvaluationOptions,
+  resolved: ResolvedRuleDefinition, options?: { limits?: Partial<RuleLimits> },
 ): { ok: true } | { ok: false; issues: DecisionIssue[] };
 
 export function evaluateRule(
@@ -86,7 +86,9 @@ export type DecisionIssue = {
 | サイズ | UTF-8 のバイト数を自前で数える（`TextEncoder` は ES2022 の lib にないため）。JSON の直列化サイズで判定する |
 | version | `schema` が `draflow.rule` 以外、`schemaVersion` が 1 以外、`semanticsVersion` が `strict/1` 以外は `unsupported_version` |
 
-## 上限の初期値（R1a-03 で境界試験、R1a-04 の計測で見直す）
+## 上限の初期値（R1a-01・R1a-03 で境界試験、R1a-04 の計測で見直す）
+
+深さ・条件数・`in` の要素数・文字列の長さ・field 数は、定義を安全に検証するために必要なので R1a-01 で実装する。UTF-8 のバイト数による上限は R1a-03 で実装する。定義の JSON の入れ子は、`maxDepth` から導いた上限（`2 × maxDepth + 8`）を超えた部分を読まずに拒否する。これにより、悪意のある深い文書でも検証の時間とメモリが上限に比例する範囲に収まる。
 
 | 上限 | 既定 | 超過時 |
 | --- | --- | --- |
@@ -110,15 +112,15 @@ export type DecisionIssue = {
 | G0-02a | ADR-A と `docs/adr/` の作成 | `docs/adr/0001-rules-package.md` | 本書の ADR-A 節の内容がレビューで合意される |
 | G0-04 | README の非目標の更新 | `README.md` | 企画書 v0.3 第1章の対応表と矛盾しない（forms・RBAC/SSO は引き続き非目標、不変 revision は追加） |
 | R1a-00 | パッケージの骨組みと検査への登録 | `packages/rules/{package.json,tsconfig.json,src/index.ts}`、`tsconfig.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、`packages/rules/test/boundary.test.ts` | 空の entry が build・pack・空ホストへの導入を通る。境界試験（依存方向、禁止 API、runtime dependency 0）が通る |
-| R1a-01 | 型と定義の検証 | `src/types.ts`、`src/definition.ts`、`src/schema.ts`、`src/issues.ts` | R-01：全分岐の事前検証、未知の version・演算子・field、型の不一致、空グループ、null 定数、`integer` 違反、`dependencies` が空でない、を path 付きで拒否する |
+| R1a-01 | 型と定義の検証、構造の上限 | `src/types.ts`、`src/definition.ts`、`src/schema.ts`、`src/issues.ts`、`src/collector.ts`、`src/limits.ts`、`src/plain.ts` | R-01：全分岐の事前検証、未知の version・演算子・field、型の不一致、空グループ、null 定数、`integer` 違反、`dependencies` が空でない、を path 付きで拒否する。getter を実行せずに plain data を確認し、深さ・条件数・`in`・文字列・field 数の上限を境界値で試験する |
 | R1a-02 | 入力の検証と厳密な評価 | `src/input.ts`、`src/evaluate.ts` | R-02、R-04：missing と null の仕様、型の不一致、数値・文字列・集合、短絡、`skipped`、invalid と未一致の分離、入力を変更しない |
-| R1a-03 | 定数出力・trace・上限 | `src/output.ts`、`src/trace.ts`、`src/limits.ts`、`src/utf8.ts` | R-03、R-05、R-11、R-12：false/0/空文字/null の出力と `then` 省略の区別、既定 trace に値がない、各上限の境界値（上限ちょうどは受理、+1 で拒否）、危険なキー |
+| R1a-03 | 定数出力・trace・バイト数の上限 | `src/output.ts`、`src/trace.ts`、`src/limits.ts`、`src/utf8.ts` | R-03、R-05、R-11、R-12：false/0/空文字/null の出力と `then` 省略の区別、既定 trace に値がない、各上限の境界値（上限ちょうどは受理、+1 で拒否）、危険なキー |
 | R1a-04 | 公開 entry・配布物・同値性・計測 | `src/index.ts`、`packages/rules/test/fixtures/*.json`、`apps/demo/test/rules-equivalence.spec.ts`、`apps/demo/bench/rules.mjs`、`package.json`（`bench:rules`） | R-08、P-02：tarball だけで Node から評価できる。同じ fixture を Node（vitest）と Chromium（Playwright）で評価し結果が一致する。サイズ予算と評価時間を記録する |
 
 ### 各 Issue の補足
 
 - **R1a-00**　`package-check.mjs` の空ホスト検査に「rules だけを導入した consumer」を加える。`@draflow/rules` だけを依存に持つ project で評価を実行し、esbuild でブラウザ向けにバンドルしたときの入力に `@draflow/rules` の dist 以外が含まれないことを確認する。
-- **R1a-01**　検証は最初の誤りで止めず、上限の範囲内で全 issue を集める。issue の順序は定義の走査順に固定し、同じ定義からは常に同じ配列を返す。
+- **R1a-01**　検証は最初の誤りで止めず、全 issue を定義の走査順に集める（100件で打ち切り、`too_many_issues` を付ける）。同じ定義からは常に同じ配列を返す。`schemaVersion` と `semanticsVersion` が未対応のときは、文書の意味を推測せずその issue だけを返す。`hasField`/`isMissing` は任意 field、`isNull`/`isNotNull` は nullable な field にだけ書ける（正しい入力では常に同じ結果になる条件は定義の誤りとする）。
 - **R1a-02**　評価中に例外を外へ投げない。想定外の値も `invalid` に変換する。fixture は `{ name, definition, input, options?, expected }` の JSON とし、R1a-04 の同値性試験と共有する。
 - **R1a-03**　`conditionsWithValues` でも文字列は上限の長さで切り詰める。evidence には定義の参照、`semanticsVersion`、入出力スキーマの参照だけを入れ、入力値を入れない。
 - **R1a-04**　サイズ予算は暫定で「バンドル・minify 後 8 KB gzip 以下」とし、計測値 +20% に締め直して `size-report.mjs` に固定する。評価時間は、条件数 16 と 256 の定義で p50/p95/p99 を、trace の有無に分けて記録する。収容件数や応答時間の保証値は、この計測を元に後で決める。
