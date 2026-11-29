@@ -1,0 +1,162 @@
+/**
+ * Checks that the published packages work outside this repository.
+ *
+ *   pnpm build
+ *   pnpm package:check                      # pack, verify, install into an empty host
+ *   pnpm package:check --out packages-dist  # also keep the tarballs for another host
+ *
+ * 1. `pnpm pack` each package (workspace:* becomes the real version).
+ * 2. Verify each tarball: every export target exists, no build cache is shipped,
+ *    and runtime dependencies are only other @draflow packages.
+ * 3. `npm install` the tarballs offline into an empty project, then:
+ *    - type-check and bundle the embedding guide's custom element and vanilla
+ *      snippets from that project, with no aliases or source conditions;
+ *    - run a headless Manual → Set → If workflow in Node.
+ */
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { build } from 'esbuild';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const packages = ['core', 'nodes', 'element', 'runtime', 'storage'];
+const outIndex = process.argv.indexOf('--out');
+const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
+const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
+const problems = [];
+const run = (command, args, cwd) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+try {
+  const tarballs = join(work, 'tarballs');
+  mkdirSync(tarballs);
+  for (const name of packages) {
+    run('pnpm', ['pack', '--pack-destination', tarballs], join(root, 'packages', name));
+  }
+  const files = readdirSync(tarballs).filter((file) => file.endsWith('.tgz')).sort();
+
+  for (const file of files) {
+    const tarball = join(tarballs, file);
+    const entries = new Set(run('tar', ['-tzf', tarball]).split('\n').filter(Boolean).map((entry) => entry.replace(/^package\//, '')));
+    const manifest = JSON.parse(run('tar', ['-xzOf', tarball, 'package/package.json']));
+    const where = `${manifest.name} (${file})`;
+    const targets = [manifest.types, ...Object.values(manifest.exports ?? {}).flatMap((entry) =>
+      typeof entry === 'string' ? [entry] : Object.values(entry))].filter(Boolean);
+    for (const target of targets) {
+      if (!entries.has(target.replace(/^\.\//, ''))) problems.push(`${where}: export target ${target} is not in the tarball`);
+    }
+    for (const entry of entries) {
+      if (entry.endsWith('.tsbuildinfo')) problems.push(`${where}: ships build cache ${entry}`);
+    }
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      for (const [dependency, range] of Object.entries(manifest[field] ?? {})) {
+        if (String(range).startsWith('workspace:')) problems.push(`${where}: ${field}.${dependency} is still ${range}`);
+        if (!dependency.startsWith('@draflow/')) problems.push(`${where}: runtime dependency ${dependency} breaks the zero-dependency promise`);
+      }
+    }
+  }
+
+  // Installing would fail or mislead on a broken manifest, so report those first.
+  if (problems.length) throw new Error('tarballs are not publishable');
+
+  const host = join(work, 'host');
+  mkdirSync(host);
+  writeFileSync(join(host, 'package.json'), JSON.stringify({
+    name: 'draflow-empty-host', private: true, type: 'module',
+    dependencies: Object.fromEntries(files.map((file) => [
+      '@draflow/' + file.replace(/^draflow-/, '').replace(/-\d.*\.tgz$/, ''), 'file:' + join(tarballs, file),
+    ])),
+  }, null, 2));
+  run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock'], host);
+
+  // The guide's own snippets, so the documentation and the packages cannot drift apart.
+  const guide = readFileSync(join(root, 'docs/embedding.md'), 'utf8');
+  const snippet = (heading) => {
+    const section = guide.split(/^## /m).find((part) => part.startsWith(heading));
+    const code = section?.match(/```ts\n([\s\S]*?)```/)?.[1];
+    if (!code) throw new Error(`docs/embedding.md: no ts example under "## ${heading}"`);
+    return code;
+  };
+  writeFileSync(join(host, 'element.ts'), snippet('Web Component をホストする'));
+  writeFileSync(join(host, 'vanilla.ts'), snippet('通常の HTML 要素に埋め込む'));
+  // Plain JS so Node resolves the installed packages' exports itself; type-checked with checkJs.
+  writeFileSync(join(host, 'headless.mjs'), `
+import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWorkflow } from '@draflow/core';
+import { ifNode, manualTriggerNode, setNode, standardNodes } from '@draflow/nodes';
+import { MemoryRuntime } from '@draflow/runtime';
+import { MemoryWorkflowStore } from '@draflow/storage';
+
+const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
+const workflow = createWorkflow({
+  id: 'packed', name: 'Packed',
+  nodes: [
+    createNode({ id: 'm', type: 'draflow.manualTrigger', name: 'Manual', position: { x: 0, y: 0 } }),
+    createNode({ id: 's', type: 'draflow.set', name: 'Set', position: { x: 240, y: 0 },
+      parameters: { mode: 'manual', includeOtherFields: false, assignments: [{ name: 'color', value: 'green' }] } }),
+    createNode({ id: 'i', type: 'draflow.if', name: 'If', position: { x: 480, y: 0 },
+      parameters: { conditions: { combinator: 'and', conditions: [{ left: '={{ $json.color }}', operator: 'equals', right: 'green' }] } } }),
+  ],
+  connections: [
+    createConnection({ node: 'm', port: 'main', index: 0 }, { node: 's', port: 'main', index: 0 }),
+    createConnection({ node: 's', port: 'main', index: 0 }, { node: 'i', port: 'main', index: 0 }),
+  ],
+});
+const result = await new ExecutionEngine({ registry }).run(workflow).done;
+const branches = result.runData['i']?.[0]?.output?.['main']?.map((items) => items?.length ?? 0);
+if (result.status !== 'success' || branches?.join() !== '1,0') throw new Error('Unexpected If result: ' + JSON.stringify(branches));
+const store = new MemoryWorkflowStore();
+await store.save(workflow);
+if ((await store.load('packed'))?.nodes.length !== 3) throw new Error('MemoryWorkflowStore did not round-trip');
+if (typeof MemoryRuntime !== 'function' || standardNodes.length === 0) throw new Error('Missing runtime exports');
+console.log('headless: Manual → Set → If routed 1 item to True');
+`);
+  writeFileSync(join(host, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022', lib: ['ES2022', 'DOM', 'DOM.Iterable'], module: 'ESNext', moduleResolution: 'Bundler',
+      strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
+    },
+    files: ['element.ts', 'vanilla.ts', 'headless.mjs'],
+  }, null, 2));
+  try {
+    run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], host);
+  } catch (error) {
+    problems.push('type-check of the guide snippets against the installed packages failed:\n' + (error.stdout || error.message));
+  }
+
+  const installed = join(host, 'node_modules', '@draflow') + sep;
+  const sizes = [];
+  for (const entry of ['element.ts', 'vanilla.ts']) {
+    const result = await build({
+      entryPoints: [join(host, entry)], absWorkingDir: host, bundle: true, write: false, format: 'esm',
+      platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',
+    });
+    for (const input of Object.keys(result.metafile.inputs)) {
+      const path = resolve(host, input);
+      if (path === join(host, entry)) continue;
+      if (!path.startsWith(installed) || !path.includes(sep + 'dist' + sep)) {
+        problems.push(`${entry}: bundled ${relative(host, path)} instead of an installed dist file`);
+      }
+    }
+    sizes.push(`${entry.replace('.ts', '')} ${(gzipSync(result.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
+  }
+  console.log(run('node', ['headless.mjs'], host).trim());
+
+  if (out) {
+    mkdirSync(out, { recursive: true });
+    for (const file of files) cpSync(join(tarballs, file), join(out, file));
+  }
+  if (problems.length) {
+    console.error(problems.map((problem) => '✗ ' + problem).join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.log(`✓ ${files.length} packages install into an empty host; guide snippets build from them (${sizes.join(', ')})`);
+    if (out) console.log(`Tarballs: ${relative(process.cwd(), out) || '.'}/ — install with: npm install ${files.map((f) => relative(process.cwd(), join(out, f))).join(' ')}`);
+  }
+} catch (error) {
+  console.error([...problems.map((problem) => '✗ ' + problem), '✗ ' + (error.stderr?.trim() || error.message)].join('\n'));
+  process.exitCode = 1;
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}

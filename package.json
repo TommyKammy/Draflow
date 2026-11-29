@@ -16,7 +16,9 @@
     "dev": "tsc -b tsconfig.json && pnpm --filter @draflow/demo dev",
     "test:browser": "playwright test",
     "bench:expression": "node apps/demo/bench/expression.mjs",
-    "bench:canvas": "playwright test -c playwright.bench.config.ts"
+    "bench:canvas": "playwright test -c playwright.bench.config.ts",
+    "package:check": "node scripts/package-check.mjs",
+    "pack:packages": "node scripts/package-check.mjs --out packages-dist"
   },
   "devDependencies": {
     "typescript": "7.0.2",
