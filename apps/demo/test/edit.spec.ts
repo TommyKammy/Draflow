@@ -160,7 +160,7 @@ test('builds Manual → Set → If from an empty canvas using search and output 
   await page.getByRole('button', { name: 'ノードを追加' }).click();
   const search = dialog.getByRole('searchbox');
   await expect(search).toBeFocused();
-  await dialog.getByRole('combobox').selectOption('trigger');
+  await dialog.getByRole('group', { name: 'カテゴリ' }).getByRole('button', { name: 'トリガー' }).click();
   await search.fill('absent');
   await expect(dialog.getByText('該当するノードがありません')).toBeVisible();
   await search.fill('NuAl');

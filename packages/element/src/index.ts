@@ -9,12 +9,12 @@ import {
   type RunData, type TaskData, type RunHandle, type RunOptions, type RunResult, type Workflow,
 } from '@draflow/core';
 import { translator } from './locale.js';
-import { itemCount, portSlots, slotName } from './ports.js';
+import { itemCount, portLabels, portSlots, slotName } from './ports.js';
 import { labelButton } from './icons.js';
 import { connectionDialog } from './connect.js';
 import { executionLog } from './execution-log.js';
 import { nodeDetails } from './details/view.js';
-import { fragment } from './store/edit.js';
+import { fragment, type Placement } from './store/edit.js';
 import { createNodeCreator } from './creator.js';
 import { tidyPositions } from './canvas/tidy.js';
 import { createCanvas } from './canvas/view.js';
@@ -111,6 +111,13 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     commit({ type: 'add', nodeType, position: canvas.centerPoint(preferred), ...(placement && { placement }) });
   });
   let selectedEdge: string | undefined;
+  function creatorSource(from: Placement['from']) {
+    const node = workflow.nodes.find(n => n.id === from.node);
+    if (!node) return undefined;
+    const outputs = registry.get(node.type, node.typeVersion)?.ports.outputs ?? [];
+    const label = portLabels(outputs)[from.port]?.[from.index];
+    return { node: node.name, port: slotName(translator(locale()), from.port, from.index, label) };
+  }
   const locale = () => shell.lang === 'ja' ? 'ja' : 'en';
   let cached: RunData | undefined;
   const dirty = new Set<string>();
@@ -154,7 +161,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     editGroup: g => groupForm.open(g, true, translator(locale())), selectionChanged: refreshEditing,
     openNote: note => sticky.open(note, true, canEdit(), translator(locale())),
     openDetails: id => details.open(id),
-    createFrom: from => { if (canEdit()) creator.open(locale(), { from }); },
+    createFrom: from => { if (canEdit()) creator.open(locale(), { from }, creatorSource(from)); },
     selectEdge: id => { selectedEdge = id; refreshEditing(); },
   });
   const tools = document.createElement('div');
@@ -167,7 +174,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   }
   const add = tool(() => {
     const edge = workflow.connections.find(e => e.id === selectedEdge);
-    creator.open(locale(), edge ? { from: edge.from, edge } : undefined);
+    creator.open(locale(), edge ? { from: edge.from, edge } : undefined, edge && creatorSource(edge.from));
   });
   const wiring = connectionDialog(canvas.scene, (from, to) => commit({ type: 'connect', from, to }));
   const connect = tool(() => wiring.open(translator(locale())));

@@ -58,10 +58,11 @@ export const styles = `
   .node-card { position:absolute; box-sizing:border-box; width:180px; height:72px; display:grid;
     grid-template-columns:32px minmax(0,1fr); column-gap:10px; row-gap:1px; align-content:center; align-items:center;
     padding:0 12px; text-align:start; border:1px solid var(--line-strong); border-radius:12px; background:Canvas;
-    color:CanvasText; box-shadow:0 1px 2px #1018280f; font:inherit; font-size:13px; --tint:#5b6670 }
-  .node-card[data-category=trigger] { --tint:#c25a0a } .node-card[data-category=flow] { --tint:#2a63c4 }
-  .node-card[data-category=transform] { --tint:#7444c2 } .node-card[data-category=network] { --tint:#0f7c80 }
-  .node-card[data-category=human] { --tint:#b03a74 }
+    color:CanvasText; box-shadow:0 1px 2px #1018280f; font:inherit; font-size:13px }
+  /* Category colours shared by cards, the details dialog and the node creator. */
+  [data-category] { --tint:#5b6670 }
+  [data-category=trigger] { --tint:#c25a0a } [data-category=flow] { --tint:#2a63c4 } [data-category=transform] { --tint:#7444c2 }
+  [data-category=network] { --tint:#0f7c80 } [data-category=human] { --tint:#b03a74 }
   .node-icon { grid-row:1 / span 3; width:32px; height:32px; border-radius:8px; display:flex; align-items:center; justify-content:center;
     color:var(--tint); background:color-mix(in srgb, var(--tint) 14%, Canvas) }
   .node-icon .icon { width:17px; height:17px }
@@ -119,12 +120,9 @@ export const styles = `
   /* Node details: a near-full-screen dialog with input, parameters and output side by side. */
   .node-details { box-sizing:border-box; width:min(96rem,calc(100vw - 40px)); height:calc(100dvh - 40px); max-width:none; max-height:none;
     padding:0; overflow:hidden; color:CanvasText; background:Canvas; border:0; border-radius:14px; font-size:13px; line-height:1.45;
-    box-shadow:0 24px 48px #1018283d; overscroll-behavior:contain; --tint:#5b6670; --pane:color-mix(in srgb, CanvasText 2.5%, Canvas) }
+    box-shadow:0 24px 48px #1018283d; overscroll-behavior:contain; --pane:color-mix(in srgb, CanvasText 2.5%, Canvas) }
   .node-details[open] { display:flex; flex-direction:column }
   .node-details::backdrop { background:#1b212766 }
-  .node-details[data-category=trigger] { --tint:#c25a0a } .node-details[data-category=flow] { --tint:#2a63c4 }
-  .node-details[data-category=transform] { --tint:#7444c2 } .node-details[data-category=network] { --tint:#0f7c80 }
-  .node-details[data-category=human] { --tint:#b03a74 }
   .node-details button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px;
     border:1px solid var(--line-strong); border-radius:8px; background:Canvas; color:CanvasText; font:inherit; font-size:12.5px;
     font-weight:500; white-space:nowrap }
@@ -250,7 +248,7 @@ export const styles = `
     .node-details { width:100vw; height:100dvh; border-radius:0 }
     .node-details > header { gap:6px }
     .details-mode { order:5; flex-basis:100%; margin:0 }
-    .node-details button,.node-creator button {min-height:40px}
+    .node-details button,.node-creator .creator-categories button {min-height:40px}
     .details-node .field-tools { top:-8px }
     .node-details :is(.field-tools, .segmented, .mapping-fields, .data-scroll) button { min-height:30px }
     .details-panes { display:block; overflow:auto }
@@ -259,13 +257,43 @@ export const styles = `
     .node-details .details-tabs { display:flex; gap:4px; padding:6px 12px; border-bottom:1px solid var(--line) }
     .node-details .details-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
   }
-  .node-creator { box-sizing:border-box; width:min(26rem,92vw); max-height:80vh; overflow:auto; overscroll-behavior:contain;
-    padding:1.25rem; background:Canvas; color:CanvasText; border:1px solid GrayText; border-radius:10px }
-  .node-creator::backdrop { background:#0006 }
-  .node-creator input,.node-creator select { display:block; box-sizing:border-box; width:100%; padding:.45rem; margin:.65rem 0; font:inherit }
-  .node-creator h3 { margin:1rem 0 .25rem; font-size:.85rem }
-  .node-creator div button { display:block; text-align:start; width:100%; color:CanvasText; background:Canvas }
-  .node-creator div button:hover,.node-creator div button:focus-visible { background:color-mix(in srgb,CanvasText 10%,Canvas) }
+  /* Node creator: a panel docked to the right edge, over a lightly dimmed canvas. */
+  .node-creator { box-sizing:border-box; width:min(28rem,100vw); max-width:none; height:100dvh; max-height:none; margin:0 0 0 auto; padding:0;
+    border:0; border-left:1px solid var(--line); border-radius:0; background:Canvas; color:CanvasText; font-size:13px;
+    box-shadow:-8px 0 24px #1018281a; overflow:hidden; overscroll-behavior:contain }
+  .node-creator[open] { display:flex; flex-direction:column }
+  .node-creator::backdrop { background:color-mix(in srgb, CanvasText 12%, transparent) }
+  .node-creator button { min-height:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer }
+  .node-creator > header { flex:none; display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; justify-content:flex-start; gap:12px; padding:16px 16px 12px; border-bottom:1px solid var(--line) }
+  .creator-title { display:flex; align-items:center; gap:8px }
+  .creator-title h2 { flex:1; margin:0; font-size:15px; font-weight:600 }
+  .node-creator .icon-button { width:36px; height:36px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; color:var(--muted) }
+  .node-creator .icon-button:hover { background:color-mix(in srgb, CanvasText 7%, Canvas); color:CanvasText }
+  .creator-source { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0; font-size:12px; color:var(--muted) }
+  .source-chip { display:inline-flex; align-items:center; gap:4px; min-height:24px; padding:0 8px; border-radius:6px; font-weight:500;
+    color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, Canvas) }
+  .source-chip .icon { width:12px; height:12px }
+  .creator-search { position:relative; display:flex; align-items:center }
+  .creator-search .icon { position:absolute; left:11px; width:16px; height:16px; color:var(--muted); pointer-events:none }
+  .creator-search input { box-sizing:border-box; width:100%; height:40px; padding:0 12px 0 36px; border:1px solid var(--line-strong);
+    border-radius:10px; background:Canvas; color:CanvasText; font:inherit }
+  .creator-search input:focus-visible { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent) }
+  .creator-categories { display:flex; flex-wrap:wrap; gap:6px }
+  .node-creator .creator-categories button { height:28px; padding:0 10px; border:1px solid var(--line-strong); border-radius:14px; font-size:12px; color:var(--muted) }
+  .node-creator .creator-categories button:hover { color:CanvasText; border-color:var(--muted) }
+  .node-creator .creator-categories button[aria-pressed=true] { border-color:var(--accent); background:var(--accent); color:#fff; font-weight:500 }
+  .creator-results { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding-bottom:12px }
+  .creator-results h3 { margin:0; padding:14px 16px 4px; font-size:11.5px; font-weight:600; letter-spacing:.04em; color:var(--muted) }
+  .node-creator .creator-item { width:100%; min-height:52px; display:flex; align-items:center; gap:12px; padding:6px 16px; text-align:start }
+  .node-creator .creator-item:is(:hover, :focus-visible, .suggested) { background:color-mix(in srgb, CanvasText 5%, Canvas) }
+  .node-creator .creator-item.suggested { background:color-mix(in srgb, var(--accent) 8%, Canvas) }
+  .node-creator .creator-item:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+  .creator-item .node-icon { width:34px; height:34px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:9px;
+    color:var(--tint); background:color-mix(in srgb, var(--tint) 14%, Canvas) }
+  .creator-item .node-icon .icon { width:17px; height:17px }
+  .creator-item strong { display:block; font-weight:600 }
+  .creator-item small { display:block; font-size:12px; color:var(--muted) }
+  .creator-empty { margin:0; padding:24px 16px; color:var(--muted); text-align:center }
   .node-card {cursor:grab; -webkit-user-select:none}
   .port {cursor:crosshair}
   .world > svg.edges path[data-edge-id] {pointer-events:stroke;cursor:pointer;stroke-width:3}

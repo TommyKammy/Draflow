@@ -31,6 +31,7 @@ const shapes: Record<string, string[]> = {
   previous: ['M5 5v14', 'M19 5l-9 7 9 7z'],
   copy: ['M9 9h11v11H9z', 'M15 9V4H4v11h5'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
+  chevron: ['M9 6l6 6-6 6'],
 };
 
 /** Fallback icon for a node type without one, by `meta.category`. */
