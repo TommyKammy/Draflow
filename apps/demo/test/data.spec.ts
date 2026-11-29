@@ -110,17 +110,18 @@ test('pages a union of table columns, searches JSON and reports schema types', a
   });
   await page.locator('[data-node-id="set"]').dblclick();
   const panel = page.getByRole('dialog').locator('section').filter({ has: page.getByRole('heading', { name: 'Input', exact: true }) });
-  const view = panel.getByRole('combobox', { name: 'Input view' });
-  await view.selectOption('Table');
+  const view = panel.getByRole('group', { name: 'Input view' });
+  await view.getByRole('button', { name: 'Table' }).click();
+  await expect(view.getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByRole('columnheader', { name: 'extra' })).toBeVisible();
   await expect(panel.locator('tbody tr')).toHaveCount(100);
   await panel.getByRole('button', { name: 'Next' }).click();
   await expect(panel.locator('tbody tr')).toHaveCount(1);
   await expect(panel.locator('tbody')).toContainText('needle');
-  await view.selectOption('Schema');
+  await view.getByRole('button', { name: 'Schema' }).click();
   await expect(panel.locator('dl')).toContainText('number');
   await panel.getByRole('searchbox').fill('needle');
-  await view.selectOption('JSON');
+  await view.getByRole('button', { name: 'JSON' }).click();
   expect(JSON.parse(await panel.locator('pre').innerText())).toEqual([{ n: 100, extra: 'needle' }]);
 });
 

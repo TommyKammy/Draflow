@@ -4,9 +4,10 @@ import { complete, type CompletionData, type Suggestion } from './completion.js'
 let nextId = 0;
 
 export function bindCompletion(text: HTMLInputElement | HTMLTextAreaElement, parent: HTMLElement,
-  data: () => CompletionData, t: Translate) {
+  data: () => CompletionData, t: Translate, triggerParent = parent) {
   const trigger = document.createElement('button');
   trigger.type = 'button';
+  trigger.className = 'suggest';
   trigger.textContent = t('Suggest');
   trigger.setAttribute('aria-label', t('Expression suggestions'));
   const list = document.createElement('div');
@@ -19,7 +20,8 @@ export function bindCompletion(text: HTMLInputElement | HTMLTextAreaElement, par
   text.setAttribute('aria-keyshortcuts', 'Control+Space');
   trigger.setAttribute('aria-controls', list.id);
   list.hidden = true;
-  parent.append(trigger, list);
+  triggerParent.append(trigger);
+  parent.append(list);
   let candidates: Suggestion[] = [], index = 0, composing = false;
   function close() {
     list.hidden = true;

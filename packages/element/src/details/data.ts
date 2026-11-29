@@ -12,6 +12,22 @@ export function choice(name: string, options: [string, string][], value: string,
   el.onchange = () => change(el.value);
   return el;
 }
+/** A segmented control: one pressed button per option, named as a group. */
+export function segmented(name: string, options: [string, string][], value: string, change: (value: string) => void) {
+  const el = document.createElement('div');
+  el.className = 'segmented';
+  el.setAttribute('role', 'group');
+  el.setAttribute('aria-label', name);
+  for (const [id, label] of options) {
+    const option = button(label, () => {
+      for (const other of el.children) other.setAttribute('aria-pressed', String(other === option));
+      change(id);
+    });
+    option.setAttribute('aria-pressed', String(id === value));
+    el.append(option);
+  }
+  return el;
+}
 export function entries(value: JsonValue, path: FieldPath = []): { path: FieldPath; value: JsonValue }[] {
   if (value === null || typeof value !== 'object') return [];
   return Object.entries(value).flatMap(([k, v]) => {
@@ -22,22 +38,30 @@ export function entries(value: JsonValue, path: FieldPath = []): { path: FieldPa
 
 export function dataPanel(name: string, t: Translate, selectionChanged: () => void) {
   const root = document.createElement('div');
+  root.className = 'data-panel';
   const heading = document.createElement('h3');
   heading.textContent = t(name);
+  const head = document.createElement('div');
+  head.className = 'pane-head';
   let data: PortData | undefined;
   let labels: Record<string, (string | undefined)[]> = {};
   let mode = 'JSON', query = '', page = 0, item = 0, port = 'main', slot = 0;
   let explicitPort = false;
   const controls = document.createElement('div');
+  controls.className = 'pane-tools';
   const search = document.createElement('input');
   search.type = 'search';
   search.setAttribute('aria-label', t('Search ' + name));
   search.placeholder = t('Search');
   const body = document.createElement('div');
-  root.append(heading, controls, body);
+  body.className = 'pane-body';
+  root.append(head, controls, body);
   search.oninput = () => { query = search.value.toLowerCase(); page = 0; renderBody(); };
   const items = () => data?.[port]?.[slot] ?? [];
   const count = document.createElement('small');
+  const headTools = document.createElement('div');
+  headTools.className = 'pane-head-tools';
+  head.append(heading, count, headTools);
   function renderBody() {
     body.replaceChildren();
     const list = items();
@@ -105,7 +129,7 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
     render(); selectionChanged();
   }
   function render() {
-    controls.replaceChildren(); body.replaceChildren();
+    controls.replaceChildren(); headTools.replaceChildren(); body.replaceChildren(); count.textContent = '';
     const slots = Object.entries(data ?? {}).flatMap(([key, values]) => values.flatMap((value, i) =>
       value === null ? [] : [{ key, i, length: value.length }]));
     if (!slots.length) return;
@@ -122,9 +146,10 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
     index.onchange = () => { if (index.value && index.validity.valid) { page = Math.floor((index.valueAsNumber - 1) / 100); pick(index.valueAsNumber - 1); } };
     const label = document.createElement('label');
     label.append(t('Item'), index);
-    controls.append(label, choice(t(name + ' view'), ['Schema', 'Table', 'JSON'].map(v => [v, t(v)]), mode, v => {
+    headTools.append(segmented(t(name + ' view'), ['Schema', 'Table', 'JSON'].map(v => [v, t(v)]), mode, v => {
       mode = v; page = 0; renderBody();
-    }), search, count);
+    }));
+    controls.append(label, search);
     renderBody();
   }
   return { root,
@@ -134,7 +159,7 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
       labels = names;
       if (data !== value || renamed) { data = value; render(); }
     },
-    reset() { data = undefined; controls.replaceChildren(); body.replaceChildren(); mode = 'JSON'; query = search.value = ''; page = item = slot = 0; port = 'main'; explicitPort = false; },
+    reset() { data = undefined; controls.replaceChildren(); headTools.replaceChildren(); body.replaceChildren(); count.textContent = ''; mode = 'JSON'; query = search.value = ''; page = item = slot = 0; port = 'main'; explicitPort = false; },
     selection() { return { port, slot, index: item, item: items()[item] }; },
   };
 }

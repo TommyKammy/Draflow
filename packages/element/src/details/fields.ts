@@ -112,9 +112,17 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
       continue;
     }
 
+    // Each field gets a wrapper so its label, mode toggle, preview and insert button stay together.
+    const wrapper = document.createElement('div');
+    wrapper.className = 'field';
+    wrapper.dataset.type = field.type;
+    parent.append(wrapper);
     const label = document.createElement('label');
     label.append(ctx.t(field.label));
-    parent.append(label);
+    // Small controls shown beside the label: the fixed/expression toggle and the suggestions trigger.
+    const tools = document.createElement('span');
+    tools.className = 'field-tools';
+    wrapper.append(label, tools);
     const constrained = ['select', 'multiSelect', 'number', 'boolean'].includes(field.type);
     if (constrained && !field.noExpression) {
       const toggle = button(ctx.t(expressionValue ? 'Fixed' : 'Expression'), () => {
@@ -128,7 +136,8 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
         write(expressionValue ? saved.fixed : saved.expression ?? '={{ ' + JSON.stringify(current ?? '') + ' }}', true);
       });
       toggle.setAttribute('aria-label', ctx.t(field.label) + ' · ' + toggle.textContent);
-      parent.append(toggle);
+      toggle.className = 'mode-toggle';
+      tools.append(toggle);
     }
     function bindMapping(control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
       const dataPath = field.type === 'string' ? field.requiresDataPath : undefined;
@@ -158,7 +167,7 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
       const apply = button(ctx.t('Insert'), insert);
       apply.className = 'insert-mapping';
       apply.setAttribute('aria-label', ctx.t('Insert into') + ' ' + ctx.t(field.label));
-      parent.append(apply);
+      wrapper.append(apply);
       control.ondragover = e => { if (ctx.dragging?.()) e.preventDefault(); };
       control.ondrop = e => {
         if (ctx.dragging?.()) { e.preventDefault(); insert(); }
@@ -252,12 +261,14 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
       else updatePreview(value);
     }
     if (typeof value === 'string') literalNote(value);
-    text.oninput = read;
+    const markExpression = () => wrapper.classList.toggle('expression', !field.noExpression && text.value.startsWith('='));
+    markExpression();
+    text.oninput = () => { read(); markExpression(); };
     label.append(text);
     if (!field.noExpression && (text instanceof HTMLTextAreaElement || text.type === 'text')) {
-      bindCompletion(text, parent, ctx.completion, ctx.t);
+      bindCompletion(text, wrapper, ctx.completion, ctx.t, tools);
     }
-    parent.append(preview);
+    wrapper.append(preview);
     bindMapping(text);
   }
 }

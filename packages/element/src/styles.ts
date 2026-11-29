@@ -116,43 +116,148 @@ export const styles = `
   .command-palette p:empty {display:none}
   dialog { color-scheme:inherit }
   :where(button,select,input,textarea,summary):focus-visible { outline:2px solid Highlight; outline-offset:2px }
-  .node-details { box-sizing:border-box; width:min(74rem,96vw); max-height:90vh; overflow:auto; color:CanvasText; background:Canvas;
-    border:1px solid GrayText; border-radius:10px; padding:1rem; overscroll-behavior:contain }
-  .node-details::backdrop { background:#0006 }
-  .details-panes { display:grid; grid-template-columns:minmax(0,1fr) minmax(16rem,1.4fr) minmax(0,1fr); gap:1rem; margin-top:1rem }
-  .details-panes>section {min-width:0}
-  .data-scroll,.mapping-fields {overflow:auto;max-height:18rem;max-width:100%}
-  .data-scroll table {border-collapse:separate;border-spacing:0;font-size:.85rem}
-  .data-scroll th,.data-scroll td {padding:.25rem .5rem;text-align:start;border-bottom:1px solid GrayText;white-space:nowrap}
-  .data-scroll thead {position:sticky;top:0;background:Canvas}
-  .node-details dl {display:grid;grid-template-columns:auto 1fr;gap:.25rem;overflow:auto}
-  .node-details dd {margin:0}
-  .details-panes>section mark {background:color-mix(in srgb,Highlight 15%,Canvas);color:CanvasText}
-  .details-panes>section>div>div>label {display:inline-flex;align-items:center;gap:.3rem}
-  .details-panes input[type=number] {width:6rem}
-  .node-details .mapping-fields {display:flex;flex-wrap:wrap;gap:.25rem;margin:.4rem 0}
-  .mapping-fields button:not([aria-pressed=true]) {color:CanvasText;background:Canvas;border:1px solid GrayText}
-  .node-details:not([data-mapping]) .insert-mapping {display:none}
-  .node-details small[data-type]::after {content:" · " attr(data-type);opacity:.7}
-  .node-details small[data-hint] { color:#9a5b00 }
-  .task-hints ol { margin:.25rem 0 .5rem; padding-left:1.25rem } .task-hints ul { margin:.15rem 0; padding-left:1rem }
-  .task-hints li[data-passed=false] { color:color-mix(in srgb, CanvasText 70%, Canvas) }
-  .node-details nav { display:flex; gap:.35rem }
-  .node-details nav button:not([aria-pressed=true]) { color:CanvasText; background:Canvas; border:1px solid GrayText }
-  .node-details h3,.node-details h4 { margin:.5rem 0 }
-  .node-details fieldset { min-width:0; margin:.5rem 0; border:1px solid color-mix(in srgb,CanvasText 20%,Canvas); border-radius:5px }
-  .node-details form>fieldset { padding:0; border:0 }
-  .node-details label { display:grid; margin:.55rem 0; gap:.2rem; font-size:.9rem }
-  .node-details :is(input,select,textarea) { box-sizing:border-box; font:inherit; max-width:100%; padding:.3rem }
-  .node-details input[type=checkbox] { justify-self:start }
+  /* Node details: a near-full-screen dialog with input, parameters and output side by side. */
+  .node-details { box-sizing:border-box; width:min(96rem,calc(100vw - 40px)); height:calc(100dvh - 40px); max-width:none; max-height:none;
+    padding:0; overflow:hidden; color:CanvasText; background:Canvas; border:0; border-radius:14px; font-size:13px; line-height:1.45;
+    box-shadow:0 24px 48px #1018283d; overscroll-behavior:contain; --tint:#5b6670; --pane:color-mix(in srgb, CanvasText 2.5%, Canvas) }
+  .node-details[open] { display:flex; flex-direction:column }
+  .node-details::backdrop { background:#1b212766 }
+  .node-details[data-category=trigger] { --tint:#c25a0a } .node-details[data-category=flow] { --tint:#2a63c4 }
+  .node-details[data-category=transform] { --tint:#7444c2 } .node-details[data-category=network] { --tint:#0f7c80 }
+  .node-details[data-category=human] { --tint:#b03a74 }
+  .node-details button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px;
+    border:1px solid var(--line-strong); border-radius:8px; background:Canvas; color:CanvasText; font:inherit; font-size:12.5px;
+    font-weight:500; white-space:nowrap }
+  .node-details button:not(:disabled):hover { background:color-mix(in srgb, CanvasText 6%, Canvas) }
+  .node-details button:disabled { color:GrayText; cursor:default }
+  .node-details button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+  .node-details button.primary:not(:disabled):hover { background:color-mix(in srgb, var(--accent) 86%, #000) }
+  .node-details button.primary:disabled { opacity:.55; color:#fff }
+  .node-details button.icon-button { width:34px; padding:0; border-color:transparent; background:transparent }
+  .node-details > header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:56px; padding:8px 12px 8px 16px;
+    border-bottom:1px solid var(--line) }
+  .node-details > header .spacer { flex:1 }
+  .details-identity { display:flex; align-items:center; gap:10px; min-width:0 }
+  .details-identity > div { display:flex; flex-direction:column; min-width:0 }
+  .details-identity h2 { margin:0; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .details-identity small { font:11px ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--muted) }
+  .node-details .node-icon { width:32px; height:32px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:8px;
+    color:var(--tint); background:color-mix(in srgb, var(--tint) 14%, Canvas) }
+  .node-details .node-icon .icon { width:17px; height:17px }
+  .details-mode { display:flex; gap:20px; margin-left:12px; align-self:stretch }
+  .details-mode button { height:auto; min-height:40px; padding:0 2px; border:0; border-bottom:2px solid transparent; border-radius:0;
+    background:transparent; color:var(--muted); font-size:13px }
+  .details-mode button:not(:disabled):hover { background:transparent; color:CanvasText }
+  .details-mode button[aria-pressed=true] { color:CanvasText; border-bottom-color:var(--accent) }
+  .node-details > header select { height:32px }
+  .node-details :is(input,select,textarea) { box-sizing:border-box; max-width:100%; min-height:34px; padding:0 10px; font:inherit;
+    color:CanvasText; background:Canvas; border:1px solid var(--line-strong); border-radius:8px }
+  .node-details textarea { padding:8px 10px; min-height:5rem; resize:vertical }
+  .node-details select[multiple] { padding:4px }
+  .node-details input[type=checkbox] { min-height:0; width:16px; height:16px; padding:0; accent-color:var(--accent) }
+  .node-details :is(input,select,textarea):focus-visible { outline:2px solid color-mix(in srgb, var(--accent) 45%, Canvas); outline-offset:0;
+    border-color:var(--accent) }
+  .node-details [aria-invalid=true] { border-color:var(--error) }
+  .details-panes { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(22rem,1.1fr) minmax(0,1fr) }
+  .details-panes > section { min-width:0; min-height:0; display:flex; flex-direction:column; overflow:auto }
+  .details-panes > .details-input { background:var(--pane); border-right:1px solid var(--line) }
+  .details-panes > .details-output { background:var(--pane); border-left:1px solid var(--line) }
+  .data-panel { display:flex; flex-direction:column; flex:none }
+  .pane-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:48px; padding:8px 16px; border-bottom:1px solid var(--line) }
+  .pane-head h3 { margin:0; font-size:13px; font-weight:600 }
+  .pane-head small { font-size:12px; color:var(--muted) }
+  .pane-head-tools { margin-left:auto }
+  .pane-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px 0 }
+  .pane-tools:empty { display:none }
+  .pane-tools label { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px }
+  .pane-tools :is(input,select) { min-height:30px; font-size:12px }
+  .pane-tools input[type=number] { width:4.5rem }
+  .pane-tools input[type=search] { flex:1 1 6rem; min-width:6rem; width:auto }
+  .pane-body { padding:10px 16px }
+  .pane-body:empty { display:none }
+  .pane-body pre, .pane-body dl, .data-scroll { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:Canvas;
+    font:12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; overflow:auto }
+  .pane-body pre { max-height:none; white-space:pre }
+  .pane-body mark { background:color-mix(in srgb, var(--accent) 14%, Canvas); color:CanvasText }
+  .pane-body > button { height:28px; margin-top:8px }
+  .segmented { display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:color-mix(in srgb, CanvasText 7%, Canvas) }
+  .segmented button { height:26px; padding:0 10px; border:0; border-radius:6px; background:transparent; font-size:12px;
+    color:color-mix(in srgb, CanvasText 75%, Canvas) }
+  .segmented button[aria-pressed=true] { background:Canvas; color:CanvasText; font-weight:600; box-shadow:0 1px 2px #10182814 }
+  .data-scroll { padding:0; max-height:none }
+  .replay-data .pane-body > :is(pre,dl,.data-scroll) { max-height:18rem }
+  .replay-data .pane-head, .replay-data .pane-tools, .replay-data .pane-body { padding-inline:0 }
+  .data-scroll table { border-collapse:separate; border-spacing:0; width:100%; font:12px ui-monospace, SFMono-Regular, Menlo, monospace }
+  .data-scroll th, .data-scroll td { padding:6px 10px; text-align:start; border-bottom:1px solid var(--line); white-space:nowrap }
+  .data-scroll thead th { position:sticky; top:0; background:Canvas; font:500 11.5px system-ui, sans-serif; color:var(--muted) }
+  .data-scroll tbody th button { height:22px; min-width:28px; padding:0 6px; border-color:transparent; background:transparent;
+    color:var(--muted); font-size:11.5px }
+  .data-scroll tbody th button[aria-pressed=true] { background:color-mix(in srgb, var(--accent) 14%, Canvas); color:var(--accent) }
+  .node-details dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px }
+  .node-details dd { margin:0; color:var(--muted) }
+  .mapping-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:auto; padding:12px 16px; border-top:1px solid var(--line) }
+  .mapping-controls:empty { display:none }
+  .mapping-controls select { min-height:30px; font-size:12px }
+  .node-details .mapping-fields { display:flex; flex-wrap:wrap; gap:4px; flex-basis:100%; max-height:10rem; overflow:auto }
+  .node-details .mapping-fields button { height:24px; padding:0 8px; border-radius:6px; font:11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor:grab }
+  .node-details .mapping-fields button[aria-pressed=true] { background:color-mix(in srgb, var(--accent) 14%, Canvas); border-color:var(--accent);
+    color:var(--accent) }
+  .details-node > form { padding:20px }
+  .details-node fieldset { min-width:0; margin:0; padding:0; border:0; display:flex; flex-direction:column; gap:16px }
+  .details-node fieldset fieldset { padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--pane); gap:14px }
+  .details-node fieldset fieldset fieldset { background:Canvas }
+  .details-node legend { float:left; width:100%; margin:0 0 2px; padding:0; font-size:12px; font-weight:600;
+    color:color-mix(in srgb, CanvasText 80%, Canvas) }
+  .details-node legend + * { clear:both }
+  .details-node fieldset > button { align-self:flex-start }
+  .details-node .field { position:relative; display:flex; flex-direction:column; gap:6px }
+  .details-node .field > label { display:flex; flex-direction:column; gap:6px; font-size:12px; font-weight:500;
+    color:color-mix(in srgb, CanvasText 80%, Canvas) }
+  .details-node .field > label > :is(input,select,textarea) { width:100%; font-size:13px; font-weight:400 }
+  .details-node .field[data-type=boolean]:not(.expression) > label { flex-direction:row-reverse; justify-content:flex-end; align-items:center; gap:10px }
+  .details-node .field[data-type=boolean]:not(.expression) > label > input { width:16px }
+  .details-node .field-tools { position:absolute; top:-3px; right:0; display:flex; gap:4px }
+  .details-node .field-tools:empty { display:none }
+  .details-node .field-tools button { height:22px; padding:0 8px; border-radius:6px; font-size:11.5px; border-color:transparent;
+    background:color-mix(in srgb, CanvasText 7%, Canvas) }
+  .details-node .field.expression > label > :is(input,textarea) { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px;
+    border-color:color-mix(in srgb, var(--accent) 45%, Canvas); background:color-mix(in srgb, var(--accent) 6%, Canvas) }
+  .details-node .field > small:empty { display:none }
+  .details-node .field > small { align-self:flex-start; max-width:100%; padding:1px 6px; border-radius:4px; overflow-wrap:anywhere;
+    font:12px ui-monospace, SFMono-Regular, Menlo, monospace; background:color-mix(in srgb, CanvasText 6%, Canvas) }
+  .node-details small[data-type]::after { content:" · " attr(data-type); color:var(--muted); font-family:system-ui, sans-serif }
+  .node-details small[data-hint] { color:#9a5b00; background:color-mix(in srgb, #f0a020 14%, Canvas); font-family:system-ui, sans-serif }
+  .node-details:not([data-mapping]) .insert-mapping { display:none }
+  .node-details .insert-mapping { align-self:flex-start; height:26px; font-size:12px }
+  .details-feedback { margin:0 20px 20px; color:var(--error) }
+  .details-feedback:empty { display:none }
+  .data-panel > .task-hints { margin:10px 16px 0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:Canvas }
+  .task-hints h3 { margin:0 0 6px; font-size:12.5px; font-weight:600 }
+  .task-hints ol { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; font-size:12px }
+  .task-hints li[data-branch] > strong { font-weight:600 }
+  .task-hints li[data-branch=True] > strong { color:var(--ok) }
+  .task-hints ul { margin:2px 0 0; padding-left:1rem; font-family:ui-monospace, SFMono-Regular, Menlo, monospace }
+  .task-hints li[data-passed=false] { color:var(--muted) }
+  .task-hints small { color:var(--muted) }
+  .pin-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:auto; padding:12px 16px; border-top:1px solid var(--line) }
+  .pin-controls small { font-size:12px; color:var(--muted) }
   .node-details .details-tabs { display:none }
+  .node-details > dialog { padding:1rem; border:1px solid var(--line-strong); border-radius:10px; background:Canvas; color:CanvasText }
+  .node-details > dialog form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px }
+  .node-details > dialog label { display:flex; flex-direction:column; gap:4px; font-size:12px }
   @media(max-width:760px) {
-    .node-details { max-height:92dvh; padding:.75rem }
-    .node-details header {justify-content:flex-start; gap:.4rem}
+    .node-details { width:100vw; height:100dvh; border-radius:0 }
+    .node-details > header { gap:6px }
+    .details-mode { order:5; flex-basis:100%; margin:0 }
     .node-details button,.node-creator button {min-height:40px}
-    .details-panes { display:block }
+    .details-node .field-tools { top:-8px }
+    .node-details :is(.field-tools, .segmented, .mapping-fields, .data-scroll) button { min-height:30px }
+    .details-panes { display:block; overflow:auto }
     .details-panes>section:not(.current) { display:none }
-    .node-details .details-tabs { display:flex; margin-top:.5rem }
+    .details-panes>section { border:0 }
+    .node-details .details-tabs { display:flex; gap:4px; padding:6px 12px; border-bottom:1px solid var(--line) }
+    .node-details .details-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
   }
   .node-creator { box-sizing:border-box; width:min(26rem,92vw); max-height:80vh; overflow:auto; overscroll-behavior:contain;
     padding:1.25rem; background:Canvas; color:CanvasText; border:1px solid GrayText; border-radius:10px }
