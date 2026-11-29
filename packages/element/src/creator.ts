@@ -132,9 +132,14 @@ export function createNodeCreator(types: NodeType[], choose: (type: NodeType, pl
     }
   }
   search.oninput = render;
-  // Enter in the search field adds the first match, which is highlighted.
+  // Enter in the search field adds the first match, which is highlighted. An IME may confirm
+  // its text with an Enter that reports keyCode 229 after composition ends, so ignore that too.
+  let composing = false;
+  search.addEventListener('compositionstart', () => { composing = true; });
+  search.addEventListener('compositionend', () => { composing = false; });
+  dialog.oncancel = event => { if (composing) event.preventDefault(); };
   search.onkeydown = event => {
-    if (event.key !== 'Enter' || event.isComposing || !first) return;
+    if (event.key !== 'Enter' || composing || event.isComposing || event.keyCode === 229 || !first) return;
     event.preventDefault();
     first.click();
   };
@@ -155,6 +160,7 @@ export function createNodeCreator(types: NodeType[], choose: (type: NodeType, pl
         port.textContent = from.port;
         sourceChip.replaceChildren(node, icon('chevron'), port);
       }
+      composing = false;
       search.value = '';
       search.placeholder = labels.placeholder;
       search.setAttribute('aria-label', labels.search);

@@ -35,9 +35,18 @@ test('docks the node creator on the right with its source, categories and descri
   await expect(dialog.locator('.creator-item').first()).toHaveAttribute('data-category', 'transform');
   await categories.getByRole('button', { name: 'すべて' }).click();
 
-  // Enter adds the first, highlighted match.
-  await dialog.getByRole('searchbox').fill('merg');
+  // Enter adds the first, highlighted match, but an IME's confirmation Enter does not.
+  const search = dialog.getByRole('searchbox');
+  await search.fill('merg');
   await expect(dialog.locator('.creator-item.suggested')).toHaveAccessibleName('Merge');
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    await search.dispatchEvent('keydown', { bubbles: true, key: 'Enter', ...init });
+    await expect(dialog).toBeVisible();
+  }
+  await search.dispatchEvent('compositionstart');
+  await search.dispatchEvent('keydown', { bubbles: true, key: 'Enter' });
+  await expect(dialog).toBeVisible();
+  await search.dispatchEvent('compositionend');
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
   const state = await page.evaluate(() => document.querySelector('draflow-editor')!.workflow!);
