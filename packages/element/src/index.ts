@@ -10,6 +10,7 @@ import {
 } from '@draflow/core';
 import { translator } from './locale.js';
 import { itemCount, portSlots, slotName } from './ports.js';
+import { labelButton } from './icons.js';
 import { connectionDialog } from './connect.js';
 import { executionLog } from './execution-log.js';
 import { nodeDetails } from './details/view.js';
@@ -189,7 +190,32 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   const saveState = document.createElement('span');
   saveState.setAttribute('aria-live', 'polite');
   const retry = tool(() => saves.flush());
-  tools.append(add, connect, addNote, group, tidy, remove, backward, forward, saveState, retry);
+  tools.setAttribute('role', 'toolbar');
+  tools.append(connect, addNote, group, tidy, remove);
+  add.className = 'add-node';
+  for (const control of [backward, forward]) control.className = 'icon-button';
+  for (const control of [connect, addNote, group, tidy, remove]) control.className = 'icon-button';
+  saveState.className = 'save-state';
+  retry.className = 'quiet';
+  // Actions for the single selected node, drawn above it inside the panned and zoomed world.
+  const nodeBar = document.createElement('div');
+  nodeBar.className = 'node-actions';
+  nodeBar.setAttribute('role', 'toolbar');
+  nodeBar.hidden = true;
+  const barTarget = () => { const ids = canvas.selection(); return ids.size === 1 ? [...ids][0] : undefined; };
+  const barRun = (partial: (id: string) => unknown) => () => {
+    const id = barTarget();
+    if (!id) return;
+    try { partial(id); } catch (error) { failure = error instanceof Error ? error.message : String(error); refresh(); }
+  };
+  const barStep = tool(barRun(runNode)), barPrevious = tool(barRun(runPreviousNodes));
+  const barOpen = tool(() => { const id = barTarget(); if (id) details.open(id); });
+  const barDelete = tool(canvas.remove);
+  for (const control of [barPrevious, barOpen, barDelete]) control.className = 'icon-button';
+  nodeBar.append(barStep, barPrevious, barOpen, barDelete);
+  // The canvas would otherwise start a marquee, open details or delete on these events.
+  for (const type of ['pointerdown', 'click', 'dblclick', 'keydown'] as const) nodeBar.addEventListener(type, e => e.stopPropagation());
+  canvas.scene.world.append(nodeBar);
   const palette = commandPalette([
     { id: 'add', label: () => selectedEdge ? 'Insert node' : 'Add node', control: add },
     { id: 'fit', label: 'Fit view', control: canvas.fitButton },
@@ -201,7 +227,6 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   ], locale);
   const commands = tool(() => { commands.focus(); palette.open(); });
   commands.setAttribute('aria-keyshortcuts', 'Control+K Meta+K');
-  header.append(commands);
   shell.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey ||
         !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k' || shell.querySelector('dialog[open]')) return;
@@ -210,11 +235,29 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     e.stopPropagation();
     palette.open();
   }, { capture: true });
-  shell.append(palette.dialog, header, tools, canvas.panel, outputTitle, status, output, log.panel, groupForm.dialog, sticky.dialog, wiring.dialog, creator.dialog, details.dialog);
+  const heading = document.createElement('div');
+  heading.className = 'editor-title';
+  heading.append(title, saveState, retry);
+  const spacer = document.createElement('span');
+  spacer.className = 'spacer';
+  button.className = 'primary';
+  stopButton.className = 'stop';
+  header.replaceChildren(heading, spacer, backward, forward, commands, button, stopButton);
+  // The canvas fills the space between the header and the results; tools float over it.
+  const stage = document.createElement('div');
+  stage.className = 'canvas-stage';
+  stage.append(canvas.panel, tools, add);
+  const results = document.createElement('section');
+  results.className = 'results';
+  const outputArea = document.createElement('div');
+  outputArea.className = 'results-output';
+  outputArea.append(outputTitle, status, output);
+  results.append(log.panel, outputArea);
+  shell.append(palette.dialog, header, stage, results, groupForm.dialog, sticky.dialog, wiring.dialog, creator.dialog, details.dialog);
   const executions = options.ports?.executions;
   const archive = executions && executionHistory(executions, () => workflow, () => !readonly, translator(locale()), registry, canEdit, copyReplay);
   if (archive) {
-    header.append(archive.button);
+    header.insertBefore(archive.button, button);
     header.after(archive.warning);
     shell.append(archive.dialog);
   }
@@ -223,28 +266,30 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   function updateButton() {
     button.disabled = !!active || readonly || workflow.nodes.length === 0;
     stopButton.hidden = !active;
-    stopButton.textContent = shell.lang === 'ja' ? '停止' : 'Stop';
-    button.textContent = active ? labels.running : labels.run;
+    labelButton(stopButton, 'stop', shell.lang === 'ja' ? '停止' : 'Stop', false, true);
+    labelButton(button, 'run', active ? labels.running : labels.run, false, true);
   }
 
   function refreshEditing() {
     const ja = shell.lang === 'ja';
-    commands.textContent = translator(locale())('Command palette');
+    const t = translator(locale());
+    labelButton(commands, 'search', t('Command palette'));
     tools.hidden = readonly;
-    add.textContent = selectedEdge ? (ja ? '接続にノードを挿入' : 'Insert node') : (ja ? 'ノードを追加' : 'Add node');
-    remove.textContent = ja ? '削除' : 'Delete';
-    backward.textContent = ja ? '元に戻す' : 'Undo';
-    forward.textContent = ja ? 'やり直す' : 'Redo';
+    add.hidden = backward.hidden = forward.hidden = readonly;
+    labelButton(add, 'plus', selectedEdge ? (ja ? '接続にノードを挿入' : 'Insert node') : (ja ? 'ノードを追加' : 'Add node'));
+    labelButton(remove, 'trash', ja ? '削除' : 'Delete', true);
+    labelButton(backward, 'undo', ja ? '元に戻す' : 'Undo', true);
+    labelButton(forward, 'redo', ja ? 'やり直す' : 'Redo', true);
     retry.textContent = ja ? '保存を再試行' : 'Retry save';
-    connect.textContent = translator(locale())('Connect nodes');
+    labelButton(connect, 'link', t('Connect nodes'), true);
     connect.disabled = !canEdit() || !workflow.nodes.length;
-    addNote.textContent = translator(locale())('Add sticky note');
+    labelButton(addNote, 'note', t('Add sticky note'), true);
     addNote.disabled = !canEdit() || !canvas.notesEditable();
-    group.textContent = translator(locale())('Group nodes');
+    labelButton(group, 'group', t('Group nodes'), true);
     group.disabled = !canEdit() || !canvas.scene.groups || !canvas.selection().size ||
       [...canvas.selection()].some(id => canvas.scene.owner.has(id));
     canvas.refreshGroups();
-    tidy.textContent = ja ? '自動整列' : 'Tidy Up';
+    labelButton(tidy, 'tidy', ja ? '自動整列' : 'Tidy Up', true);
     tidy.disabled = !canEdit() || !workflow.nodes.length;
     remove.disabled = !canEdit();
     add.disabled = !canEdit() || !catalog.some(t => !t.meta.hidden);
@@ -254,6 +299,19 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     retry.hidden = !saves.error;
     saveState.textContent = saves.error || (options.ports?.storage
       ? (saves.activePending ? (ja ? '未保存' : 'Unsaved') : (ja ? '保存済み' : 'Saved')) : '');
+    saveState.dataset.state = saves.error ? 'error' : saves.activePending ? 'pending' : 'saved';
+    const target = barTarget();
+    const node = target === undefined ? undefined : workflow.nodes.find(n => n.id === target);
+    nodeBar.hidden = !node || readonly || !!active || !!canvas.scene.cards.get(node.id)?.element.hidden;
+    if (node) {
+      nodeBar.style.left = node.position.x + 'px';
+      nodeBar.style.top = node.position.y - 48 + 'px';
+      barPrevious.disabled = !workflow.connections.some(edge => edge.to.node === node.id);
+    }
+    labelButton(barStep, 'run', ja ? 'このノードまで実行' : 'Run node', false, true);
+    labelButton(barPrevious, 'previous', ja ? '前のノードまで実行' : 'Run previous nodes', true);
+    labelButton(barOpen, 'open', ja ? '詳細を開く' : 'Open details', true);
+    labelButton(barDelete, 'trash', ja ? 'ノードを削除' : 'Delete node', true);
   }
   function change(next: Workflow, source: ChangeMeta['source']) {
     if (next === workflow) return;

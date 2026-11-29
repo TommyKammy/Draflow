@@ -3,6 +3,7 @@ import { groupBox, visibleBox, type Box } from './group-box.js';
 import type { Connection, NodePortRef, NodeRegistry, PortData, PortDef, Workflow, WorkflowNode } from '@draflow/core';
 import { translator } from '../locale.js';
 import { itemCount, portSlots, slotName } from '../ports.js';
+import { nodeIcon } from '../icons.js';
 
 export const cardWidth = 180;
 export const cardHeight = 72;
@@ -62,6 +63,8 @@ export class CanvasScene {
   readonly cards = new Map<string, Card>();
   readonly #edges = document.createElementNS(svgNS, 'svg');
   readonly #paths = new Map<string, SVGPathElement>();
+  /** Item counts drawn at each edge's midpoint after a run, e.g. `5件`. */
+  readonly #edgeCounts = new Map<string, HTMLElement>();
   #connections: Connection[] = [];
   groups: Group[] | undefined = [];
   owner = new Map<string, string>();
@@ -80,6 +83,7 @@ export class CanvasScene {
     this.#edges.setAttribute('width', '1');
     this.#edges.setAttribute('height', '1');
     this.#edges.setAttribute('aria-hidden', 'true');
+    this.#edges.setAttribute('class', 'edges');
     this.world.append(this.#edges);
   }
 
@@ -123,13 +127,17 @@ export class CanvasScene {
       element.style.left = node.position.x + 'px';
       element.style.top = node.position.y + 'px';
       element.setAttribute('aria-pressed', 'false');
+      element.dataset.category = type?.meta.category ?? 'unknown';
+      const tile = document.createElement('span');
+      tile.className = 'node-icon';
+      tile.append(nodeIcon(type?.meta.icon, type?.meta.category ?? ''));
       const title = document.createElement('strong');
       title.textContent = node.name;
       const kind = document.createElement('small');
       kind.textContent = type?.meta.label ?? node.type;
       const badge = document.createElement('span');
       badge.className = 'node-state';
-      element.replaceChildren(title, kind, badge);
+      element.replaceChildren(tile, title, kind, badge);
       const tallies: HTMLElement[] = [];
       for (const [side, ports] of [['input', inputs], ['output', outputs]] as const) {
         const indices = new Map<string, number>();
@@ -199,10 +207,16 @@ export class CanvasScene {
       if (path.getAttribute('d') !== d) path.setAttribute('d', d);
       if (!path.parentNode) this.#edges.append(path);
       this.#paths.set(edge.id, path);
+      const count = this.#edgeCounts.get(edge.id) ?? document.createElement('span');
+      count.className = 'edge-count';
+      if (!count.parentNode) this.world.append(count);
+      this.#edgeCounts.set(edge.id, count);
     }
     for (const id of oldEdges) {
       this.#paths.get(id)?.remove();
       this.#paths.delete(id);
+      this.#edgeCounts.get(id)?.remove();
+      this.#edgeCounts.delete(id);
     }
     this.setLocale(this.#locale);
   }
@@ -212,10 +226,39 @@ export class CanvasScene {
     return id !== undefined && this.collapsed.has(id) ? id : undefined;
   }
 
+  #ends(edge: Connection, source: Card, target: Card) {
+    return {
+      a: this.#boundaryOutputs.get(edge.id) ?? anchor(source, edge.from, true),
+      b: this.#boundaryInputs.get(edge.id) ?? anchor(target, edge.to, false),
+    };
+  }
+
+  /** Positions an edge's item count at its midpoint and shows it once the source has run. */
+  #placeCount(edge: Connection, source: Card, target: Card, sourceOffset: Point, targetOffset: Point) {
+    const count = this.#edgeCounts.get(edge.id);
+    if (!count) return;
+    const { a, b } = this.#ends(edge, source, target);
+    count.style.left = (a.x + sourceOffset.x + b.x + targetOffset.x) / 2 + 'px';
+    count.style.top = (a.y + sourceOffset.y + b.y + targetOffset.y) / 2 + 'px';
+    // Multi-output nodes already show per-port counts beside their outputs.
+    const items = source.output && source.outputs.length < 2 ? source.output[edge.from.port]?.[edge.from.index]?.length : undefined;
+    // A short edge has no room for a label between its ports.
+    const short = Math.hypot(b.x + targetOffset.x - a.x - sourceOffset.x, b.y + targetOffset.y - a.y - sourceOffset.y) < 72;
+    count.hidden = items === undefined || short || source.element.hidden || target.element.hidden;
+    if (items !== undefined) count.textContent = this.#locale === 'ja' ? items + '件' : items + (items === 1 ? ' item' : ' items');
+  }
+
+  #countEdgesFrom(id?: string) {
+    for (const edge of this.#connections) {
+      if (id !== undefined && edge.from.node !== id) continue;
+      const source = this.cards.get(edge.from.node), target = this.cards.get(edge.to.node);
+      if (source && target) this.#placeCount(edge, source, target, zero, zero);
+    }
+  }
+
   private route(edge: Connection, source: Card, target: Card, sourceOffset: Point, targetOffset: Point,
     include?: (x: number, y: number) => void) {
-    const a = this.#boundaryOutputs.get(edge.id) ?? anchor(source, edge.from, true);
-    const b = this.#boundaryInputs.get(edge.id) ?? anchor(target, edge.to, false);
+    const { a, b } = this.#ends(edge, source, target);
     const sourceTop = this.boxes.get(this.foldedGroup(edge.from.node)!)?.y ?? source.node.position.y;
     const targetTop = this.boxes.get(this.foldedGroup(edge.to.node)!)?.y ?? target.node.position.y;
     return edgePath({ x: a.x + sourceOffset.x, y: a.y + sourceOffset.y }, { x: b.x + targetOffset.x, y: b.y + targetOffset.y },
@@ -235,8 +278,9 @@ export class CanvasScene {
       for (const edge of adjacent) {
         const source = this.cards.get(edge.from.node), target = this.cards.get(edge.to.node);
         if (!source || !target) continue;
-        this.#paths.get(edge.id)?.setAttribute('d', this.route(edge, source, target,
-          ids.has(edge.from.node) ? offset : zero, ids.has(edge.to.node) ? offset : zero));
+        const from = ids.has(edge.from.node) ? offset : zero, to = ids.has(edge.to.node) ? offset : zero;
+        this.#paths.get(edge.id)?.setAttribute('d', this.route(edge, source, target, from, to));
+        this.#placeCount(edge, source, target, from, to);
       }
     };
   }
@@ -252,6 +296,7 @@ export class CanvasScene {
   setLocale(locale: keyof typeof words) {
     this.#locale = locale;
     for (const card of this.cards.values()) this.#label(card);
+    this.#countEdgesFrom();
   }
 
   resetRun() {
@@ -261,6 +306,7 @@ export class CanvasScene {
       delete card.output;
       this.#label(card);
     }
+    for (const count of this.#edgeCounts.values()) count.hidden = true;
   }
 
   mark(id: string, state: State, count?: number, output?: PortData) {
@@ -272,6 +318,7 @@ export class CanvasScene {
     if (output === undefined) delete card.output;
     else card.output = output;
     this.#label(card);
+    this.#countEdgesFrom(id);
   }
 
   #label(card: Card) {

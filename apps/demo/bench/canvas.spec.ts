@@ -43,7 +43,7 @@ for (const annotated of [false, true]) test(annotated ? 'canvas with folded grou
       }
       times['render' + size] = samples;
     }
-    return { times, nodes: root.querySelectorAll('.node-card').length, edges: root.querySelectorAll('path').length };
+    return { times, nodes: root.querySelectorAll('.node-card').length, edges: root.querySelectorAll('path[data-edge-id]').length };
   }, annotated);
   expect(rendering.nodes).toBe(200);
   expect(rendering.edges).toBe(annotated ? 490 : 500);
