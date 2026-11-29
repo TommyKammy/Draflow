@@ -3,7 +3,7 @@ import type { DecisionIssue, Path } from './issues.js';
 import { maxNesting, type RuleLimits, resolveLimits } from './limits.js';
 import { checkPlainData, isPlainObject } from './plain.js';
 import { checkConstant, validateInputSchema, validateValueSchema } from './schema.js';
-import type { FieldSchema, JsonValue, Operator, ResolvedRuleDefinition } from './types.js';
+import type { FieldSchema, JsonValue, Operator, ResolvedRuleDefinition, RuleDefinition } from './types.js';
 
 export const RULE_SCHEMA = 'draflow.rule';
 export const SEMANTICS_STRICT_1 = 'strict/1';
@@ -37,23 +37,43 @@ export function validateRuleDefinition(resolved: ResolvedRuleDefinition, options
     issues.add('invalid_input', 'invalid_options');
     return { ok: false, issues: issues.issues };
   }
-  const candidate = resolved as unknown;
-  if (!isPlainObject(candidate)) {
+  return checkResolved(resolved, limits, issues) ? { ok: true } : { ok: false, issues: issues.issues };
+}
+
+/** A resolved definition that passed every check, with its digest read once. */
+export interface CheckedDefinition {
+  definition: RuleDefinition;
+  contentDigest: string;
+}
+
+/**
+ * Checks a resolved definition against `limits`, adding what is wrong to `issues`.
+ * Reads the wrapper's own data properties only, so no getter runs. Returns the
+ * checked parts, or `undefined` when anything is wrong.
+ */
+export function checkResolved(resolved: unknown, limits: RuleLimits, issues: Collector): CheckedDefinition | undefined {
+  const before = issues.count;
+  if (!isPlainObject(resolved)) {
     issues.definition('not_plain_data');
-    return { ok: false, issues: issues.issues };
+    return undefined;
   }
-  if (typeof candidate['contentDigest'] !== 'string' || candidate['contentDigest'] === '') {
-    issues.definition('invalid_digest');
-  }
-  const dependencies = candidate['dependencies'];
+  const contentDigest = ownData(resolved, 'contentDigest');
+  if (typeof contentDigest !== 'string' || contentDigest === '') issues.definition('invalid_digest');
+  const dependencies = ownData(resolved, 'dependencies');
   if (!Array.isArray(dependencies) || dependencies.length !== 0) issues.definition('unsupported_dependency');
 
-  const definition = candidate['definition'];
+  const definition = ownData(resolved, 'definition');
   if (!checkPlainData(definition, [], limits.maxStringLength, maxNesting(limits), (code, reason, path) => issues.add(code, reason, path), 'invalid_definition')) {
-    return { ok: false, issues: issues.issues };
+    return undefined;
   }
   validateDocument(definition, limits, issues);
-  return issues.count === 0 ? { ok: true } : { ok: false, issues: issues.issues };
+  return issues.count === before ? { definition: definition as RuleDefinition, contentDigest: contentDigest as string } : undefined;
+}
+
+/** An own data property's value; `undefined` for an accessor or an absent key. */
+function ownData(value: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined;
 }
 
 function validateDocument(definition: unknown, limits: RuleLimits, issues: Collector): void {

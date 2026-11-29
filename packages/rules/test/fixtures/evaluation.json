@@ -1,0 +1,336 @@
+[
+  {
+    "name": "gte matches at the boundary",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"gte","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"gte","field":"delayDays","result":"true"}]}}
+  },
+  {
+    "name": "gte does not match below the boundary",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"gte","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":13,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"gte","field":"delayDays","result":"false"}]}}
+  },
+  {
+    "name": "gt does not match an equal value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"gt","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"gt","field":"delayDays","result":"false"}]}}
+  },
+  {
+    "name": "lte matches an equal value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"lte","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"lte","field":"delayDays","result":"true"}]}}
+  },
+  {
+    "name": "lt does not match an equal value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"lt","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"lt","field":"delayDays","result":"false"}]}}
+  },
+  {
+    "name": "neq compares numbers without conversion",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"neq","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"neq","field":"delayDays","result":"false"}]}}
+  },
+  {
+    "name": "negative zero equals zero",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"ratio","op":"eq","value":0}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","ratio":-0},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"eq","field":"ratio","result":"true"}]}}
+  },
+  {
+    "name": "fractions compare exactly",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"ratio","op":"lt","value":0.3}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","ratio":0.30000000000000004},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"lt","field":"ratio","result":"false"}]}}
+  },
+  {
+    "name": "a fraction in an integer field is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"gte","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14.5,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"not_integer","field":"delayDays"}]}
+  },
+  {
+    "name": "an unsafe integer is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"gte","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":9007199254740992,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"not_integer","field":"delayDays"}]}
+  },
+  {
+    "name": "a numeric string is not a number",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"gte","value":14}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":"14","priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"type_mismatch","field":"delayDays"}]}
+  },
+  {
+    "name": "strings match exactly",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"eq","value":"high"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"eq","field":"priority","result":"true"}]}}
+  },
+  {
+    "name": "case is not folded",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"eq","value":"High"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"eq","field":"priority","result":"false"}]}}
+  },
+  {
+    "name": "whitespace is not trimmed",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"eq","value":"high"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":" high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"eq","field":"priority","result":"false"}]}}
+  },
+  {
+    "name": "Unicode is not normalized",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"eq","value":"é"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"é","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"eq","field":"priority","result":"false"}]}}
+  },
+  {
+    "name": "booleans match exactly",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"eq","field":"urgent","result":"true"}]}}
+  },
+  {
+    "name": "a boolean-like string is not a boolean",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":true}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":"true","owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"type_mismatch","field":"urgent"}]}
+  },
+  {
+    "name": "in matches a listed value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"in","value":["low","high"]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"in","field":"priority","result":"true"}]}}
+  },
+  {
+    "name": "in does not match an unlisted value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"in","value":["low","medium"]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"in","field":"priority","result":"false"}]}}
+  },
+  {
+    "name": "in with an empty list never matches",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"in","value":[]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"in","field":"priority","result":"false"}]}}
+  },
+  {
+    "name": "in compares numbers",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"delayDays","op":"in","value":[7,14]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"in","field":"delayDays","result":"true"}]}}
+  },
+  {
+    "name": "hasField is true for a null value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"hasField"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":null},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"hasField","field":"note","result":"true"}]}}
+  },
+  {
+    "name": "hasField is false for a missing field",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"hasField"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"hasField","field":"note","result":"false"}]}}
+  },
+  {
+    "name": "isMissing is true for a missing field",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isMissing"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"isMissing","field":"note","result":"true"}]}}
+  },
+  {
+    "name": "isMissing is false for a null value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isMissing"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":null},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"isMissing","field":"note","result":"false"}]}}
+  },
+  {
+    "name": "isNull is true for a null value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isNull"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":null},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"isNull","field":"note","result":"true"}]}}
+  },
+  {
+    "name": "isNull is false for a missing field",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isNull"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"isNull","field":"note","result":"false"}]}}
+  },
+  {
+    "name": "isNotNull is true for a value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isNotNull"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":"x"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"isNotNull","field":"note","result":"true"}]}}
+  },
+  {
+    "name": "isNotNull is false for a null value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isNotNull"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":null},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"isNotNull","field":"note","result":"false"}]}}
+  },
+  {
+    "name": "isNotNull is false for a missing field",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"note","op":"isNotNull"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"isNotNull","field":"note","result":"false"}]}}
+  },
+  {
+    "name": "comparing a missing optional field is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"ratio","op":"gt","value":1}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"missing_value","path":"/when","field":"ratio"}],"trace":{"conditions":[{"path":"/when","op":"gt","field":"ratio","result":"invalid"}]}}
+  },
+  {
+    "name": "comparing a null value is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"owner","op":"eq","value":"alice"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":null},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"null_value","path":"/when","field":"owner"}],"trace":{"conditions":[{"path":"/when","op":"eq","field":"owner","result":"invalid"}]}}
+  },
+  {
+    "name": "neq on a null value is invalid, not true",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"owner","op":"neq","value":"alice"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":null},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"null_value","path":"/when","field":"owner"}],"trace":{"conditions":[{"path":"/when","op":"neq","field":"owner","result":"invalid"}]}}
+  },
+  {
+    "name": "hasField guards a missing optional field",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"all":[{"field":"ratio","op":"hasField"},{"field":"ratio","op":"gt","value":1}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"all","result":"false"},{"path":"/when/all/0","op":"hasField","field":"ratio","result":"false"},{"path":"/when/all/1","op":"gt","field":"ratio","result":"skipped"}]}}
+  },
+  {
+    "name": "the guarded comparison runs when the field is present",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"all":[{"field":"ratio","op":"hasField"},{"field":"ratio","op":"gt","value":1}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","ratio":2},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"all","result":"true"},{"path":"/when/all/0","op":"hasField","field":"ratio","result":"true"},{"path":"/when/all/1","op":"gt","field":"ratio","result":"true"}]}}
+  },
+  {
+    "name": "isNotNull guards a null value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"all":[{"field":"owner","op":"isNotNull"},{"field":"owner","op":"eq","value":"alice"}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":null},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"all","result":"false"},{"path":"/when/all/0","op":"isNotNull","field":"owner","result":"false"},{"path":"/when/all/1","op":"eq","field":"owner","result":"skipped"}]}}
+  },
+  {
+    "name": "all stops at the first false and skips the rest, nested groups included",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"all":[{"field":"priority","op":"eq","value":"low"},{"any":[{"field":"urgent","op":"eq","value":true},{"field":"ratio","op":"gt","value":1}]},{"field":"delayDays","op":"gte","value":1}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"all","result":"false"},{"path":"/when/all/0","op":"eq","field":"priority","result":"false"},{"path":"/when/all/1","op":"any","result":"skipped"},{"path":"/when/all/1/any/0","op":"eq","field":"urgent","result":"skipped"},{"path":"/when/all/1/any/1","op":"gt","field":"ratio","result":"skipped"},{"path":"/when/all/2","op":"gte","field":"delayDays","result":"skipped"}]}}
+  },
+  {
+    "name": "any stops at the first true, so a later missing value does not matter",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"any":[{"field":"priority","op":"eq","value":"high"},{"field":"ratio","op":"gt","value":1}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"matched","value":true,"trace":{"conditions":[{"path":"/when","op":"any","result":"true"},{"path":"/when/any/0","op":"eq","field":"priority","result":"true"},{"path":"/when/any/1","op":"gt","field":"ratio","result":"skipped"}]}}
+  },
+  {
+    "name": "an invalid comparison stops any; a later true does not hide it",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"any":[{"field":"ratio","op":"gt","value":1},{"field":"priority","op":"eq","value":"high"}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"missing_value","path":"/when/any/0","field":"ratio"}],"trace":{"conditions":[{"path":"/when","op":"any","result":"invalid"},{"path":"/when/any/0","op":"gt","field":"ratio","result":"invalid"},{"path":"/when/any/1","op":"eq","field":"priority","result":"skipped"}]}}
+  },
+  {
+    "name": "invalid propagates through every enclosing group",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"all":[{"field":"urgent","op":"eq","value":false},{"any":[{"field":"note","op":"eq","value":"x"}]},{"field":"delayDays","op":"gt","value":0}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":null},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"null_value","path":"/when/all/1/any/0","field":"note"}],"trace":{"conditions":[{"path":"/when","op":"all","result":"invalid"},{"path":"/when/all/0","op":"eq","field":"urgent","result":"true"},{"path":"/when/all/1","op":"any","result":"invalid"},{"path":"/when/all/1/any/0","op":"eq","field":"note","result":"invalid"},{"path":"/when/all/2","op":"gt","field":"delayDays","result":"skipped"}]}}
+  },
+  {
+    "name": "any with no true member does not match",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"any":[{"field":"urgent","op":"eq","value":true},{"field":"delayDays","op":"gt","value":30}]}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"notMatched","value":false,"trace":{"conditions":[{"path":"/when","op":"any","result":"false"},{"path":"/when/any/0","op":"eq","field":"urgent","result":"false"},{"path":"/when/any/1","op":"gt","field":"delayDays","result":"false"}]}}
+  },
+  {
+    "name": "a wrong value in a field no condition reads is still invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":"soon","priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"type_mismatch","field":"delayDays"}]}
+  },
+  {
+    "name": "a missing required field is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"urgent":false,"owner":"a"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"missing_required","field":"priority"}]}
+  },
+  {
+    "name": "a required nullable field may be null but not missing",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"missing_required","field":"owner"}]}
+  },
+  {
+    "name": "null in a non-nullable field is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","ratio":null},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"null_value","field":"ratio"}]}
+  },
+  {
+    "name": "a field outside the schema is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","extra":1},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"unknown_property","field":"extra"}]}
+  },
+  {
+    "name": "an object value is not a field value",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","note":{"text":"x"}},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"type_mismatch","field":"note"}]}
+  },
+  {
+    "name": "a prototype-reaching key is rejected",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","__proto__":1},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"dangerous_key","field":"__proto__"}]}
+  },
+  {
+    "name": "all input issues are reported in key order, then missing fields in schema order",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":1.5,"extra":true,"urgent":"no","owner":"a"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"not_integer","field":"delayDays"},{"code":"invalid_input","reason":"unknown_property","field":"extra"},{"code":"invalid_input","reason":"type_mismatch","field":"urgent"},{"code":"invalid_input","reason":"missing_required","field":"priority"}]}
+  },
+  {
+    "name": "an input string over the limit is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"xxxxxxxxxxxxxxxxx","urgent":false,"owner":"alice"},
+    "options": {"limits":{"maxStringLength":16}},
+    "expected": {"status":"invalid","issues":[{"code":"limit_exceeded","reason":"string_too_long","field":"priority"}]}
+  },
+  {
+    "name": "an input string at the limit is accepted",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"xxxxxxxxxxxxxxxx","urgent":false,"owner":"alice"},
+    "options": {"limits":{"maxStringLength":16}},
+    "expected": {"status":"matched","value":true}
+  },
+  {
+    "name": "an input with more keys than the field limit is invalid",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice","ratio":1,"note":"x","extra":1},
+    "options": {"limits":{"maxInputFields":6}},
+    "expected": {"status":"invalid","issues":[{"code":"limit_exceeded","reason":"too_many_fields"}]}
+  },
+  {
+    "name": "an invalid definition is reported before the input is read",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"priority","op":"like","value":"h"}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"anything":"goes"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_definition","reason":"unknown_operator","path":"/when/op"}]}
+  },
+  {
+    "name": "an unknown semantics version is not evaluated",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/2","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "expected": {"status":"invalid","issues":[{"code":"unsupported_version","reason":"unsupported_semantics","path":"/semanticsVersion"}]}
+  },
+  {
+    "name": "an unknown trace mode is invalid options",
+    "definition": {"definition":{"schema":"draflow.rule","schemaVersion":1,"id":"fixture.rule","revision":1,"semanticsVersion":"strict/1","inputSchema":{"id":"fixture.facts","revision":1,"fields":{"delayDays":{"type":"number","integer":true,"required":true,"nullable":false},"priority":{"type":"string","required":true,"nullable":false},"urgent":{"type":"boolean","required":true,"nullable":false},"ratio":{"type":"number","required":false,"nullable":false},"note":{"type":"string","required":false,"nullable":true},"owner":{"type":"string","required":true,"nullable":true}}},"when":{"field":"urgent","op":"eq","value":false}},"contentDigest":"sha256:fixture","dependencies":[]},
+    "input": {"delayDays":14,"priority":"high","urgent":false,"owner":"alice"},
+    "options": {"trace":"everything"},
+    "expected": {"status":"invalid","issues":[{"code":"invalid_input","reason":"invalid_options"}]}
+  }
+]
