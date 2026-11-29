@@ -5,12 +5,13 @@ import {
   createConnection,
   createNode,
   createWorkflow,
+  MAX_TASK_HINTS,
   type Connection,
   type NodeType,
   type Workflow,
   type WorkflowNode,
 } from '@draflow/core';
-import { standardNodes } from '../src/index.js';
+import { snapshot, standardNodes } from '../src/index.js';
 
 const registry = new NodeRegistry().registerAll(standardNodes);
 
@@ -269,6 +270,100 @@ describe('standard nodes', () => {
     const result = await run(wf, seed({}));
     expect(result.status).toBe('error');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('explains each If and Filter decision with per-condition hints', async () => {
+    const conditions = {
+      combinator: 'or',
+      conditions: [
+        { left: '$json.color', operator: 'equals', right: 'green' },
+        { left: '={{ $json.color }}', operator: 'equals', right: 'green' },
+        { left: '={{ $json.missing }}', operator: 'exists' },
+      ],
+    };
+    const wf = workflow(
+      [
+        node('m', 'draflow.manualTrigger', 'Manual', 0),
+        node('if', 'draflow.if', 'If', 200, { conditions }),
+        node('filter', 'draflow.filter', 'Filter', 200, { conditions }),
+      ],
+      [connect('m', 'if'), connect('m', 'filter')],
+    );
+    const result = await run(wf, seed({ color: 'green' }, { color: 'blue' }));
+    expect(result.status).toBe('success');
+    const [green, blue] = result.runData.if![0]!.hints!;
+    expect(green).toMatchObject({
+      code: 'condition',
+      itemIndex: 0,
+      data: {
+        combinator: 'or', passed: true, branch: 'True',
+        conditions: [
+          { left: '$json.color', operator: 'equals', right: 'green', passed: false },
+          { left: 'green', operator: 'equals', right: 'green', passed: true },
+          { operator: 'exists', passed: false },
+        ],
+      },
+    });
+    expect(blue!.message).toBe(
+      'Item 2: "$json.color" equals "green" → false or "blue" equals "green" → false or undefined exists → false → false (False)',
+    );
+    expect(result.runData.filter![0]!.hints!.map((hint) => (hint.data as { branch: string }).branch)).toEqual(['Kept', 'Discarded']);
+  });
+
+  it('keeps condition operands small without serializing large payloads', async () => {
+    const huge = 'x'.repeat(1024 * 1024);
+    const deep = { list: Array.from({ length: 50_000 }, (_, i) => ({ i })) };
+    expect(snapshot(huge)).toBe(JSON.stringify(huge.slice(0, 201)).slice(0, 199) + '…');
+    expect(String(snapshot(deep)).length).toBe(200);
+    expect(snapshot({ a: 1, skip: undefined, when: new Date(0) })).toEqual({ a: 1, when: '1970-01-01T00:00:00.000Z' });
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic.self = cyclic;
+    expect(snapshot(cyclic)).toEqual({ a: 1, self: '[Circular]' });
+
+    const items = Array.from({ length: 200 }, () => ({ body: huge }));
+    const wf = workflow(
+      [
+        node('m', 'draflow.manualTrigger', 'Manual', 0),
+        node('if', 'draflow.if', 'If', 200, {
+          conditions: { combinator: 'and', conditions: [{ left: '={{ $json.body }}', operator: 'exists' }] },
+        }),
+      ],
+      [connect('m', 'if')],
+    );
+    const result = await run(wf, seed(...items));
+    const task = result.runData.if![0]!;
+    expect(task.output!.main![0]).toHaveLength(200);
+    expect(task.hints).toHaveLength(MAX_TASK_HINTS);
+    expect(JSON.stringify(task.hints![0]!.data).length).toBeLessThan(400);
+  });
+
+  it('caps hints per task and keeps only the final attempt of a retry', async () => {
+    let attempts = 0;
+    let built = 0;
+    const recorded: boolean[] = [];
+    const noisy: NodeType = {
+      type: 'test.noisy', version: 1, meta: { label: 'Noisy', category: 'core' }, parameters: [],
+      ports: { inputs: [{ type: 'main' }], outputs: [{ type: 'main' }] },
+      execute(ctx) {
+        attempts += 1;
+        for (let i = 0; i < 80; i += 1) ctx.hint({ code: 'note', message: 'attempt ' + attempts + ' #' + i });
+        if (attempts === 1) throw new Error('retry me');
+        // Past the limit, a lazy hint is neither built nor recorded.
+        for (let i = 0; i < 3; i += 1) recorded.push(ctx.hint(() => { built += 1; return { code: 'note', message: 'lazy' }; }));
+        return ctx.items.slice();
+      },
+    };
+    const engine = new ExecutionEngine({ registry: new NodeRegistry().registerAll([...standardNodes, noisy]) });
+    const wf = workflow(
+      [node('m', 'draflow.manualTrigger', 'Manual', 0), { ...node('n', 'test.noisy', 'Noisy', 200), settings: { retryOnFail: true, maxTries: 2, waitBetweenTries: 0 } }],
+      [connect('m', 'n')],
+    );
+    const result = await engine.run(wf, seed({})).done;
+    const hints = result.runData.n![0]!.hints!;
+    expect(hints).toHaveLength(MAX_TASK_HINTS);
+    expect(hints.every((hint) => hint.message.startsWith('attempt 2 '))).toBe(true);
+    expect(recorded).toEqual([false, false, false]);
+    expect(built).toBe(0);
   });
 
   it('routes items through If branches', async () => {

@@ -3,6 +3,7 @@ import { getVisibleParameters, isParameterVisible, resolveNodeSettings, type Exe
   type ParamSchema, type ParamValue, type Item, type TaskData, type WorkflowNode } from '@draflow/core';
 import { choice, dataPanel, entries } from './data.js';
 import { portLabels } from '../ports.js';
+import { renderHints } from './hints.js';
 import { fieldPath, type Mapping } from './mapping.js';
 import { button, renderFields } from './fields.js';
 
@@ -159,7 +160,10 @@ export function nodeDetails(actions: Actions, t: Translate) {
   });
   const outputPanel = dataPanel('Output', t, () => {});
   sections[0]!.append(inputPanel.root, mappingControls);
-  sections[2]!.append(outputPanel.root, pinControls);
+  const reasons = document.createElement('div');
+  reasons.className = 'task-hints';
+  reasons.hidden = true;
+  sections[2]!.append(reasons, outputPanel.root, pinControls);
   function task() { return draft && actions.tasks(draft.id)[runIndex]; }
   function clearMapping() {
     mapping = undefined;
@@ -369,6 +373,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
     if (!pinnable) pinControls.append(' ' + t('Pinning requires a single main[0] output.'));
     for (const update of previews) update();
     feedback.textContent = currentTask?.error?.message ?? actions.failure() ?? '';
+    renderHints(reasons, actions.hasOutput(id) ? currentTask?.hints : undefined, draft, t);
   }
   function refresh() { refreshData(); renderForm(); }
   return { dialog, close, refresh, refreshData, flush,

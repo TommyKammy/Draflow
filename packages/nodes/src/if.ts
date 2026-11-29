@@ -1,5 +1,5 @@
 import type { FilterValue, Item, NodeType } from '@draflow/core';
-import { evaluateFilter, pairing } from './helpers.js';
+import { decideWithHint, pairing } from './helpers.js';
 
 export const ifNode: NodeType = {
   type: 'draflow.if',
@@ -44,7 +44,7 @@ export const ifNode: NodeType = {
         conditions: [],
       });
       const loose = itemCtx.param<boolean>('looseTypeValidation', false);
-      const match = evaluateFilter(filter, loose);
+      const match = decideWithHint(ctx, filter, loose, index, ['True', 'False']);
       const target = match ? passed : failed;
       target.push({ ...input, pairedItem: pairing(input, index) });
     });

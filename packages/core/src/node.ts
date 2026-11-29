@@ -8,6 +8,7 @@ import type {
   ParamValue,
   PairedItem,
   PortData,
+  TaskHint,
   WorkflowNode,
 } from './types.js';
 
@@ -291,6 +292,13 @@ export interface NodeContext {
 
   /** Returns the items unchanged. A convenience for node authors. */
   output(items: Item | Item[]): Item[];
+  /**
+   * Records why the node produced its result; stored on the task as `hints`.
+   * Only the first `MAX_TASK_HINTS` hints of an attempt are kept. Pass a function
+   * to build the hint lazily: it is not called once the limit is reached.
+   * Returns whether the hint was recorded.
+   */
+  hint(hint: TaskHint | (() => TaskHint)): boolean;
 
   readonly helpers: NodeHelpers;
   readonly credentials: CredentialReader;

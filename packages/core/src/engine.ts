@@ -39,9 +39,11 @@ import type {
   SerializedError,
   SourceRef,
   TaskData,
+  TaskHint,
   Workflow,
   WorkflowNode,
 } from './types.js';
+import { MAX_TASK_HINTS } from './types.js';
 import { assertValidWorkflow } from './validate.js';
 import { cloneJson, createId, isPlainObject, sleep as defaultSleep } from './utils.js';
 
@@ -186,6 +188,7 @@ export class ExecutionEngine {
   readonly #env: Record<string, string>;
   readonly #limits: ExecutionLimits;
 
+  readonly #hints = new WeakMap<NodeContext, TaskHint[]>();
   readonly #previews?: WeakMap<TaskData, (itemIndex: number, port: string, slot: number) => ExpressionContext>;
 
   preview(task: TaskData, value: string, itemIndex = 0, params?: WorkflowNode['parameters'], port = 'main', slot = 0): unknown {
@@ -726,7 +729,9 @@ export class ExecutionEngine {
     let failed = false;
     const maxTries = settings.retryOnFail ? settings.maxTries : 1;
 
+    const hints = this.#hints.get(context)!;
     for (let attempt = 0; attempt < maxTries; attempt += 1) {
+      hints.length = 0; // A retry explains only its own attempt.
       if (attempt > 0) {
         try {
           await this.#clock.sleep(settings.waitBetweenTries, input.signal);
@@ -780,7 +785,7 @@ export class ExecutionEngine {
           output: { main: [[]], error: [[errorItem]] },
           error: serialized,
           ...(entry.source.length > 0 ? { source: entry.source } : {}),
-          hints: [],
+          hints: [...hints],
         };
       }
 
@@ -796,7 +801,7 @@ export class ExecutionEngine {
           output: { main: [primaryItems(stampedInput)] },
           error: serialized,
           ...(entry.source.length > 0 ? { source: entry.source } : {}),
-          hints: [],
+          hints: [...hints],
         };
       }
 
@@ -811,7 +816,7 @@ export class ExecutionEngine {
         ...(output === undefined ? {} : { output }),
         error: serialized,
         ...(entry.source.length > 0 ? { source: entry.source } : {}),
-        hints: [],
+        hints: [...hints],
       };
     }
 
@@ -830,7 +835,7 @@ export class ExecutionEngine {
       input: entry.input,
       output: addMissingPairing(withAlways, stampedInput),
       ...(entry.source.length > 0 ? { source: entry.source } : {}),
-      hints: [],
+      hints: [...hints],
     };
   }
 
@@ -912,8 +917,15 @@ export class ExecutionEngine {
     const resolveValue = <T,>(value: T, itemIndex = 0): T =>
       engine.expression.resolve(value, makeExpressionContext(itemIndex)) as T;
 
+    const hints: TaskHint[] = [];
     const context: NodeContext = {
       items,
+      hint: (hint) => {
+        if (hints.length >= MAX_TASK_HINTS) return false;
+        const value = typeof hint === 'function' ? hint() : hint;
+        hints.push(cloneJson(value as unknown as JsonValue) as unknown as TaskHint);
+        return true;
+      },
       callablePairing: (index) => {
         const start = workflow.nodes.find((n) => n.type === 'draflow.childInput' && !n.disabled);
         const indices = new Set<number>();
@@ -965,6 +977,7 @@ export class ExecutionEngine {
       execution: { id: input.runId, mode: input.mode, startedAt: input.startedAt },
     };
 
+    this.#hints.set(context, hints);
     return context;
   }
 

@@ -206,10 +206,11 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
       else delete preview.dataset.type;
     }
     ctx.previews.push(() => {
-      if (text.validity.valid && text.value.startsWith('=') && !field.noExpression) updatePreview(text.value);
+      if (text.validity.valid && text.value.startsWith('=') && !field.noExpression) { updatePreview(text.value); literalNote(text.value); }
     });
     function read() {
       delete preview.dataset.type;
+      delete preview.dataset.hint;
       text.setCustomValidity('');
       text.removeAttribute('aria-invalid');
       try {
@@ -222,7 +223,7 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
           if (issue) throw new Error(issue.message);
           updatePreview(source);
         } else if (field.type === 'json') next = source ? JSON.parse(source) as JsonValue : undefined;
-        if (!source.startsWith('=')) preview.textContent = '';
+        literalNote(source);
         if (text.validity.valid) write(next, false, text);
         else text.setAttribute('aria-invalid', 'true');
       } catch (error) {
@@ -232,12 +233,25 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
         preview.textContent = message;
       }
     }
+    // Replaces the preview with advice when the value would be used as literal text.
+    function literalNote(source: string) {
+      const note = field.noExpression ? undefined : literalExpression(source);
+      if (note) {
+        preview.textContent = literalExpressionMessage(ctx.t, note);
+        preview.dataset.hint = 'literal-expression';
+        delete preview.dataset.type;
+        return;
+      }
+      delete preview.dataset.hint;
+      if (!source.startsWith('=')) preview.textContent = '';
+    }
     if (expressionValue) {
       const issue = ctx.expression.validate(value)[0];
       if (issue) { text.setCustomValidity(issue.message); text.setAttribute('aria-invalid', 'true'); }
       if (issue) preview.textContent = issue.message;
       else updatePreview(value);
     }
+    if (typeof value === 'string') literalNote(value);
     text.oninput = read;
     label.append(text);
     if (!field.noExpression && (text instanceof HTMLTextAreaElement || text.type === 'text')) {
@@ -246,4 +260,27 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     parent.append(preview);
     bindMapping(text);
   }
+}
+
+export type LiteralExpression = { kind: 'prefix' } | { kind: 'wrap'; suggestion: string };
+
+const reference = /^\s*(\$(json|input|node|vars|now|today|execution|workflow|itemIndex|runIndex)\b|\$\()/;
+
+/**
+ * Detects a value meant as an expression that will be used as literal text:
+ * a template like `Hi {{ $json.name }}` missing its leading `=` (`prefix`), or a bare
+ * reference like `$json.color` or `=$json.color` that also needs `{{ }}` (`wrap`).
+ */
+export function literalExpression(source: string): LiteralExpression | undefined {
+  const prefixed = source.startsWith('=');
+  const body = prefixed ? source.slice(1) : source;
+  if (body.includes('{{')) return !prefixed && /\{\{[\s\S]*\}\}/.test(body) ? { kind: 'prefix' } : undefined;
+  return reference.test(body) ? { kind: 'wrap', suggestion: '={{ ' + body.trim() + ' }}' } : undefined;
+}
+
+export const literalPrefixNote = 'This is used as plain text. Start with = to evaluate it as an expression.';
+export const literalWrapNote = 'This is used as plain text. To evaluate it, write {expr}.';
+
+export function literalExpressionMessage(t: Translate, note: LiteralExpression) {
+  return note.kind === 'prefix' ? t(literalPrefixNote) : t(literalWrapNote).replace('{expr}', note.suggestion);
 }

@@ -8,6 +8,7 @@ import {
   type Item,
   type JsonObject,
   type JsonValue,
+  type NodeContext,
   type PairedItem,
 } from '@draflow/core';
 
@@ -90,22 +91,163 @@ export function fixedValues(value: unknown): Array<Record<string, unknown>> {
   return [];
 }
 
+export interface ConditionTrace {
+  /** Resolved operands; omitted when the value was undefined. Long values are shortened. */
+  left?: JsonValue;
+  operator: FilterOperator;
+  right?: JsonValue;
+  passed: boolean;
+}
+
+export interface FilterTrace {
+  combinator: 'and' | 'or';
+  passed: boolean;
+  conditions: ConditionTrace[];
+}
+
+/** Operators that only read the left operand. */
+const unaryOperators = new Set<FilterOperator>(['isEmpty', 'isNotEmpty', 'isTrue', 'isFalse', 'exists', 'notExists']);
+
+/** Evaluates every condition (no short-circuit) and records the operands each one compared. */
+export function explainFilter(
+  filter: FilterValue | undefined,
+  loose: boolean,
+  resolve: (value: unknown) => unknown = (value) => value,
+): FilterTrace {
+  const combinator = filter?.combinator === 'or' ? 'or' : 'and';
+  const conditions = (filter?.conditions ?? []).map((condition): ConditionTrace => {
+    const left = resolve(condition.left);
+    const right = resolve(condition.right === undefined ? '' : condition.right);
+    const passed = matchCondition(condition, left, right, loose);
+    const leftValue = snapshot(left), rightValue = snapshot(right);
+    return {
+      ...(leftValue === undefined ? {} : { left: leftValue }),
+      operator: condition.operator,
+      ...(rightValue === undefined || unaryOperators.has(condition.operator) ? {} : { right: rightValue }),
+      passed,
+    };
+  });
+  return { combinator, passed: combine(combinator, conditions.map((condition) => condition.passed)), conditions };
+}
+
+/** The decision alone, without snapshots, for items past the hint limit. */
 export function evaluateFilter(
   filter: FilterValue | undefined,
   loose: boolean,
   resolve: (value: unknown) => unknown = (value) => value,
 ): boolean {
-  if (filter === undefined) return true;
-  const conditions = filter.conditions ?? [];
-  if (conditions.length === 0) return true;
+  const results = (filter?.conditions ?? []).map((condition) =>
+    matchCondition(condition, resolve(condition.left), resolve(condition.right === undefined ? '' : condition.right), loose));
+  return combine(filter?.combinator === 'or' ? 'or' : 'and', results);
+}
 
-  const results = conditions.map((condition) => {
-    const left = resolve(condition.left);
-    const right = resolve(condition.right === undefined ? '' : condition.right);
-    return matchCondition(condition, left, right, loose);
+function combine(combinator: 'and' | 'or', results: boolean[]) {
+  return results.length === 0 || (combinator === 'or' ? results.some(Boolean) : results.every(Boolean));
+}
+
+/**
+ * Decides one item and, while the task still records hints, explains the decision
+ * as a `condition` hint whose `branch` is `branches[0]` when it passed, else `branches[1]`.
+ */
+export function decideWithHint(
+  ctx: NodeContext,
+  filter: FilterValue | undefined,
+  loose: boolean,
+  itemIndex: number,
+  branches: readonly [string, string],
+): boolean {
+  let passed: boolean | undefined;
+  ctx.hint(() => {
+    const trace = explainFilter(filter, loose);
+    passed = trace.passed;
+    const branch = branches[trace.passed ? 0 : 1];
+    return { code: 'condition', itemIndex, message: describeFilter(trace, itemIndex) + ' (' + branch + ')',
+      data: { ...trace, branch } as unknown as JsonValue };
   });
+  return passed ?? evaluateFilter(filter, loose);
+}
 
-  return filter.combinator === 'or' ? results.some(Boolean) : results.every(Boolean);
+/** `Item 2: "blue" equals "green" → false` — the English fallback for a condition hint. */
+export function describeFilter(trace: FilterTrace, itemIndex: number): string {
+  const parts = trace.conditions.map((c) =>
+    [show(c.left), c.operator, ...(unaryOperators.has(c.operator) ? [] : [show(c.right)])].join(' ') + ' → ' + c.passed);
+  return 'Item ' + (itemIndex + 1) + ': ' + (parts.length ? parts.join(trace.combinator === 'or' ? ' or ' : ' and ') : 'no conditions')
+    + (parts.length > 1 || !parts.length ? ' → ' + trace.passed : '');
+}
+
+function show(value: JsonValue | undefined) {
+  return value === undefined ? 'undefined' : JSON.stringify(value);
+}
+
+const snapshotLimit = 200;
+
+/**
+ * A JSON-safe copy of an operand, shortened so hints stay small. Serialization
+ * stops once the limit is passed, so a large payload costs about as much as a small one.
+ */
+export function snapshot(value: unknown): JsonValue | undefined {
+  if (value === undefined) return undefined;
+  const text = boundedJson(value, snapshotLimit);
+  if (text === undefined) return String(value);
+  if (text.length <= snapshotLimit) return JSON.parse(text) as JsonValue;
+  return text.slice(0, snapshotLimit - 1) + '…';
+}
+
+/** `JSON.stringify` that writes at most a little past `limit` characters. */
+function boundedJson(root: unknown, limit: number): string | undefined {
+  let out = '';
+  const seen = new Set<object>();
+  const full = () => out.length > limit;
+  function write(value: unknown, inArray: boolean): boolean {
+    if (full()) return false;
+    if (value !== null && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+      value = (value as { toJSON(): unknown }).toJSON();
+    }
+    switch (typeof value) {
+      case 'string':
+        out += JSON.stringify(value.length > limit ? value.slice(0, limit + 1) : value);
+        return true;
+      case 'number':
+        out += Number.isFinite(value) ? String(value) : 'null';
+        return true;
+      case 'boolean':
+        out += String(value);
+        return true;
+      case 'bigint':
+        out += JSON.stringify(String(value));
+        return true;
+      case 'undefined': case 'function': case 'symbol':
+        if (!inArray) return false;
+        out += 'null';
+        return true;
+    }
+    if (value === null) { out += 'null'; return true; }
+    const object = value as object;
+    if (seen.has(object)) { out += '"[Circular]"'; return true; }
+    seen.add(object);
+    if (Array.isArray(object)) {
+      out += '[';
+      for (let i = 0; i < object.length && !full(); i += 1) {
+        if (i) out += ',';
+        write(object[i], true);
+      }
+      out += ']';
+    } else {
+      out += '{';
+      let first = true;
+      for (const [key, entry] of Object.entries(object)) {
+        if (full()) break;
+        if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') continue;
+        out += (first ? '' : ',') + JSON.stringify(key) + ':';
+        first = false;
+        write(entry, false);
+      }
+      out += '}';
+    }
+    seen.delete(object);
+    return true;
+  }
+  return write(root, false) ? out : undefined;
 }
 
 function matchCondition(
