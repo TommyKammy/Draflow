@@ -162,7 +162,7 @@ export const styles = `
   .details-panes > section { min-width:0; min-height:0; display:flex; flex-direction:column; overflow:auto }
   .details-panes > .details-input { background:var(--pane); border-right:1px solid var(--line) }
   .details-panes > .details-output { background:var(--pane); border-left:1px solid var(--line) }
-  .data-panel { display:flex; flex-direction:column; min-height:0 }
+  .data-panel { display:flex; flex-direction:column; flex:none }
   .pane-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-height:48px; padding:8px 16px; border-bottom:1px solid var(--line) }
   .pane-head h3 { margin:0; font-size:13px; font-weight:600 }
   .pane-head small { font-size:12px; color:var(--muted) }

@@ -157,6 +157,8 @@ export function nodeDetails(actions: Actions, t: Translate) {
     if (!flush(true)) return;
     settingsMode = name === 'Settings';
     renderForm();
+    // On narrow screens only the current pane shows, so bring the form into view.
+    showPane(1);
   }));
   sections[1]!.append(form, feedback);
   ['details-input', 'details-node', 'details-output'].forEach((name, i) => sections[i]!.classList.add(name));

@@ -48,7 +48,20 @@ test('lays out the node details as a full dialog with input, parameters and outp
   await expect(field).not.toHaveClass(/\bexpression\b/);
   await value.fill('={{ $json.message }}');
   await expect(field).toHaveClass(/\bexpression\b/);
+});
 
+test('keeps the pin controls below output data that is taller than its pane', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await page.getByRole('button', { name: '実行', exact: true }).click();
+  await page.locator('.node-card[data-node-id="set"]').dblclick();
+  const output = page.getByRole('dialog').locator('.details-output');
+  await expect(output.locator('.pin-controls button')).toBeVisible();
+  const sizes = await output.evaluate(section => {
+    const box = (selector: string) => section.querySelector(selector)!.getBoundingClientRect();
+    return { scroll: section.scrollHeight, client: section.clientHeight, body: box('.data-panel .pane-body'), pin: box('.pin-controls') };
+  });
+  expect(sizes.body.bottom).toBeLessThanOrEqual(sizes.pin.top + 1);
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
 });
 
 test('shows one pane at a time on a narrow screen', async ({ page }) => {
@@ -60,4 +73,10 @@ test('shows one pane at a time on a narrow screen', async ({ page }) => {
   await dialog.locator('.details-tabs').getByRole('button', { name: '入力' }).click();
   await expect(dialog.locator('.details-input')).toBeVisible();
   await expect(dialog.locator('.details-node')).toBeHidden();
+
+  // The Parameters / Settings switch lives in the header, so it brings the node pane back.
+  await dialog.getByRole('button', { name: '設定', exact: true }).click();
+  await expect(dialog.locator('.details-node')).toBeVisible();
+  await expect(dialog.locator('.details-input')).toBeHidden();
+  await expect(dialog.locator('.details-tabs').getByRole('button', { name: 'ノード' })).toHaveAttribute('aria-pressed', 'true');
 });
