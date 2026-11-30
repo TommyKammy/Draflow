@@ -94,6 +94,22 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.13.17)
 
+  packages/rule-node:
+    dependencies:
+      '@draflow/core':
+        specifier: workspace:*
+        version: link:../core
+      '@draflow/rules':
+        specifier: workspace:*
+        version: link:../rules
+    devDependencies:
+      '@types/node':
+        specifier: '22'
+        version: 22.13.17
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@22.13.17)
+
   packages/rules:
     devDependencies:
       '@types/node':

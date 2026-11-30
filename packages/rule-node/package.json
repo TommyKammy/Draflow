@@ -1,0 +1,37 @@
+{
+  "name": "@draflow/rule-node",
+  "version": "0.1.0",
+  "description": "Optional Rule Evaluate node for Draflow: fixed rule references evaluated with @draflow/rules.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TommyKammy/Draflow.git",
+    "directory": "packages/rule-node"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "draflow-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@draflow/core": "workspace:*",
+    "@draflow/rules": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "vitest": "^3.2.4"
+  }
+}
