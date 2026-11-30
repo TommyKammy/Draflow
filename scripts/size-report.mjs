@@ -68,12 +68,32 @@ const rulesBundle = await build({
   target: 'es2022',
   platform: 'browser',
 });
+// The Rule Evaluate node's own code, with @draflow/rules external. It takes only types from
+// @draflow/core, so no core module may be bundled. Budget: the R1b-02 measurement
+// (1.74 KB) plus 20%; see docs/rules-r1b-plan.md.
+const ruleNodeBundle = await build({
+  entryPoints: [join(root, 'packages/rule-node/dist/index.js')],
+  bundle: true,
+  write: false,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'browser',
+  external: ['@draflow/rules'],
+  metafile: true,
+});
+const ruleNodeInputs = Object.keys(ruleNodeBundle.metafile.inputs);
+if (ruleNodeInputs.some((input) => !input.startsWith('packages/rule-node/'))) {
+  console.log(`rule-node bundled code outside its package: ${ruleNodeInputs.join(', ')}`);
+  process.exitCode = 1;
+}
 const demoFiles = walk(join(root, 'apps/demo/dist/assets'));
 if (demoFiles.length === 0) throw new Error('Build the demo before measuring its bundle');
 const demoGzip = demoFiles.reduce((sum, path) => sum + gzipSync(readFileSync(path)).length, 0);
 for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
+  ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
   ['demo (shipped JS)', demoGzip, 250],
 ]) {
   console.log(`${name}: ${format(bytes)} gzip (budget ${budget} KB)`);

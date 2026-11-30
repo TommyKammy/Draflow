@@ -12,7 +12,8 @@
  *    - type-check and bundle the embedding guide's custom element and vanilla
  *      snippets from that project, with no aliases or source conditions;
  *    - run a headless Manual → Set → If workflow in Node;
- *    - import @draflow/rule-node and confirm the standard node set leaves it out.
+ *    - register @draflow/rule-node (outside the standard node set) and route an
+ *      item by the proposal's due-date rule through Manual → Set → Rule Evaluate.
  * 4. Install @draflow/rules alone into a second empty project, type-check a host
  *    against it with only the ES2022 library (no DOM or Node types), evaluate the
  *    proposal's due-date rule from Node, and bundle that host for browsers from
@@ -92,7 +93,7 @@ import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWork
 import { ifNode, manualTriggerNode, setNode, standardNodes } from '@draflow/nodes';
 import { MemoryRuntime } from '@draflow/runtime';
 import { MemoryWorkflowStore } from '@draflow/storage';
-import { RULE_EVALUATE_NODE_TYPE } from '@draflow/rule-node';
+import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
 
 const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
 const workflow = createWorkflow({
@@ -117,9 +118,41 @@ await store.save(workflow);
 if ((await store.load('packed'))?.nodes.length !== 3) throw new Error('MemoryWorkflowStore did not round-trip');
 if (typeof MemoryRuntime !== 'function' || standardNodes.length === 0) throw new Error('Missing runtime exports');
 // The Rule Evaluate node is opt-in: hosts register it themselves.
-if (RULE_EVALUATE_NODE_TYPE !== 'draflow.ruleEvaluate' || new NodeRegistry().registerAll(standardNodes).has(RULE_EVALUATE_NODE_TYPE))
-  throw new Error('@draflow/rule-node must be installable and outside the standard node set');
-console.log('headless: Manual → Set → If routed 1 item to True');
+if (new NodeRegistry().registerAll(standardNodes).has(RULE_EVALUATE_NODE_TYPE))
+  throw new Error('@draflow/rule-node must stay outside the standard node set');
+/** @type {import('@draflow/rules').ResolvedRuleDefinition} */
+const dueChange = {
+  definition: {
+    schema: 'draflow.rule', schemaVersion: 1, id: 'due-change.long-delay-route', revision: 1, semanticsVersion: 'strict/1',
+    inputSchema: { id: 'due-change.approval-facts', revision: 1, fields: { delayDays: { type: 'number', integer: true, required: true, nullable: false } } },
+    outputSchema: { id: 'due-change.approval-route', revision: 1, type: 'object', fields: { approvalRoute: { type: 'string', required: true, nullable: false } } },
+    when: { all: [{ field: 'delayDays', op: 'gte', value: 14 }] },
+    then: { approvalRoute: 'projectAdmin' },
+  },
+  contentDigest: 'sha256:package-check',
+  dependencies: [],
+};
+const ruleRegistry = new NodeRegistry().registerAll([manualTriggerNode, setNode])
+  .register(createRuleEvaluateNode({ resolve: ({ id, revision }) => id === dueChange.definition.id && revision === 1 ? dueChange : undefined }));
+const routed = await new ExecutionEngine({ registry: ruleRegistry }).run(createWorkflow({
+  id: 'packed-rule', name: 'Packed rule',
+  nodes: [
+    createNode({ id: 'm', type: 'draflow.manualTrigger', name: 'Manual', position: { x: 0, y: 0 } }),
+    createNode({ id: 's', type: 'draflow.set', name: 'Set', position: { x: 240, y: 0 },
+      parameters: { mode: 'manual', includeOtherFields: false, assignments: [{ name: 'delayDays', value: '21', type: 'number' }] } }),
+    createNode({ id: 'r', type: RULE_EVALUATE_NODE_TYPE, name: 'Route', position: { x: 480, y: 0 },
+      parameters: { ruleId: 'due-change.long-delay-route', revision: 1, contentDigest: 'sha256:package-check' } }),
+  ],
+  connections: [
+    createConnection({ node: 'm', port: 'main', index: 0 }, { node: 's', port: 'main', index: 0 }),
+    createConnection({ node: 's', port: 'main', index: 0 }, { node: 'r', port: 'main', index: 0 }),
+  ],
+})).done;
+/** @type {import('@draflow/rule-node').RuleEvaluateResult | undefined} */
+const matched = /** @type {any} */ (routed.runData['r']?.[0]?.output?.['main']?.[0]?.[0]?.json?.['rule']);
+if (routed.status !== 'success' || JSON.stringify(matched?.output) !== '{"approvalRoute":"projectAdmin"}')
+  throw new Error('Unexpected Rule Evaluate result: ' + JSON.stringify(matched));
+console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluate routed 1 item to Matched');
 `);
   writeFileSync(join(host, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {

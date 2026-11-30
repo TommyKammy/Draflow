@@ -6,5 +6,11 @@
  * @draflow/rules. It uses @draflow/core for types only. See docs/rules-r1b-plan.md.
  */
 
-/** Node type of the Rule Evaluate node in workflow JSON. */
-export const RULE_EVALUATE_NODE_TYPE = 'draflow.ruleEvaluate';
+export { createRuleEvaluateNode, RULE_EVALUATE_NODE_TYPE, RuleEvaluateError } from './node.js';
+export type {
+  RuleEvaluateErrorCode,
+  RuleEvaluateNodeOptions,
+  RuleEvaluateResult,
+  RuleReference,
+  RuleResolver,
+} from './node.js';
