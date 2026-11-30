@@ -434,7 +434,7 @@ export class ExecutionEngine {
         const nodeType = this.registry.get(node.type, node.typeVersion);
         if (nodeType === undefined) throw new NodeTypeNotFoundError(node.type, node.typeVersion);
 
-        const settings = resolveNodeSettings(node);
+        const settings = resolveNodeSettings(node, nodeType);
 
         const existing = runData[node.id]?.[entry.runIndex];
         const reused = existing?.status === 'success' && options.runData !== undefined && !dirty.has(node.id);
@@ -636,7 +636,7 @@ export class ExecutionEngine {
     itemSourcesByRun: Map<string, ItemSources>;
   }): Promise<TaskData | SuspensionRequest> {
     const { node, nodeType, entry, runData, pinData, graph, workflow } = input;
-    const settings = resolveNodeSettings(node);
+    const settings = resolveNodeSettings(node, nodeType);
     const startTime = this.#clock.now();
     const stampedInput = stampInput(entry.input);
 

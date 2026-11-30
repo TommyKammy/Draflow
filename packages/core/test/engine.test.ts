@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ExecutionEngine } from '../src/engine.js';
 import type { NodeType } from '../src/node.js';
-import { NodeRegistry } from '../src/registry.js';
+import { NodeRegistry, resolveNodeSettings } from '../src/registry.js';
 import { createConnection, createNode, createWorkflow } from '../src/serialize.js';
 import type { Item, RunData, Workflow, WorkflowNode } from '../src/types.js';
 
@@ -306,6 +306,64 @@ describe('ExecutionEngine', () => {
     const result = await execute(wf, {}, new ExecutionEngine({ registry: local }));
     expect(result.status).toBe('success');
     expect(result.runData.handler?.[0]?.output?.main?.[0]?.[0]?.json.error).toBe('boom');
+  });
+
+  describe('node types that declare their error modes', () => {
+    // Like a rule node: output 0 means "matched", so 'continue' must not pass failures there.
+    const guarded: NodeType = {
+      ...branchType,
+      type: 'test.guarded',
+      errorModes: ['errorOutput'],
+      execute() {
+        throw new Error('invalid');
+      },
+    };
+    const local = new NodeRegistry().registerAll([triggerType, echoType, guarded]);
+    const guardedWorkflow = (settings: WorkflowNode['settings']) =>
+      workflow(
+        [
+          node('t', triggerType.type, 'Trigger', 0),
+          node('g', guarded.type, 'Guarded', 200, settings),
+          node('matched', echoType.type, 'Matched', 400),
+          node('handler', echoType.type, 'Handler', 400),
+        ],
+        [
+          connect('t', 'g'),
+          connect('g', 'matched', 'main', 0),
+          ...(settings?.onError === 'errorOutput' ? [connect('g', 'handler', 'error', 0)] : []),
+        ],
+      );
+
+    it('refuses to run a node with an unsupported mode', async () => {
+      expect(() => new ExecutionEngine({ registry: local }).run(guardedWorkflow({ onError: 'continue' }))).toThrow(
+        'Node "Guarded" does not support On Error "continue"',
+      );
+    });
+
+    it('runs the modes it declares, and always stop', async () => {
+      const routed = await execute(guardedWorkflow({ onError: 'errorOutput' }), {}, new ExecutionEngine({ registry: local }));
+      expect(routed.status).toBe('success');
+      expect(routed.runData.matched).toBeUndefined();
+      expect(routed.runData.handler?.[0]?.output?.main?.[0]?.[0]?.json.error).toBe('invalid');
+
+      for (const settings of [{ onError: 'stop' as const }, undefined]) {
+        const stopped = await execute(guardedWorkflow(settings), {}, new ExecutionEngine({ registry: local }));
+        expect(stopped.status).toBe('error');
+        expect(stopped.runData.matched).toBeUndefined();
+      }
+    });
+
+    it('resolves an unsupported mode to stop when the type is known', () => {
+      const continuing = node('g', guarded.type, 'Guarded', 0, { onError: 'continue' });
+      expect(resolveNodeSettings(continuing, guarded).onError).toBe('stop');
+      expect(resolveNodeSettings(node('g', guarded.type, 'Guarded', 0, { onError: 'errorOutput' }), guarded).onError).toBe(
+        'errorOutput',
+      );
+      // Without the type, or for a type that declares nothing, the setting is kept as before.
+      expect(resolveNodeSettings(continuing).onError).toBe('continue');
+      expect(resolveNodeSettings(continuing, echoType).onError).toBe('continue');
+      expect(resolveNodeSettings(continuing, { ...echoType, errorModes: [] }).onError).toBe('stop');
+    });
   });
 
   it('retries failed nodes', async () => {

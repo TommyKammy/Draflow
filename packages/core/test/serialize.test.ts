@@ -117,6 +117,33 @@ describe('serialize', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('rejects an On Error mode the node type does not support', () => {
+    const guarded: NodeType = { ...nodeType, type: 'test.guarded', errorModes: ['errorOutput'] };
+    const registry = new NodeRegistry().registerAll([nodeType, guarded]);
+    const settings = (type: string, onError: 'stop' | 'continue' | 'errorOutput') =>
+      createNode({ id: `${type}-${onError}`, type, name: `${type} ${onError}`, parameters: { value: 'v' }, settings: { onError } });
+    const workflow = createWorkflow({
+      nodes: [
+        settings('test.guarded', 'continue'),
+        settings('test.guarded', 'errorOutput'),
+        settings('test.guarded', 'stop'),
+        settings('test.node', 'continue'),
+      ],
+    });
+
+    const result = validateWorkflow(workflow, registry);
+    expect(result.ok).toBe(false);
+    expect(result.issues).toEqual([
+      {
+        severity: 'error',
+        code: 'ON_ERROR_UNSUPPORTED',
+        message: 'Node "test.guarded continue" does not support On Error "continue"',
+        nodeId: 'test.guarded-continue',
+        path: 'settings.onError',
+      },
+    ]);
+  });
+
   it('rejects unsafe node ids during validation', () => {
     const registry = new NodeRegistry().register(nodeType);
     const workflow = createWorkflow({

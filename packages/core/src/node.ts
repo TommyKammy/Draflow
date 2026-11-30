@@ -5,6 +5,7 @@ import type {
   JsonObject,
   JsonValue,
   NodeSettings,
+  OnErrorMode,
   ParamValue,
   PairedItem,
   PortData,
@@ -64,6 +65,13 @@ export type JournalItem = (index: number, fingerprint: string,
   send: (key: string) => Promise<JsonObject>) => Promise<JsonObject>;
 
 export interface NodeType {
+  /**
+   * The `settings.onError` modes this node type supports. Omitted means all of them.
+   * `'stop'` is always allowed. Declare this when an error mode would misroute items,
+   * for example when `'continue'` would send the failed input to output 0 as a success.
+   * Validation rejects other modes, and the engine runs them as `'stop'`.
+   */
+  errorModes?: readonly OnErrorMode[];
   journalMode?: (node: WorkflowNode) => 'keyed' | 'manual' | undefined;
   wait?: (ctx: NodeContext) => SuspensionRequest;
   type: string;

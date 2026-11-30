@@ -1,5 +1,5 @@
 import { WorkflowValidationError } from './errors.js';
-import type { NodeRegistry } from './registry.js';
+import { isErrorModeSupported, type NodeRegistry } from './registry.js';
 import type { Connection, ValidationIssue, ValidationResult, Workflow, WorkflowNode } from './types.js';
 import { isParameterVisible } from './parameters.js';
 import { isUnsafeObjectKey } from './utils.js';
@@ -66,6 +66,16 @@ export function validateWorkflow(
     }
 
     if (nodeType !== undefined) {
+      const onError = node.settings?.onError;
+      if (onError !== undefined && !isErrorModeSupported(nodeType, onError)) {
+        issues.push({
+          severity: 'error',
+          code: 'ON_ERROR_UNSUPPORTED',
+          message: `Node "${node.name}" does not support On Error "${onError}"`,
+          nodeId: node.id,
+          path: 'settings.onError',
+        });
+      }
       for (const parameter of nodeType.parameters) {
         if (parameter.required !== true) continue;
         if (!isParameterVisible(parameter, node, nodeType)) continue;

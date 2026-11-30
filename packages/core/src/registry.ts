@@ -1,6 +1,6 @@
 import { NodeTypeNotFoundError } from './errors.js';
 import type { NodeType } from './node.js';
-import type { NodeSettings, WorkflowNode } from './types.js';
+import type { NodeSettings, OnErrorMode, WorkflowNode } from './types.js';
 
 const DEFAULT_SETTINGS: Required<Omit<NodeSettings, 'onError'>> & { onError: NonNullable<NodeSettings['onError']> } = {
   executeOnce: false,
@@ -69,8 +69,13 @@ export class NodeRegistry {
   }
 }
 
-export function resolveNodeSettings(node: WorkflowNode): Required<NodeSettings> {
+/**
+ * The node's settings with defaults applied. With its node type, an `onError` mode the
+ * type does not support (see `NodeType.errorModes`) resolves to `'stop'`.
+ */
+export function resolveNodeSettings(node: WorkflowNode, nodeType?: NodeType): Required<NodeSettings> {
   const settings = node.settings ?? {};
+  const onError = settings.onError ?? DEFAULT_SETTINGS.onError;
   return {
     executeOnce: settings.executeOnce ?? DEFAULT_SETTINGS.executeOnce,
     alwaysOutputData: settings.alwaysOutputData ?? DEFAULT_SETTINGS.alwaysOutputData,
@@ -81,8 +86,13 @@ export function resolveNodeSettings(node: WorkflowNode): Required<NodeSettings> 
       0,
       5000,
     ),
-    onError: settings.onError ?? DEFAULT_SETTINGS.onError,
+    onError: isErrorModeSupported(nodeType, onError) ? onError : 'stop',
   };
+}
+
+/** Whether a node type supports an `onError` mode. `'stop'` is always supported. */
+export function isErrorModeSupported(nodeType: NodeType | undefined, mode: OnErrorMode): boolean {
+  return mode === 'stop' || nodeType?.errorModes === undefined || nodeType.errorModes.includes(mode);
 }
 
 function clampInt(value: number, min: number, max: number): number {
