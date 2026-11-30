@@ -110,6 +110,7 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [Implementation status](docs/implementation.md) | What exists today, API examples, tests, size, and what is next |
 | [Rules R1a plan](docs/rules-r1a-plan.md) | `@draflow/rules`: semantics, limits, issue breakdown, and measurements |
 | [Rules R1b plan](docs/rules-r1b-plan.md) | Optional Rule Evaluate node: decisions, node contract, issue breakdown, Phase 8.4 fit |
+| [H1a plan](docs/h1a-plan.md) | Single approval on the Draflow side: what existing waits and receipts cover, the host approval port, issue breakdown |
 | [ADR 0001: Rules package](docs/adr/0001-rules-package.md) | Why Rules is a standalone package, and the `strict/1` semantics |
 | [ADR 0002: Rule Evaluate node](docs/adr/0002-rule-node.md) | Why the workflow node is its own opt-in package, and the two core extensions it needs |
 
