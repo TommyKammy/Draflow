@@ -79,6 +79,7 @@ registry.register(createRuleEvaluateNode({
 
 ### 各 Issue の補足
 
+- **G0-02b**　R1b-00〜R1b-04 の実装と判断を踏まえて、[ADR 0002](adr/0002-rule-node.md) に記録した。パッケージの境界と依存の向き、ノードの契約、core の2つの拡張（`errorModes`・`literal`）、検討した代替案を含む。ADR 0001 の依存の向きは、既存のパッケージについては変えず、rules を import してよいのは rule-node だけとした。
 - **R1b-00**　entry は `RULE_EVALUATE_NODE_TYPE`（`'draflow.ruleEvaluate'`）だけを公開する。次の内容で実施した。
   - `package-check.mjs` は rule-node も pack し、全パッケージを入れた空ホストから import できること、`standardNodes` に含まれないことを確かめる。
   - `@draflow/rules` だけの consumer の検査（R1a-04）は変えていない。rules を単独で入れたときに rule-node や core が入らないことも、引き続きこの検査で確認される。
