@@ -113,6 +113,7 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [H1a plan](docs/h1a-plan.md) | Single approval on the Draflow side: what existing waits and receipts cover, the host approval port, issue breakdown |
 | [ADR 0001: Rules package](docs/adr/0001-rules-package.md) | Why Rules is a standalone package, and the `strict/1` semantics |
 | [ADR 0002: Rule Evaluate node](docs/adr/0002-rule-node.md) | Why the workflow node is its own opt-in package, and the two core extensions it needs |
+| [ADR 0003: Approval binding](docs/adr/0003-approval-binding.md) | How a workflow waits on a host-owned approval without ever deciding it |
 
 ## Direction
 

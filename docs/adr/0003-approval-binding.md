@@ -1,0 +1,190 @@
+# ADR 0003　承認 wait とホスト承認記録の結び付け（ADR-B）
+
+- **状態**　採用（2026-12-01）。H1a-00〜H1a-05 で実装する。
+- **対象**　`packages/human-task`（`@draflow/human-task`）、`apps/server` の承認拡張、`packages/host-conformance`、`packages/core` の `SuspensionRequest` と `NodeType.pinnable`
+- **関連**　機能拡張企画書 v0.3 第7章・第9章・第10章、[H1a 計画](../h1a-plan.md)（G0-03 の差分表を含む）、[ADR 0002](0002-rule-node.md)
+
+## 背景
+
+企画書 v0.3 は、承認記録の正本をホスト（I1a では Prood）に置く（PO 決定 D1）。Draflow が担うのは次の3つである。
+
+- 承認待ちの wait をホストの承認申請と結び付けること。
+- ホストが確定した決定で、結果ごとの分岐に再開すること。
+- 期限・取消・障害のすべての経路を、ホストの確定結果に合わせること。
+
+Draflow は回答を受け取らず、承認者を認証しない。
+
+G0-03 の差分表（H1a 計画）で、既存の資産について次のことが分かった。
+
+- `continuations` は1 run に1行なので、同時に未解決の wait は既に1つに限られている。
+- トークンで再開する経路（Webhook の `/resume`、運用 API の `resume`、CLI）は `waitInfo` を通る。`waitInfo` は `event` と `time` の wait だけを返す。
+- 業務専用ホスト（Prood のワーカー）は、スケジュールを arm も tick もしない。
+- 記録付き HTTP のキーは乱数で、内容からは導かない。
+- ホストのイベントで、既存の run を再開する経路はない。
+- `child`・`pages`・`return` は、すでにホストが扱う wait である。ledger が専用の mode で保存し、ホストが IO を行い、ノードは `reason: 'result'` で再開する。
+
+ホストとの接続は、PO が 2026-12-01 に「承認 port を `NodeHost` に渡す」と決めた（H1a 計画）。
+
+## 決定
+
+### 1. パッケージと依存の向き
+
+- **`@draflow/human-task`。** 承認 port と決定イベントの型、決定イベントの検証、承認ノードを置く。組込みのタスクストアと回答画面は持たない。依存は `@draflow/core` だけとし、core からは型だけを読む（ADR 0002 の rule-node と同じ規則）。
+- **`apps/server` の承認拡張。** binding の保存、作成要求、決定イベントの受付と照合、照会期限、取消の伝播、照合の巡回を行う。承認 port を受け取らないホストでは何もしない（opt-in）。
+- **`@draflow/host-conformance`（private）。** 適合試験キットと、合成データだけを扱う最小のテスト用ホストを置く。配布物には含めない。業務利用の参照実装として扱わない。
+- **依存の向き。** core、nodes、runtime、storage、element、rules、rule-node は human-task を import しない。apps/server は型と決定イベントの検証のために human-task に依存してよい。境界試験で検査する。
+
+### 2. core の拡張：ホストが扱う wait
+
+`SuspensionRequest` に、汎用の1種類を足す。
+
+```ts
+| { mode: 'host'; kind: string; dueAt: number; request: JsonObject }
+```
+
+- **意味。** ノードがホストに処理を求めて停止する。`kind` はホストが登録した処理の種類（H1a では `'approval'`）、`request` はその入力、`dueAt` はホストが状態を照会する時刻（照会期限）である。
+- **再開。** 既存の `reason: 'result'` で再開する。`data` に処理の結果、`failure` に失敗の理由が入る。`WaitResult` の理由は増やさない。`child` と `pages` と同じ形である。
+- **engine は変えない。** engine はこの要求を `persistence.suspend` にそのまま渡す。型の追加だけで、実行の手順は変わらない。
+- **未登録の種類。** ホストがその `kind` を扱えなければ、`suspend` は失敗し、run はエラーで終わる。黙って待ち続けない。
+- core は human-task も「承認」という語も知らない。
+
+### 2b. core の拡張：ピンと再利用を許さないノード
+
+engine は、ピンしたノードを実行せず、ピンの item をそのまま出力 0 に流す。部分実行では、以前の成功した出力を再利用する。承認ノードでは、どちらも決定なしに `Approved` へ流れてしまう。そこで `NodeType` に次の任意プロパティを足す。
+
+```ts
+pinnable?: boolean; // 省略時 true
+```
+
+- **`false` の意味。** ノードの出力は、そのノードを実行した結果からだけ作る。
+- **検証。** `validateWorkflow` は、そのノードのピン（`pinData`）を拒否する。
+- **engine。** 実行時のピンも拒否し、部分実行で以前の出力を再利用しない。
+- **既存のノード。** 宣言しなければ動作は変わらない。承認ノードは `pinnable: false` を宣言する。
+
+### 3. 承認ノード
+
+| 項目 | 決定 |
+| --- | --- |
+| type | `draflow.approval`、version 1、category `human`、`externalEffect: 'write'`（ホストに申請を作るため） |
+| 出力 | `Approved`、`Rejected`、`Expired`、`Canceled` の4つ。task の Canceled と run の取消は別のものとする。run の取消では、どの出力にも流れない |
+| 入力 | 1 item だけ。0件または2件以上は明示エラーにする（H-A02） |
+| `approvalStepId` | `literal`。承認 step の ID |
+| 承認方針の定義参照 | `policyId`・`policyRevision`、`literal`。ホストの承認方針（承認者の解決など）を固定する |
+| `operationId` | 式で item から読む。ホストが申請時に発行し、イベントで届く値である |
+| `occurrence` | `literal`、既定 1 |
+| 照会期限 | ホストの設定で決まる。Workflow の作成者は変えられない |
+| `errorModes` | `['errorOutput']`。`continue` で失敗が `Approved` に流れるのを防ぐ |
+| 出力する item | 入力 item に `json.approval = { result, requestId, operationId, approvalStepId, decidedAt, recordRef }` を加える。`recordRef` はホストの承認記録の参照である。業務更新を許可する証拠ではない |
+
+### 4. binding
+
+新しい表は `approval_bindings` の1つだけとする（企画書7.8）。
+
+| 列 | 内容 |
+| --- | --- |
+| `operationId`、`approvalStepId`、`occurrence` | 主キー。組織は台帳で束縛されている（Phase 7.1）ので、列に持たない |
+| `runId` | 待っている run。決定イベントが binding の保存より先に届いた場合は、空のまま行を作る |
+| `idempotencyKey` | `sha256(JSON.stringify([organization, operationId, approvalStepId, occurrence]))`。retry や run ID に依存しない |
+| `policyId`、`policyRevision` | 固定した承認方針 |
+| `requestId` | ホストの申請 ID。作成の応答か、決定イベントで分かる |
+| `createState` | `unsent`、`sent`、`confirmed` |
+| `decision` | 確定した決定（JSON）。一度入ったら変えない |
+| `cancelState` | なし、`requested`、`confirmed` |
+| `queryAt` | 次に照会する時刻 |
+
+SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 で追加する。`migrate.ts` の `optionalTables` にも加える。
+
+### 5. 承認の開始
+
+1. 承認ノードの `wait` が `{ mode: 'host', kind: 'approval', ... }` を返す。
+2. ledger は、1つのトランザクションで checkpoint（mode `host`）と binding（`createState: unsent`）を保存し、run を `waiting` にする。
+   - 同じ主キーの binding が既にあり、同じ定義なら、その行に接続する（redrive と再試行、H-A08）。
+   - 違う定義なら、`idempotency_conflict` で失敗する。
+3. トランザクションの後、ホストは `approvals.create(request, idempotencyKey)` を呼ぶ。
+   - 応答があれば `requestId` を記録し、`confirmed` にする。
+   - 結果が不明なら `sent` のまま残す。
+   - 新しいキーでは送り直さない。照合の巡回が同じキーで再送する。ホストは同じキーに同じ申請を返す。
+4. ホストが作成を拒否・競合とした場合は、理由を記録して run をエラーで終える。新しい申請へ自動的に変換しない。
+
+### 6. 決定イベントの受付
+
+`NodeHost.acceptApprovalDecision(event)` は、Phase 8 と同じ配送ループから呼ばれる。
+
+- **照合。** 次の値を照合する。
+  - 組織：台帳の組織と一致すること。
+  - 申請 ID：binding に `requestId` があれば一致すること。
+  - `operationId` と承認 step。
+- **一致した場合。** `decision` を記録し、run を `reason: 'result'` で再開する。承認ノードは結果に応じた出力に流す。
+- **重複配送。** 同じ決定の重複は、何もせず受理する。
+- **一致しない場合。** 別組織、未知の申請、別 step、異なる決定、終端済みの wait では、再開せずに理由とイベント ID を記録する。記録先は H1a-03 で決める。新しい表は増やさない。
+- **binding より先に届いた場合。** `runId` が空の binding 行に決定を保持する。wait の保存時にその行が見つかれば、保存と同じトランザクションで決定を照合して再開する（H-A13）。
+- **受け取らないもの。** 回答や承認者の資格情報は受け取らない。イベントに入っていても使わない（H-A11）。
+
+### 7. 照会期限・取消・照合の巡回
+
+- **照会期限。** `queryAt` が来たら `approvals.query(requestId)` を呼ぶ。
+  - 終端なら、決定イベントと同じ扱いで再開する。
+  - pending なら次の `queryAt` を置く。
+  - Draflow の時計だけで分岐に進むことはない。期限の判定はホストが行い、`expired` の決定で届く。
+- **取消。** run または親 run の取消では、`cancelState: requested` を保存してから `approvals.cancel(requestId, key)` を呼ぶ。
+  - ホストが既に終端なら、その決定を記録する。
+  - いずれの場合も run は取消として終わり、承認の分岐には進まない。
+  - 結果が不明なら、巡回が同じキーで再送する。
+- **巡回。** 次のものを回収する。
+  - 未送信・結果不明の作成要求
+  - 届かない決定
+  - 未確定の取消
+  - 照会期限の到来
+
+  業務専用ホストでも動かす。ほかのスケジュール（Webhook の時刻起動など）は、今までどおり業務専用ホストでは動かさない。
+
+### 8. 承認の分岐に進めない経路
+
+次の経路から、承認ノードの `Approved`・`Rejected`・`Expired`・`Canceled` には進めない。H1a の各 Issue で試験する（H-A04、H-A11、X-10）。
+
+| 経路 | 閉じ方 |
+| --- | --- |
+| Webhook の `/resume`、運用 API の `resume`、CLI | `waitInfo` が `host` の wait を返さない。台帳の `resolveWait` も `host` を拒否する |
+| タイマー | 期限切れの処理（`dueWaits`）は `event`・`time` だけを扱う。`host` は照会だけを行う |
+| 運用者ロール | 承認の権限を持たない。redrive は同じ binding と決定を再利用するだけで、決定を作らない |
+| 途中開始・ピン | 承認ノードは `pinnable: false` を宣言する（2b）。ピンは検証と engine で拒否され、部分実行は以前の出力を再利用しない。承認ノードは durable host でしか wait を作れないので、エディターのメモリ実行ではエラーになる |
+| `onError: continue` | `errorModes` で拒否する |
+| Draflow への直接の回答 | 回答を受け付ける API を持たない。決定はホストの確定済みイベントか照会結果だけから作る |
+
+### 9. 承認 port
+
+```ts
+interface ApprovalPort {
+  create(request: ApprovalCreateRequest, key: string, signal: AbortSignal):
+    Promise<{ status: 'created' | 'existing'; requestId: string } | { status: 'conflict' | 'rejected'; reason: string }>;
+  query(requestId: string, signal: AbortSignal):
+    Promise<{ status: 'pending' } | { status: 'terminal'; decision: ApprovalDecision } | { status: 'unknown' }>;
+  cancel(requestId: string, key: string, signal: AbortSignal):
+    Promise<{ status: 'canceled' } | { status: 'alreadyTerminal'; decision: ApprovalDecision }>;
+}
+```
+
+- **転送方式。** port は転送方式を規定しない。Prood のワーカーは in-process で接続する。HTTP の adapter は必要になれば同じ port の後ろに足す。
+- **一時障害と拒否。** port の例外は一時障害として再試行する。`conflict` と `rejected` は再試行しない。
+- **Prood で決める部分。** `ApprovalCreateRequest` と `ApprovalDecision` のうち Prood に依存する項目は、Prood の PR 20 と合わせて確定する。依存しない項目は、H1a 計画の案のとおりとする。
+
+## 検討した代替案
+
+| 案 | 採らなかった理由 |
+| --- | --- |
+| Wait ノード（event）とトークンを承認にも使う | トークンを持つ者が分岐を選べる。運用者の `resume` やタイマーでも進めてしまう。企画書7.4はトークンを承認の根拠にしないと定めている |
+| core の `SuspensionRequest` に `approval` を足す | core が承認という業務概念を知ることになる。汎用の `host` なら、ほかのホスト処理（H1b、I1b）にも使える |
+| `WaitResult` に `approved` などの理由を足す | 既存の `result` で足りる。core の型を承認の語彙で増やさない |
+| ピンを禁止せず、ホストの最終検証だけに頼る | ホストの検証は業務更新を守るが、Workflow が `Approved` の分岐で通知などを実行してしまう。企画書 H-A04 は、ピンから承認の分岐へ進めないことを Draflow に求めている |
+| 記録付き HTTP（Phase 4.3）で申請を作る | PO 決定で退けた。キーが乱数で、内容から導けない点も合わない |
+| `business_receipts` に決定を記録する | 業務配送の重複排除と、承認記録の結び付けは別のものである（企画書7.8） |
+| 早着した決定を別の表に保持する | 企画書は新しい表を binding に限る。`runId` が空の binding 行で保持できる |
+| Draflow の時計で期限切れにする | 期限の判定はホストの権威時刻で行う（企画書5.4・7.4）。Draflow は照会するだけにする |
+
+## 結果
+
+- **得られること。** 承認の正当性はホストの中で完結する。Draflow は、ホストが確定した決定にだけ従って分岐する。トークン、タイマー、運用者の操作から承認の分岐に進む経路はない。
+- **core の変更。** `SuspensionRequest` の型の追加と、`NodeType.pinnable` の2つである。どちらも、宣言しないノードと保存済みの checkpoint の意味を変えない。
+- **既存例への影響。** `examples/approval.json` のトークン方式は残り、H-A12 の回帰試験で同じ結果を確かめる。
+- **巡回の追加。** 業務専用ホストに、承認に限った巡回が加わる。照会期限の既定値は H1a-04 で決める。
+- **Prood との調整。** Prood の申請 API とイベントの形が決まるまで、テスト用ホストの形で進める。port の契約が変われば、adapter で吸収する。

@@ -42,7 +42,15 @@ Phase 4.4 の承認業務例、Phase 4 の continuation、Phase 4.3 の記録付
 
 ## ADR-B（案）　承認 wait とホスト承認記録の結び付け
 
-H1a の実装前に、ADR 0003（`docs/adr/0003-approval-binding.md`、G0-02c）として確定する。以下はその案である。
+G0-02c で [ADR 0003](adr/0003-approval-binding.md) として確定した。以下は確定前の案で、確定版では次の点を詳しくした。
+
+- core の拡張は `SuspensionRequest` の `host` だけとした。再開は既存の `reason: 'result'` を使い、理由は増やさない（`child`・`pages` と同じ形）。
+- binding より先に届いた決定は、`runId` が空の binding 行に保持する。新しい表は増やさない。
+- 承認ノードの出力 item（`json.approval`）、パラメーター名（`policyId`・`policyRevision`）、`externalEffect: 'write'` を決めた。
+- ピンと部分実行の再利用を閉じるため、core に `NodeType.pinnable` を加えることにした。engine はピンしたノードの item をそのまま出力 0 に流すので、承認ノードでは決定なしに `Approved` へ流れてしまう。
+- 照合に失敗したイベントの記録先は H1a-03 で決める。
+
+ADR と以下の案が食い違う場合は、ADR に従う。
 
 - **パッケージ。** 企画書第4.2節に従う。
   - `packages/human-task`（`@draflow/human-task`）：承認 port の型、決定イベントの検証、承認ノード。組込みのタスクストアは持たない。
@@ -50,7 +58,7 @@ H1a の実装前に、ADR 0003（`docs/adr/0003-approval-binding.md`、G0-02c）
   - `packages/host-conformance`（private、配布しない）：適合試験キットと、合成データだけを扱う最小のテスト用ホスト。
 - **依存の向き。** core から human-task への依存は加えない。core には、ホストが扱う wait を表す汎用の拡張だけを加える。
 
-  例えば `SuspensionRequest` に `{ mode: 'host'; kind: string; dueAt: number; request: JsonObject }` を足し、再開の理由に `'host'` を足す。apps/server はこの宣言を受けて binding を保存する。どの `kind` を受け付けるかはホストが登録する。
+  例えば `SuspensionRequest` に `{ mode: 'host'; kind: string; dueAt: number; request: JsonObject }` を足す（確定版では、再開の理由は増やさず `result` を使う）。apps/server はこの宣言を受けて binding を保存する。どの `kind` を受け付けるかはホストが登録する。
 - **承認ノード。**
   - **出力。** `Approved`・`Rejected`・`Expired`・`Canceled` の4つ。task の Canceled と run の取消は別のものとして扱う（企画書7.3）。
   - **入力。** 1 item だけ受け付け、複数 item は明示エラーにする（H-A02）。
@@ -105,9 +113,9 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
 
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
-| G0-02c | ADR-B（ADR 0003） | `docs/adr/0003-approval-binding.md` | 本書の ADR-B 案がレビューで合意される |
+| G0-02c | ADR-B（ADR 0003） | `docs/adr/0003-approval-binding.md` | 本書の ADR-B 案がレビューで合意される。確定済み |
 | H1a-00 | パッケージの骨組みと検査への登録 | `packages/human-task`、`packages/host-conformance`、境界試験、`size-report.mjs`、`package-check.mjs` | 空の entry が build・pack を通る。依存の向き（core は human-task を import しない、配布物に host-conformance を含めない）を検査する |
-| H1a-01 | ホストが扱う wait の core 拡張と binding 表 | `packages/core/src/{node.ts,engine.ts}`、`apps/server/src/{ledger-schema.ts,sqlite.ts,postgres.ts,migrate.ts}` | `host` の wait が checkpoint と binding と同じトランザクションで保存される。PostgreSQL version 7 と SQLite の更新。トークンの経路・タイマーから再開できない（H-A04 の一部）。`examples/approval.json` の回帰（H-A12） |
+| H1a-01 | ホストが扱う wait と `pinnable` の core 拡張、binding 表 | `packages/core/src/{node.ts,engine.ts,validate.ts}`、`apps/server/src/{ledger-schema.ts,sqlite.ts,postgres.ts,migrate.ts}` | `host` の wait が checkpoint と binding と同じトランザクションで保存される。`pinnable: false` のノードはピンと再利用を拒否する。PostgreSQL version 7 と SQLite の更新。トークンの経路・タイマーから再開できない（H-A04 の一部）。`examples/approval.json` の回帰（H-A12） |
 | H1a-02 | 承認ノードと作成要求 | `packages/human-task/src/*`、`apps/server/src/host.ts` | 決定的な冪等キーでの `create`。結果不明時の同じキーでの照合。複数 item の拒否（H-A02 の Draflow 分）。作成の障害境界（企画書7.8の表の上3行） |
 | H1a-03 | 決定イベントの受付と照合 | `apps/server/src/host.ts`・`sqlite.ts` | H-A11、H-A13。早着・重複・不一致・終端済み・別組織。4つの分岐へ一度だけ再開する |
 | H1a-04 | 照会期限・取消の伝播・業務専用ホストでの巡回 | `apps/server/src/host.ts`・`sqlite.ts` | H-A04、H-A10（Draflow 分）。run と親 run の取消、照会期限の到来、照合巡回、再起動後の回収 |
@@ -156,7 +164,7 @@ H1a-01 以降は、共有台帳の試験を CI と同じ手順で PostgreSQL に
 ## 互換性への影響
 
 - **Wait ノードとトークン方式。** `examples/approval.json` は、今までどおり動く（H-A12）。
-- **core の拡張。** `SuspensionRequest` と再開理由に、任意の種類が増える。既存のノードと保存済みの checkpoint の意味は変えない。
+- **core の拡張。** `SuspensionRequest` に `host` の種類が、`NodeType` に `pinnable` が増える（ADR 0003）。再開理由は増やさない。既存のノードと保存済みの checkpoint の意味は変えない。
 - **台帳のスキーマ。** 表が1つ増える。PostgreSQL は version 7 に上がる。version 6 以前からの更新を試験する。
 - **既存パッケージと `standardNodes`。** 承認ノードは human-task パッケージに置き、`standardNodes` には加えない。
 
