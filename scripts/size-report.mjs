@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { gzipSync } from 'node:zlib';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const packages = ['core', 'nodes', 'rules', 'rule-node'];
+const packages = ['core', 'nodes', 'rules', 'rule-node', 'human-task'];
 
 function walk(directory) {
   const files = [];

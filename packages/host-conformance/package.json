@@ -1,0 +1,37 @@
+{
+  "name": "@draflow/host-conformance",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Conformance kit and minimal test host for the host approval and business update contracts. Not published.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TommyKammy/Draflow.git",
+    "directory": "packages/host-conformance"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "draflow-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@draflow/human-task": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "vitest": "^3.2.4"
+  }
+}

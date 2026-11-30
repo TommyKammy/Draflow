@@ -121,6 +121,20 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
 | H1a-04 | 照会期限・取消の伝播・業務専用ホストでの巡回 | `apps/server/src/host.ts`・`sqlite.ts` | H-A04、H-A10（Draflow 分）。run と親 run の取消、照会期限の到来、照合巡回、再起動後の回収 |
 | H1a-05 | 適合試験キットとテスト用ホスト | `packages/host-conformance/*` | 企画書第7章の承認記録契約と第9章の業務更新契約を、テスト用ホストに対して実行できる。Phase 8.3 の既存契約の回帰を含む。H-A05・H-A08・H-A13 のテスト用ホストに対する分 |
 
+### 各 Issue の補足
+
+- **H1a-00**　次の内容で実施した。
+  - **公開する値。** `@draflow/human-task` は `APPROVAL_NODE_TYPE`（`'draflow.approval'`）と `APPROVAL_WAIT_KIND`（`'approval'`）だけを公開する。`@draflow/host-conformance` は private で、確かめる契約の一覧だけを持つ。
+  - **境界試験**（`packages/human-task/test/boundary.test.ts`）は次を検査する。
+    - human-task の実行時依存が core だけで、core からは型だけを読むこと
+    - 時刻・乱数・IO・ホストのグローバルを参照しないこと
+    - 配布する Workflow のパッケージ（core、nodes、runtime、storage、element、rules、rule-node）が human-task に依存しないこと
+    - host-conformance が private で、配布するパッケージと apps/server がそれに依存しないこと
+    - `package-check.mjs` が host-conformance を pack しないこと
+  - **apps/server。** ADR 0003 のとおり human-task に依存してよいので、この試験では禁止しない。
+  - **`package:check`。** 空のホストが human-task を import でき、`standardNodes` に承認ノードが入っていないことを確かめる。
+  - **サイズ。** `pnpm size` の一覧に human-task を加えた。ノードができる H1a-02 で、単体バンドルの予算を決める。
+
 ### 企画書の H1a-01〜05 との対応
 
 企画書第13.3節の H1a-01〜05 は候補である。本書では、core の拡張と binding 表を1つの delta（H1a-01）にまとめ、承認ノードと作成要求を H1a-02 に分けた。企画書との対応は次のとおり。
