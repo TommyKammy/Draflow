@@ -13,7 +13,9 @@
  *      snippets from that project, with no aliases or source conditions;
  *    - run a headless Manual → Set → If workflow in Node;
  *    - register @draflow/rule-node (outside the standard node set) and route an
- *      item by the proposal's due-date rule through Manual → Set → Rule Evaluate.
+ *      item by the proposal's due-date rule through Manual → Set → Rule Evaluate;
+ *    - import @draflow/human-task and confirm the standard node set leaves out the
+ *      approval node.
  * 4. Install @draflow/rules alone into a second empty project, type-check a host
  *    against it with only the ES2022 library (no DOM or Node types), evaluate the
  *    proposal's due-date rule from Node, and bundle that host for browsers from
@@ -28,7 +30,8 @@ import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node'];
+// host-conformance is private and never packed.
+const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'human-task'];
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
@@ -94,6 +97,7 @@ import { ifNode, manualTriggerNode, setNode, standardNodes } from '@draflow/node
 import { MemoryRuntime } from '@draflow/runtime';
 import { MemoryWorkflowStore } from '@draflow/storage';
 import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
+import { APPROVAL_NODE_TYPE } from '@draflow/human-task';
 
 const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
 const workflow = createWorkflow({
@@ -120,6 +124,9 @@ if (typeof MemoryRuntime !== 'function' || standardNodes.length === 0) throw new
 // The Rule Evaluate node is opt-in: hosts register it themselves.
 if (new NodeRegistry().registerAll(standardNodes).has(RULE_EVALUATE_NODE_TYPE))
   throw new Error('@draflow/rule-node must stay outside the standard node set');
+// The approval node is opt-in too, and needs a host with an approvals port.
+if (APPROVAL_NODE_TYPE !== 'draflow.approval' || new NodeRegistry().registerAll(standardNodes).has(APPROVAL_NODE_TYPE))
+  throw new Error('@draflow/human-task must be installable and outside the standard node set');
 /** @type {import('@draflow/rules').ResolvedRuleDefinition} */
 const dueChange = {
   definition: {
