@@ -109,6 +109,7 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [Draflow design](docs/design/draflow-design.md) | Package layout, data schema, node SDK, expression engine, runtime, UI, budgets, roadmap |
 | [Implementation status](docs/implementation.md) | What exists today, API examples, tests, size, and what is next |
 | [Rules R1a plan](docs/rules-r1a-plan.md) | `@draflow/rules`: semantics, limits, issue breakdown, and measurements |
+| [Rules R1b plan](docs/rules-r1b-plan.md) | Optional Rule Evaluate node: decisions, node contract, issue breakdown, Phase 8.4 fit |
 | [ADR 0001: Rules package](docs/adr/0001-rules-package.md) | Why Rules is a standalone package, and the `strict/1` semantics |
 
 ## Direction
