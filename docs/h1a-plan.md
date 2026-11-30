@@ -135,6 +135,26 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
   - **`package:check`。** 空のホストが human-task を import でき、`standardNodes` に承認ノードが入っていないことを確かめる。
   - **サイズ。** `pnpm size` の一覧に human-task を加えた。ノードができる H1a-02 で、単体バンドルの予算を決める。
 
+- **H1a-01**　次の内容で実施した。
+  - **core。**
+    - `SuspensionRequest` に `HostWaitRequest`（`{ mode: 'host', kind, dueAt, request }`）を足した。engine はそのまま `persistence.suspend` に渡す。
+    - `NodeType.pinnable` を足した。`false` のノードは `validateWorkflow` が `PIN_NOT_ALLOWED` を返し、engine は実行時のピンを拒否し、部分実行で以前の出力を再利用しない。
+  - **human-task。** ADR 0003 の port と要求・決定の型、`parseApprovalWaitRequest` を加えた。`parseApprovalWaitRequest` は5項目だけの plain object を、getter を実行せずに検査する。
+  - **apps/server。**
+    - `NodeHost` に `approvals`（承認 port）を足した。組織が必要である。
+    - ledger の `suspend` は `host` の wait を受け、`kind` が `approval` で port があるときだけ、checkpoint（mode `host`）と binding を同じトランザクションで保存する。それ以外は run をエラーにする。
+    - binding の表は、SQLite では組織付きの台帳に、PostgreSQL では version 7 で作る。`migrate.ts` にも加えた。
+    - `NodeHost.approvalBinding(runId)` で、待っている binding を読める。
+  - **binding の競合。**
+    - 同じ要求を、別の run が待っている間に待つと `Approval binding conflict` で失敗する。別の方針（id・revision）で待った場合も同じである。
+    - 待っていた run が終わった後（取消・redrive の前提）は、新しい run が同じ行と同じキーを引き継ぐ。
+  - **閉じた経路。**
+    - `waitInfo`・`resolveWait`・`dueWaits`・`nextScheduleTime` は、もともと `event`・`time` だけを扱う。そのため `host` の wait は、Webhook の `/resume`（404）、運用 API の `resume`（409、guidance にも出ない）、タイマーのいずれからも再開できない。
+    - これを `apps/server/test/approval-binding.test.mjs` で確かめた。
+  - **PostgreSQL。** 同じ試験を PostgreSQL 18.4 でも実行した。version 6 の台帳から version 7 への更新も試験した。CI の shared-ledger の手順にこの試験を加えた。
+  - **H-A12。** 既存の `continuation.test.mjs`（`examples/approval.json` の 4.4 を含む）は変更なしで通る。
+  - **まだ扱わないこと。** 承認を待っている run を取り消すと、今は run が取消で終わり、binding は終わった run を指したまま残る。ホストへの取消の伝播は H1a-04 で加える。
+
 ### 企画書の H1a-01〜05 との対応
 
 企画書第13.3節の H1a-01〜05 は候補である。本書では、core の拡張と binding 表を1つの delta（H1a-01）にまとめ、承認ノードと作成要求を H1a-02 に分けた。企画書との対応は次のとおり。

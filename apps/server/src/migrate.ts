@@ -17,6 +17,7 @@ const optionalTables = new Set([
   'review_clock',
   'operator_alerts',
   'inactive_registrations',
+  'approval_bindings',
 ]);
 function identifier(name: string) {
   return '"' + name.replaceAll('"', '""') + '"';

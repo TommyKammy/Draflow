@@ -44,7 +44,7 @@ import type {
   WorkflowNode,
 } from './types.js';
 import { MAX_TASK_HINTS } from './types.js';
-import { assertValidWorkflow } from './validate.js';
+import { assertValidWorkflow, pinDataIssues } from './validate.js';
 import { cloneJson, createId, isPlainObject, sleep as defaultSleep } from './utils.js';
 
 export interface CredentialProvider {
@@ -233,6 +233,8 @@ export class ExecutionEngine {
 
   run(workflow: Workflow, options: RunOptions = {}): RunHandle {
     assertValidWorkflow(workflow, this.registry);
+    const refusedPins = pinDataIssues(workflow, options.pinData, this.registry);
+    if (refusedPins.length > 0) throw new WorkflowValidationError(refusedPins.map((issue) => issue.message).join('; '));
     const graph = buildGraph(workflow);
     const runId = options.runId ?? this.#uuid();
     const saved = this.#persistence?.checkpoint;
@@ -437,7 +439,9 @@ export class ExecutionEngine {
         const settings = resolveNodeSettings(node, nodeType);
 
         const existing = runData[node.id]?.[entry.runIndex];
-        const reused = existing?.status === 'success' && options.runData !== undefined && !dirty.has(node.id);
+        // A node that must be executed never takes an earlier output, even from a partial run.
+        const reused = existing?.status === 'success' && options.runData !== undefined && !dirty.has(node.id) &&
+          nodeType.pinnable !== false;
         const input = (reused && existing.input) || entry.input;
         run.bus.emit('node:start', {
           runId: run.runId,

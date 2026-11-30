@@ -4,6 +4,8 @@ import {
   describeDelivery,
   type BusinessDelivery,
 } from './business.js';
+import { approvalKey, approvalSchema } from './approval.js';
+import { APPROVAL_WAIT_KIND, parseApprovalWaitRequest } from '@draflow/human-task';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
 import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
@@ -21,6 +23,7 @@ import type {
   JournalItem,
   JsonObject,
   RunData,
+  HostWaitRequest,
   SuspensionRequest,
   WaitResult,
 } from '@draflow/core';
@@ -77,6 +80,8 @@ export class ExecutionLedger {
   readonly shared?: PostgresDatabase;
   readonly operators: OperatorStore;
   readonly #businessEnabled: boolean;
+  readonly #organization: string | undefined;
+  readonly #approvals: boolean;
   #inTransaction = false;
   readonly history: ExecutionStore;
 
@@ -90,8 +95,12 @@ export class ExecutionLedger {
     private readonly maxCallDepth = 8,
     shared?: SharedOptions,
     organization?: string,
+    approvals = false,
   ) {
     this.#businessEnabled = Boolean(organization || shared);
+    this.#organization = shared?.organization ?? organization;
+    if (approvals && this.#organization === undefined) throw Error('Approval waits require an organization');
+    this.#approvals = approvals;
     if (organization !== undefined) validateOrganization(organization);
     this.#db = shared ? (this.shared = new PostgresDatabase(shared)) : new DatabaseSync(path);
     if (!shared) {
@@ -103,10 +112,12 @@ export class ExecutionLedger {
         BEGIN EXCLUSIVE;
         ${ledgerTables}
         ${sqliteTriggers}`);
-        if (organization)
+        if (organization) {
           this.#db.exec(
             businessSchema + businessAttemptsSchema + operatorSchema + sqliteReviewClock + seedReviewClock,
           );
+          this.#db.exec(approvalSchema);
+        }
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('active') WHERE name='registration'").get()) {
           this.#db.exec(
             "ALTER TABLE active ADD COLUMN registration TEXT NOT NULL DEFAULT ''; UPDATE active SET registration=lower(hex(randomblob(16)))",
@@ -1502,6 +1513,7 @@ export class ExecutionLedger {
 
   suspend(state: Checkpoint, request: SuspensionRequest, now: number) {
     const json = encodeCheckpoint(state);
+    if (request.mode === 'host') return this.#suspendHost(state, json, request, now);
     if (request.mode === 'child' || request.mode === 'return' || request.mode === 'pages') {
       this.#transaction(() => {
         if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
@@ -1588,6 +1600,95 @@ export class ExecutionLedger {
       );
       this.#recordPause(state.runId);
     });
+  }
+
+  /**
+   * Saves a host-handled wait and, for an approval, its binding in one transaction
+   * (ADR 0003). Token resumes, timers and the operator never see a host wait: waitInfo,
+   * resolveWait and dueWaits cover only event and time waits.
+   */
+  #suspendHost(state: Checkpoint, json: string, request: HostWaitRequest, now: number) {
+    if (request.kind !== APPROVAL_WAIT_KIND || !this.#approvals)
+      throw new Error(`This host does not handle "${request.kind}" waits`);
+    if (!Number.isSafeInteger(request.dueAt)) throw new Error('Invalid wait');
+    const parsed = parseApprovalWaitRequest(request.request);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const binding = parsed.request;
+    const key = approvalKey(this.#organization!, binding);
+    this.#transaction(() => {
+      if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
+      if (
+        !this.#prepare("UPDATE runs SET state='waiting' WHERE runId=? AND state='running'").run(state.runId)
+          .changes
+      )
+        throw new Error('Run no longer owned');
+      const existing = this.#prepare(
+        `SELECT b.runId,b.policyId,b.policyRevision,r.state FROM approval_bindings b LEFT JOIN runs r ON r.runId=b.runId
+        WHERE b.operationId=? AND b.approvalStepId=? AND b.occurrence=?`,
+      ).get(binding.operationId, binding.approvalStepId, binding.occurrence);
+      if (existing) {
+        if (
+          existing.policyId !== null &&
+          (existing.policyId !== binding.policyId || Number(existing.policyRevision) !== binding.policyRevision)
+        )
+          throw new Error('Approval binding conflict: the request is pinned to another policy');
+        if (
+          existing.runId !== null &&
+          existing.runId !== state.runId &&
+          !['finished', 'interrupted'].includes(String(existing.state))
+        )
+          throw new Error('Approval binding conflict: another run is waiting on this request');
+        // The same request again, for example after a redrive: keep its host state.
+        this.#prepare(
+          `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?
+          WHERE operationId=? AND approvalStepId=? AND occurrence=?`,
+        ).run(
+          state.runId,
+          binding.policyId,
+          binding.policyRevision,
+          request.dueAt,
+          binding.operationId,
+          binding.approvalStepId,
+          binding.occurrence,
+        );
+      } else {
+        this.#prepare(
+          `INSERT INTO approval_bindings(operationId,approvalStepId,occurrence,runId,idempotencyKey,policyId,
+          policyRevision,createState,queryAt) VALUES(?,?,?,?,?,?,?,'unsent',?)`,
+        ).run(
+          binding.operationId,
+          binding.approvalStepId,
+          binding.occurrence,
+          state.runId,
+          key,
+          binding.policyId,
+          binding.policyRevision,
+          request.dueAt,
+        );
+      }
+      this.#prepare('INSERT OR REPLACE INTO continuations VALUES(?,?,?,?,?,NULL)').run(
+        state.runId,
+        json,
+        '',
+        'host',
+        request.dueAt,
+      );
+      this.#prepare('INSERT INTO transitions VALUES(?,?,?,?)').run(
+        state.runId,
+        state.stack[0]!.nodeId,
+        now,
+        'waiting:host:' + request.kind,
+      );
+      this.#recordPause(state.runId);
+    });
+  }
+
+  /** The approval binding a run is waiting on, if any. */
+  approvalBinding(runId: string) {
+    return this.#prepare(
+      `SELECT b.* FROM approval_bindings b JOIN continuations c ON c.runId=b.runId
+      WHERE b.runId=? AND c.mode='host' AND c.response IS NULL`,
+    ).get(runId);
   }
 
   resolveWait(

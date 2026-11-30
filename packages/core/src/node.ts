@@ -48,8 +48,23 @@ export interface WaitRequest {
   dueAt: number;
 }
 
+/**
+ * A wait the host handles for the node, such as an approval held by a host system.
+ * The host stores `request`, does any IO itself, and resumes the node with
+ * `reason: 'result'`. `dueAt` is when the host checks on it, not a timeout: no
+ * branch is taken because the time passed. A host that does not handle `kind`
+ * fails the run instead of waiting.
+ */
+export interface HostWaitRequest {
+  mode: 'host';
+  kind: string;
+  dueAt: number;
+  request: JsonObject;
+}
+
 export type SuspensionRequest =
   | WaitRequest
+  | HostWaitRequest
   | { mode: 'child' | 'pages' }
   | { mode: 'return'; pairing: PairedItem[][] };
 
@@ -72,6 +87,12 @@ export interface NodeType {
    * Validation rejects other modes, and the engine runs them as `'stop'`.
    */
   errorModes?: readonly OnErrorMode[];
+  /**
+   * `false`: the node's output must come from executing it. Validation and the engine
+   * refuse pin data for it, and partial runs never reuse an earlier output. For nodes
+   * whose output records a decision made elsewhere, such as an approval. Omitted: true.
+   */
+  pinnable?: boolean;
   journalMode?: (node: WorkflowNode) => 'keyed' | 'manual' | undefined;
   wait?: (ctx: NodeContext) => SuspensionRequest;
   type: string;

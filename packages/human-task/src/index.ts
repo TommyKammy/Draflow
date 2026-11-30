@@ -7,8 +7,17 @@
  * @draflow/core. See docs/adr/0003-approval-binding.md.
  */
 
-/** Node type of the approval node in workflow JSON. */
-export const APPROVAL_NODE_TYPE = 'draflow.approval';
-
-/** `kind` of the host-handled wait an approval node suspends on. */
-export const APPROVAL_WAIT_KIND = 'approval';
+export {
+  APPROVAL_NODE_TYPE,
+  APPROVAL_WAIT_KIND,
+  MAX_APPROVAL_ID_LENGTH,
+  parseApprovalWaitRequest,
+} from './approval.js';
+export type {
+  ApprovalCreateRequest,
+  ApprovalDecision,
+  ApprovalPort,
+  ApprovalResult,
+  ApprovalWaitRequest,
+  ParsedApprovalWaitRequest,
+} from './approval.js';
