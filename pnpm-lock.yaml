@@ -58,6 +58,9 @@ importers:
         specifier: ^0.5.1
         version: 0.5.1
     devDependencies:
+      '@draflow/rule-node':
+        specifier: workspace:*
+        version: link:../../packages/rule-node
       '@types/node':
         specifier: '22'
         version: 22.13.17
