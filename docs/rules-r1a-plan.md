@@ -18,7 +18,7 @@ R1a の到達点は「型付きの宣言的な条件 AST を、定義と入力�
 
 ## ADR-A（案）　パッケージ境界と Rule の意味論
 
-`docs/adr/0001-rules-package.md` として R1a-00 で確定する。
+[`docs/adr/0001-rules-package.md`](adr/0001-rules-package.md) として、R1a の実装を踏まえて記録した。
 
 - **配置**　`packages/rules`、パッケージ名 `@draflow/rules`。runtime dependency は **0**（`@draflow/core` にも依存しない）。Prood や Nobita が Workflow を使わずに Rules だけを導入できるようにするため。`JsonValue` 等は同形の型を rules 内に持つ。少量の重複は企画書 4.3 の方針どおり許容する。
 - **環境の保証**　`packages/rules/tsconfig.json` で `lib: ["ES2022"]`、`types: []` とし、DOM と Node の型をコンパイル時に使えなくする。`Date`、`Math.random`、`globalThis`、`fetch` の参照は境界試験で禁止する。
@@ -204,4 +204,4 @@ Workflow ノードとして登録すること（R1b）、条件ビルダー・�
 ## 未決事項
 
 - 上限の初期値は仮の値である。R1a-04 の計測と、R1b で最初の利用者になる Prood の条件（Phase 8.4 の「もし」）の実データ量を見て決め直す。
-- 演算子名の `hasField` は ADR-A のレビューで確定する。企画書 v0.3 の `exists` の記述は、確定後に合わせて更新する。
+- 演算子名の `hasField` は [ADR 0001](adr/0001-rules-package.md) に記録した。企画書 v0.3 の `exists` の記述は、これに合わせて更新する。
