@@ -178,6 +178,11 @@ export class NodeHost {
       if (options.shared && options.shared.role !== 'intake') {
         const shared = this.#ledger.shared!;
         const every = Math.min(options.shared.pollMs ?? 250, Math.floor(shared.leaseMs / 3));
+        // Announce liveness before taking work, as the SQLite host does. Otherwise a run this
+        // worker finishes before its first poll leaves the operator monitor seeing a stale
+        // heartbeat with no active run, so the lost-worker alert moves off that run and its
+        // recovery is never reported for it.
+        if (this.#executes()) shared.heartbeat();
         this.#poll = setInterval(() => {
           if (this.#fault || (this.#stopping && !this.#active.size)) return;
           try {
