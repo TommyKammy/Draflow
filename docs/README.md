@@ -16,6 +16,7 @@
 ## Decisions
 
 - [ADR 0001: Rules package](./adr/0001-rules-package.md) — standalone package boundary and `strict/1` semantics
+- [ADR 0002: Rule Evaluate node](./adr/0002-rule-node.md) — optional node package, pinned references, `errorModes` and `literal` in core
 
 ## Conventions
 

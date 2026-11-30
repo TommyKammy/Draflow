@@ -111,6 +111,7 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [Rules R1a plan](docs/rules-r1a-plan.md) | `@draflow/rules`: semantics, limits, issue breakdown, and measurements |
 | [Rules R1b plan](docs/rules-r1b-plan.md) | Optional Rule Evaluate node: decisions, node contract, issue breakdown, Phase 8.4 fit |
 | [ADR 0001: Rules package](docs/adr/0001-rules-package.md) | Why Rules is a standalone package, and the `strict/1` semantics |
+| [ADR 0002: Rule Evaluate node](docs/adr/0002-rule-node.md) | Why the workflow node is its own opt-in package, and the two core extensions it needs |
 
 ## Direction
 

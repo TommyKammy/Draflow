@@ -23,7 +23,7 @@
 - **置き場所。** 新しいパッケージ `packages/rules`（`@draflow/rules`）とする。
 - **依存しない。** runtime dependency は 0 にし、`@draflow/core` にも依存しない。Prood や Nobita が Workflow なしで Rules だけを導入できるようにするためである。`JsonValue` などの型は、同じ形のものを rules の中に持つ。
 - **使える環境を限る。** `tsconfig.json` で `lib: ["ES2022"]`、`types: []` とし、DOM と Node の型を使えなくする。さらに境界試験で、時計、乱数、IO、ホストのグローバルの参照を禁止する（`Date`、`Math.random`、`fetch`、`globalThis`、`TextEncoder`、`structuredClone` など）。import も rules 内の相対パスだけを許す。
-- **依存の向き。** core、nodes、runtime、storage、element、apps/server は rules を import しない。境界試験で検査する。R1b でオプションノードを足すときに、この規則を見直す。
+- **依存の向き。** core、nodes、runtime、storage、element、apps/server は rules を import しない。境界試験で検査する。R1b では、rules を import してよいのは新しい `@draflow/rule-node` だけとし、既存のパッケージについてはこの規則をそのまま保った（[ADR 0002](0002-rule-node.md)）。
 - **公開する入口。** R1a は `.` だけを公開する。S1a の State 判定は、将来 `./state` に置く予定で、名前だけ予約する。
 - **配布物の検査。** `pnpm package:check` は、rules だけを入れた空のホストで次を確かめる。
   - tarball から評価できること。
