@@ -108,6 +108,8 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [REA evidence](docs/analysis/rea-evidence.md) | Static analysis of the shipped n8n editor, with evidence IDs and limitations |
 | [Draflow design](docs/design/draflow-design.md) | Package layout, data schema, node SDK, expression engine, runtime, UI, budgets, roadmap |
 | [Implementation status](docs/implementation.md) | What exists today, API examples, tests, size, and what is next |
+| [Rules R1a plan](docs/rules-r1a-plan.md) | `@draflow/rules`: semantics, limits, issue breakdown, and measurements |
+| [ADR 0001: Rules package](docs/adr/0001-rules-package.md) | Why Rules is a standalone package, and the `strict/1` semantics |
 
 ## Direction
 
@@ -122,6 +124,19 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 
 AI agents, 1,000 integrations, forms, evaluations, RBAC/SSO, queue mode,
 collaboration, version history, and enterprise features.
+
+The Rules, Approval and State extensions keep these boundaries:
+
+- **Forms** stay out of scope. Nobita or the host owns forms; Draflow offers
+  only the rule evaluation API they can call.
+- **RBAC/SSO** stay out of scope. The host authenticates users and decides
+  what they may do. Draflow only records the capability the host granted.
+- **Version history** is narrowed, not dropped. Rule, State and approval
+  definitions get immutable revisions that executions pin. Diffs and a
+  publishing UI are a later decision.
+- **Approver management** belongs to the host. It resolves approvers, checks
+  membership and authority, and stores assignments; Draflow never handles
+  approvers.
 
 ## License
 

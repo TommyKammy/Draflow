@@ -10,6 +10,11 @@
 
 - [Draflow architecture proposal](./design/draflow-design.md) — packages, APIs, schema, engine, UI, roadmap
 - [Implementation status](./implementation.md) — what exists today, tests, size, next steps
+- [Rules R1a plan](./rules-r1a-plan.md) — `@draflow/rules` semantics, limits, issues, measurements
+
+## Decisions
+
+- [ADR 0001: Rules package](./adr/0001-rules-package.md) — standalone package boundary and `strict/1` semantics
 
 ## Conventions
 
