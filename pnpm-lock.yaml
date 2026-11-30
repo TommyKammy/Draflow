@@ -45,6 +45,9 @@ importers:
       '@draflow/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@draflow/human-task':
+        specifier: workspace:*
+        version: link:../../packages/human-task
       '@draflow/nodes':
         specifier: workspace:*
         version: link:../../packages/nodes

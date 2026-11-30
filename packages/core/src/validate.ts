@@ -108,6 +108,8 @@ export function validateWorkflow(
     validateConnection(connection, workflow, registry, issues);
   }
 
+  if (registry !== undefined) issues.push(...pinDataIssues(workflow, workflow.pinData, registry));
+
   return { ok: !issues.some((issue) => issue.severity === 'error'), issues };
 }
 
@@ -218,6 +220,32 @@ function containsExpression(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(containsExpression);
   if (isPlainObject(value)) return Object.values(value).some(containsExpression);
   return false;
+}
+
+/**
+ * Pin data for nodes whose type declares `pinnable: false`. Their output must come from
+ * executing them, so pinned items could only stand in for a decision never made.
+ */
+export function pinDataIssues(
+  workflow: Workflow,
+  pinData: Readonly<Record<string, unknown>> | undefined,
+  registry: NodeRegistry,
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const nodeId of Object.keys(pinData ?? {})) {
+    const node = workflow.nodes.find((candidate) => candidate.id === nodeId);
+    if (node === undefined) continue;
+    if (registry.get(node.type, node.typeVersion)?.pinnable === false) {
+      issues.push({
+        severity: 'error',
+        code: 'PIN_NOT_ALLOWED',
+        message: `Node "${node.name}" cannot be pinned: its output must come from executing it`,
+        nodeId: node.id,
+        path: 'pinData',
+      });
+    }
+  }
+  return issues;
 }
 
 export function assertValidWorkflow(workflow: Workflow, registry?: NodeRegistry): void {

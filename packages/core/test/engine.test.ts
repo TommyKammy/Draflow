@@ -3,6 +3,7 @@ import { ExecutionEngine } from '../src/engine.js';
 import type { NodeType } from '../src/node.js';
 import { NodeRegistry, resolveNodeSettings } from '../src/registry.js';
 import { createConnection, createNode, createWorkflow } from '../src/serialize.js';
+import { validateWorkflow } from '../src/validate.js';
 import type { Item, RunData, Workflow, WorkflowNode } from '../src/types.js';
 
 const triggerType: NodeType = {
@@ -369,6 +370,92 @@ describe('ExecutionEngine', () => {
     // The whole collection can be literal, which keeps every field in it unevaluated.
     const plain: NodeType['parameters'] = [{ name: 'id', label: 'Id', type: 'string' }];
     expect(new NodeRegistry().register(withFields(plain, true)).has('test.collection')).toBe(true);
+  });
+
+  describe('node types that cannot be pinned', () => {
+    let decided = 0;
+    let echoed = 0;
+    // Like an approval: its output records a decision, so only executing it may produce one.
+    const decision: NodeType = {
+      ...echoType,
+      type: 'test.decision',
+      pinnable: false,
+      execute(ctx) {
+        decided++;
+        return ctx.items.map((item, index) => ({ json: { ...item.json, decision: decided }, pairedItem: { item: index } }));
+      },
+    };
+    const counted: NodeType = {
+      ...echoType,
+      type: 'test.counted',
+      execute(ctx) {
+        echoed++;
+        return [...ctx.items];
+      },
+    };
+    const local = new NodeRegistry().registerAll([triggerType, counted, decision]);
+    const flow = (pinData?: Workflow['pinData']) => ({
+      ...workflow(
+        [node('t', triggerType.type, 'Trigger', 0), node('c', counted.type, 'Counted', 200), node('d', decision.type, 'Decision', 400)],
+        [connect('t', 'c'), connect('c', 'd')],
+      ),
+      ...(pinData === undefined ? {} : { pinData }),
+    });
+
+    it('rejects pin data in the workflow and at run time', () => {
+      const pinned = flow({ d: [{ json: { decision: 1 } }] });
+      expect(validateWorkflow(pinned, local).issues.map((issue) => [issue.code, issue.nodeId])).toEqual([['PIN_NOT_ALLOWED', 'd']]);
+      const engine = new ExecutionEngine({ registry: local });
+      expect(() => engine.run(pinned)).toThrow('Node "Decision" cannot be pinned');
+      expect(() => engine.run(flow(), { pinData: { d: [{ json: {} }] } })).toThrow('Node "Decision" cannot be pinned');
+      // Other nodes can still be pinned.
+      expect(validateWorkflow(flow({ c: [{ json: {} }] }), local).ok).toBe(true);
+    });
+
+    it('executes again in a partial run, and so does everything after it', async () => {
+      // An ordinary node after the decision copies the decision it receives.
+      const after: NodeType = { ...echoType, type: 'test.after', execute: (ctx) => [...ctx.items] };
+      const registry = new NodeRegistry().registerAll([triggerType, counted, decision, after]);
+      const withAfter = workflow(
+        [
+          node('t', triggerType.type, 'Trigger', 0),
+          node('c', counted.type, 'Counted', 200),
+          node('d', decision.type, 'Decision', 400),
+          node('a', after.type, 'After', 600),
+        ],
+        [connect('t', 'c'), connect('c', 'd'), connect('d', 'a')],
+      );
+      const engine = new ExecutionEngine({ registry });
+      const before = { decided, echoed };
+      const first = await engine.run(withAfter).done;
+      expect(first.runData.a?.[0]?.output?.main?.[0]?.[0]?.json.decision).toBe(before.decided + 1);
+
+      const second = await engine.run(withAfter, { runData: first.runData, dirtyNodeIds: [] }).done;
+      expect(second.status).toBe('success');
+      // The node before the decision is reused; the decision runs again, and the node
+      // after it sees the new decision instead of keeping the earlier one.
+      expect([decided - before.decided, echoed - before.echoed]).toEqual([2, 1]);
+      expect(second.runData.a?.[0]?.output?.main?.[0]?.[0]?.json.decision).toBe(before.decided + 2);
+    });
+
+    it('passes a host wait to the persistence unchanged', async () => {
+      const suspended: unknown[] = [];
+      const waiting: NodeType = {
+        ...echoType,
+        type: 'test.hostWait',
+        pinnable: false,
+        wait: () => ({ mode: 'host', kind: 'approval', dueAt: 1_000, request: { operationId: 'op-1' } }),
+      };
+      const engine = new ExecutionEngine({
+        registry: new NodeRegistry().registerAll([triggerType, waiting]),
+        persistence: { suspend: (_state, request) => void suspended.push(request) },
+      });
+      const result = await engine.run(
+        workflow([node('t', triggerType.type, 'Trigger', 0), node('w', waiting.type, 'Wait', 200)], [connect('t', 'w')]),
+      ).done;
+      expect(result.status).toBe('waiting');
+      expect(suspended).toEqual([{ mode: 'host', kind: 'approval', dueAt: 1_000, request: { operationId: 'op-1' } }]);
+    });
   });
 
   describe('node types that declare their error modes', () => {

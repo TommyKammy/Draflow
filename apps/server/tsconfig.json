@@ -8,5 +8,5 @@
     "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
   "include": ["src"],
-  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/nodes" }, { "path": "../../packages/runtime" }, { "path": "../../packages/storage" }]
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/nodes" }, { "path": "../../packages/runtime" }, { "path": "../../packages/storage" }, { "path": "../../packages/human-task" }]
 }

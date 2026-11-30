@@ -4,6 +4,7 @@ import { type SharedOptions, OwnershipLost } from './postgres.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { isPlainObject, parseWorkflow, type ExecutionEngineOptions, type JsonObject, type Workflow } from '@draflow/core';
+import type { ApprovalPort } from '@draflow/human-task';
 import { MemoryRuntime, type PublishedWorkflow, type TriggerEvent } from '@draflow/runtime';
 import type { ExecutionSummary } from '@draflow/storage';
 import {
@@ -47,6 +48,11 @@ interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
   };
   shared?: SharedOptions;
   organization?: string;
+  /**
+   * The host's approval records (ADR 0003). With it, approval nodes can wait on host
+   * approval requests; without it, they fail. Requires an organization.
+   */
+  approvals?: ApprovalPort;
   businessOnly?: boolean;
   prepareBusiness?: (
     organization: string,
@@ -161,6 +167,7 @@ export class NodeHost {
       options.maxCallDepth ?? 8,
       options.shared,
       options.organization,
+      options.approvals !== undefined,
     );
     if (this.#ledger.shared)
       this.#ledger.shared.onDisconnect = () =>
@@ -344,6 +351,10 @@ export class NodeHost {
   }
   isWaitDue(dueAt: number) {
     return dueAt <= this.#scheduleClock.now();
+  }
+  /** The approval binding a run is waiting on, if any (ADR 0003). */
+  approvalBinding(runId: string) {
+    return this.#ledger.approvalBinding(runId);
   }
   transitions(runId: string) {
     return this.#ledger.transitions(runId);

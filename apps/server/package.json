@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@draflow/core": "workspace:*",
+    "@draflow/human-task": "workspace:*",
     "@draflow/nodes": "workspace:*",
     "@draflow/runtime": "workspace:*",
     "@draflow/storage": "workspace:*",

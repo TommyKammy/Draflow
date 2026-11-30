@@ -44,7 +44,7 @@ import type {
   WorkflowNode,
 } from './types.js';
 import { MAX_TASK_HINTS } from './types.js';
-import { assertValidWorkflow } from './validate.js';
+import { assertValidWorkflow, pinDataIssues } from './validate.js';
 import { cloneJson, createId, isPlainObject, sleep as defaultSleep } from './utils.js';
 
 export interface CredentialProvider {
@@ -233,6 +233,8 @@ export class ExecutionEngine {
 
   run(workflow: Workflow, options: RunOptions = {}): RunHandle {
     assertValidWorkflow(workflow, this.registry);
+    const refusedPins = pinDataIssues(workflow, options.pinData, this.registry);
+    if (refusedPins.length > 0) throw new WorkflowValidationError(refusedPins.map((issue) => issue.message).join('; '));
     const graph = buildGraph(workflow);
     const runId = options.runId ?? this.#uuid();
     const saved = this.#persistence?.checkpoint;
@@ -304,7 +306,7 @@ export class ExecutionEngine {
     const segmentStart = this.#clock.now();
     const elapsed = () => (saved?.elapsed ?? 0) + this.#clock.now() - segmentStart;
     const runData: RunData = Object.assign(Object.create(null), saved?.runData);
-    const dirty = computeDirtySet(graph, options);
+    const dirty = computeDirtySet(graph, options, this.registry);
     const destination = options.destinationNodeId;
     const allowed =
       destination === undefined
@@ -1419,9 +1421,20 @@ function markCurrentRunIndex(
   }
 }
 
-function computeDirtySet(graph: WorkflowGraph, options: RunOptions): Set<string> {
+/**
+ * Nodes a partial run must execute again: the ones marked dirty, every node whose type
+ * cannot be pinned (its output must come from executing it), and everything downstream
+ * of them, so no later node keeps an output computed from the earlier result.
+ */
+function computeDirtySet(graph: WorkflowGraph, options: RunOptions, registry: NodeRegistry): Set<string> {
   const dirty = new Set<string>();
-  for (const nodeId of options.dirtyNodeIds ?? []) {
+  const roots = [...(options.dirtyNodeIds ?? [])];
+  if (options.runData !== undefined) {
+    for (const node of graph.nodes.values()) {
+      if (registry.get(node.type, node.typeVersion)?.pinnable === false) roots.push(node.id);
+    }
+  }
+  for (const nodeId of roots) {
     dirty.add(nodeId);
     for (const downstream of downstreamOf(graph, nodeId)) dirty.add(downstream);
   }
