@@ -144,6 +144,35 @@ describe('serialize', () => {
     ]);
   });
 
+  it('rejects expressions in literal parameters, and only there', () => {
+    const pinned: NodeType = {
+      ...nodeType,
+      type: 'test.pinned',
+      parameters: [
+        { name: 'id', label: 'Id', type: 'string', literal: true },
+        { name: 'table', label: 'Table', type: 'json', literal: true },
+        { name: 'free', label: 'Free', type: 'string', noExpression: true },
+      ],
+    };
+    const registry = new NodeRegistry().register(pinned);
+    const make = (id: string, parameters: Record<string, unknown>) =>
+      createNode({ id, type: 'test.pinned', name: id, parameters: parameters as never });
+    const workflow = createWorkflow({
+      nodes: [
+        make('ok', { id: 'rule.a', table: { rows: ['a', 1, null] }, free: '={{ $json.x }}' }),
+        make('top', { id: '={{ $json.rule }}' }),
+        make('nested', { table: { rows: ['a', '=b'] } }),
+      ],
+    });
+
+    const result = validateWorkflow(workflow, registry);
+    expect(result.ok).toBe(false);
+    expect(result.issues.map((issue) => [issue.code, issue.nodeId, issue.path])).toEqual([
+      ['LITERAL_PARAMETER_EXPRESSION', 'top', 'parameters.id'],
+      ['LITERAL_PARAMETER_EXPRESSION', 'nested', 'parameters.table'],
+    ]);
+  });
+
   it('rejects unsafe node ids during validation', () => {
     const registry = new NodeRegistry().register(nodeType);
     const workflow = createWorkflow({

@@ -38,8 +38,8 @@ registry.register(createRuleEvaluateNode({
 
 - **type**　`draflow.ruleEvaluate`、version 1、category `flow`、`externalEffect: 'none'`。
 - **パラメーター**
-  - `ruleId`（string、必須、式不可）、`revision`（number、1以上、必須、式不可）、`contentDigest`（string、必須、式不可）
-  - `inputs`：入力 field への対応付け（fixedCollection、任意）。各行は `field`（式不可）と `value`（式可）
+  - `ruleId`（string、必須）、`revision`（number、1以上、必須）、`contentDigest`（string、必須）。いずれも `literal`（R1b-02a）とし、評価しない
+  - `inputs`：入力 field への対応付け（fixedCollection、任意）。各行は `field` と `value`。`inputs` 全体を `literal` で読み、`value` だけをノードが item ごとに評価する。`field` は式にできない
   - `trace`：`none` / `conditions`（既定 `conditions`）
   - `resultField`：結果を入れるキー（既定 `rule`、式不可）
 - **解決**　ノードの実行ごとに1回 resolver を呼ぶ。次のときは評価せずにエラーにする。
@@ -62,13 +62,14 @@ registry.register(createRuleEvaluateNode({
 
 ## Issue 分割
 
-1 issue = 1 delta とする。G0-02b と R1b-00 は並行してよい。R1b-01 → R1b-02 → R1b-03 は順番に進める。R1b-04 はいつでもよい。
+1 issue = 1 delta とする。G0-02b と R1b-00 は並行してよい。R1b-01 → R1b-02a → R1b-02 → R1b-03 は順番に進める。R1b-04 はいつでもよい。
 
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
 | G0-02b | ADR 0002（rule-node の境界）と ADR 0001 の依存方向の更新 | `docs/adr/0002-rule-node.md`、`docs/adr/0001-rules-package.md` | 本書の PO 決定事項と依存方向が記録される |
 | R1b-00 | パッケージの骨組みと検査への登録 | `packages/rule-node/{package.json,tsconfig.json,src/index.ts}`、`tsconfig.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | 空の entry が build・pack・空ホストへの導入を通る。既存パッケージが rules と rule-node を import しないこと、rule-node の実行時依存が core と rules だけであることを検査する |
 | R1b-01 | NodeType ごとに許す `onError` を宣言する | `packages/core/src/{node.ts,validate.ts,engine.ts}`、core の試験 | 宣言のない既存ノードの挙動は変わらない。宣言外の `onError` は Workflow の検証で path 付きで拒否し、engine も `stop` として扱う |
+| R1b-02a | 評価しない `literal` パラメーター | `packages/core/src/{node.ts,engine.ts,validate.ts}`、core の試験 | `literal: true` の値は engine が評価せず複写で返し、`=` で始まる文字列を含むと検証で拒否する。既存のパラメーターは変わらない |
 | R1b-02 | Rule Evaluate ノード | `packages/rule-node/src/*.ts`、`packages/rule-node/test/*.ts` | 固定参照（未解決・id/revision/digest の不一致はエラー）、入力の射影、2出力への振り分け、`json.rule`、invalid のエラーに入力値が載らない、複数 item、`onError: errorOutput` で error 出力へ、`continue` は拒否 |
 | R1b-03 | ホストでの実行 | `apps/server/test/rule-node.test.mjs`、必要なら `apps/server/README.md` | `NodeHost`（SQLite）で公開済み Workflow から実行でき、再起動後の再開でも同じ定義で同じ結果になる。公開 preview に外部作用が出ない。Workflow JSON の往復で参照が変わらない。apps/server のソースは変えない |
 | R1b-04 | Phase 8.4 への適用可否と上限の見直し | 本書 | 次節の評価を確定し、上限の既定値を据え置くか変えるかを記録する |
@@ -90,6 +91,11 @@ registry.register(createRuleEvaluateNode({
   - 多重の防御として、`resolveNodeSettings(node, nodeType)` も宣言外のモードを `'stop'` に解決する。engine は node type を渡して呼ぶ。node type を渡さない呼び出し（element の設定画面）の結果は変わらない。
   - apps/server の公開 preview と、補償・取り込みの判定は、`node.settings.onError` を直接読む。これらは変えていない。宣言外のモードを持つ Workflow は、公開できても実行の開始時に拒否されるため、安全側に倒れる。
   - element の On Error の選択肢を node type の宣言で絞る変更は、この delta に含めない。宣言を持つノードがエディターに載る時点（R1c 以降）で加える。
+- **R1b-02a**　固定参照を Workflow JSON だけで決めるために加えた。`noExpression` はエディターの表示だけを決める指定で、engine は `=` で始まる値を評価する。HTTP ノードの `authentication` は `noExpression` だが、動的な値を公開 preview が `runtime` として扱う機能があり、`=none` のような式を含まない値は `none` に展開される。このため `noExpression` の意味は変えず、新しい指定を足した。
+  - `literal: true` のパラメーターは、engine が評価せずに値を複写して返す（既定値も同じ）。
+  - `validateWorkflow` は、値のどこかに `=` で始まる文字列があれば `LITERAL_PARAMETER_EXPRESSION`（path `parameters.<name>`）のエラーにする。実行の開始時に拒否される。
+  - 既存のパラメーターは `literal` を使っていないので、挙動は変わらない。
+  - `literal` を付けられるのは、いちばん外側のパラメーターだけである。collection の中の field に付けても、collection を読むと中身が評価されてしまう。このため `NodeRegistry.register` は、入れ子の field に `literal` がある node type を拒否する。collection 全体を `literal` にすれば、中の field はすべて評価されない（Codex レビューの指摘）。
 - **R1b-02**　fixture は R1a の `evaluation.json` を流用せず、ノードの観点の少数のケースを持つ。評価の意味は R1a の試験で固定済みであり、ここではアダプターの責務（解決・射影・振り分け・エラー）を試験する。
 - **R1b-03**　企画書 13.2 の期限変更ルール（`delayDays` から `approvalRoute`）を使い、Prood を使わずに合成データで実行する。I1a で Prood のワーカーに登録するときは、`prood-worker.mjs` の registry に1行足すだけで済むことを確かめる。
 
