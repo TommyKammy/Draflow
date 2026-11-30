@@ -301,7 +301,10 @@ test(
     const last = intake.operatorMetrics().lastHeartbeat;
     await until(() => events.some((e) => e.active && e.kind === 'heartbeat' && e.run === run));
     assert.ok(Date.now() - last < 1700);
-    const next = open('worker');
+    // The replacement polls slowly, so it finishes the run long before its first periodic
+    // heartbeat. Its start-up heartbeat must still clear the alert for this run; without it
+    // the monitor sees a stale heartbeat and no active run, and the alert moves to run null.
+    const next = new NodeHost('', { registry, shared: { ...shared, pollMs: 600, role: 'worker' } });
     t.after(() => next.close());
     await until(
       () =>
