@@ -32,7 +32,10 @@ const kinds = [
   { field: 'note', op: 'hasField' },
 ];
 
-/** `conditions` in all: an `all` of `any` groups of three true leaves, padded with leaves. */
+/**
+ * `conditions` in all: an `all` of nested `all` groups of three true leaves, padded
+ * with leaves. Only `all` is used, because a true leaf would stop an `any` group.
+ */
 function definition(conditions) {
   const items = [];
   let count = 1;
@@ -40,7 +43,7 @@ function definition(conditions) {
   const next = () => structuredClone(kinds[leaf++ % kinds.length]);
   while (count < conditions) {
     if (conditions - count >= 4) {
-      items.push({ any: [next(), next(), next()] });
+      items.push({ all: [next(), next(), next()] });
       count += 4;
     } else {
       items.push(next());
@@ -88,6 +91,8 @@ for (const conditions of [16, 256]) {
     assert.equal(result.status, 'matched', JSON.stringify(result));
     assert.equal(result.output, 'projectAdmin');
     assert.equal(result.trace?.conditions.length, trace === 'none' ? undefined : conditions);
+    // Every condition is evaluated: none skipped, all true.
+    if (result.trace) assert.ok(result.trace.conditions.every((entry) => entry.result === 'true'), 'a condition was skipped');
     console.log(JSON.stringify({ conditions, definitionBytes: bytes, trace, iterations, ...measure(() => evaluateRule(resolved, input, options), iterations) }));
   }
   assert.deepEqual(validateRuleDefinition(resolved), { ok: true });
