@@ -110,7 +110,15 @@ registry.register(createRuleEvaluateNode({
   - 任意の field に比較演算子を書くと、欠落時は strict/1 では invalid になる。試験の Rule は `hasField` で守っている。Prood の Rule を書くときも同じ注意が要る。
   - `package-check.mjs` の空ホストは、tarball から rule-node を登録し、Manual → Set → Rule Evaluate で企画書の期限変更ルールを評価して `Matched` に流れることを確かめる。公開型 `RuleEvaluateResult` も型検査で使う。
   - サイズは、rules を external にしたノード自身のコードで 1.74 KB gzip だった。予算は +20% の 2.1 KB とし、`size-report.mjs` に固定した。同じ検査で、core のコードがバンドルに入らないこと（型だけの依存）も確かめる。
-- **R1b-03**　企画書 13.2 の期限変更ルール（`delayDays` から `approvalRoute`）を使い、Prood を使わずに合成データで実行する。I1a で Prood のワーカーに登録するときは、`prood-worker.mjs` の registry に1行足すだけで済むことを確かめる。
+- **R1b-03**　企画書 13.2 の期限変更ルール（`delayDays` から `approvalRoute`）を使い、Prood を使わずに合成データで実行する。I1a で Prood のワーカーに登録するときは、`prood-worker.mjs` の registry に1行足すだけで済むことを確かめる。次の内容で実施した（`apps/server/test/rule-node.test.mjs`、SQLite）。
+  - 試験のホストは、`standardNodes` に `createRuleEvaluateNode({ resolve })` を `register` で1つ足すだけで登録する。`prood-worker.mjs` と同じ形で、I1a ではここに1行足せばよい。
+  - 公開済み Workflow から実行し、`host.history` に残ったノードの出力で振り分けを確かめる。ホストに revision 3 と 4 があっても、resolver には固定した 3 だけを問い合わせる。
+  - 公開 preview は Rule ノードの先の両方の分岐まで辿り、Rule ノード自身の外部作用は出さない。
+  - Workflow JSON の往復（`parseWorkflow`・`serializeWorkflow`）で、固定参照のパラメーターは変わらない。
+  - Wait で止まった実行を、ホストを閉じて開き直したあとに再開すると、同じ revision 3 で評価して同じ振り分けになる。ノードを登録していないホストは、その台帳を開けない（`requires draflow.ruleEvaluate@1`）。
+  - 再開時にホストが revision 3 を持っていなければ、revision 4 を使わずに `rule_not_found` で実行が失敗し、どちらの分岐にも流れない。
+  - invalid な入力は実行を失敗させ、台帳に残るエラーに入力値は入らない。
+  - apps/server のソースは変えていない。試験のために `@draflow/rule-node` を devDependencies に加えた。境界試験が見るのは dependencies・peerDependencies・optionalDependencies とソースの import なので、apps/server がこのパッケージに依存しないという規則は保たれる。
 
 ## Phase 8.4 への適用可否（R1b-04 で確定する。現時点の見立て）
 

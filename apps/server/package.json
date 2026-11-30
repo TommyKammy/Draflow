@@ -16,6 +16,7 @@
     "@js-temporal/polyfill": "^0.5.1"
   },
   "devDependencies": {
+    "@draflow/rule-node": "workspace:*",
     "@types/node": "22",
     "@types/pg": "^8.23.1"
   },
