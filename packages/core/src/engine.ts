@@ -306,7 +306,7 @@ export class ExecutionEngine {
     const segmentStart = this.#clock.now();
     const elapsed = () => (saved?.elapsed ?? 0) + this.#clock.now() - segmentStart;
     const runData: RunData = Object.assign(Object.create(null), saved?.runData);
-    const dirty = computeDirtySet(graph, options);
+    const dirty = computeDirtySet(graph, options, this.registry);
     const destination = options.destinationNodeId;
     const allowed =
       destination === undefined
@@ -439,9 +439,7 @@ export class ExecutionEngine {
         const settings = resolveNodeSettings(node, nodeType);
 
         const existing = runData[node.id]?.[entry.runIndex];
-        // A node that must be executed never takes an earlier output, even from a partial run.
-        const reused = existing?.status === 'success' && options.runData !== undefined && !dirty.has(node.id) &&
-          nodeType.pinnable !== false;
+        const reused = existing?.status === 'success' && options.runData !== undefined && !dirty.has(node.id);
         const input = (reused && existing.input) || entry.input;
         run.bus.emit('node:start', {
           runId: run.runId,
@@ -1423,9 +1421,20 @@ function markCurrentRunIndex(
   }
 }
 
-function computeDirtySet(graph: WorkflowGraph, options: RunOptions): Set<string> {
+/**
+ * Nodes a partial run must execute again: the ones marked dirty, every node whose type
+ * cannot be pinned (its output must come from executing it), and everything downstream
+ * of them, so no later node keeps an output computed from the earlier result.
+ */
+function computeDirtySet(graph: WorkflowGraph, options: RunOptions, registry: NodeRegistry): Set<string> {
   const dirty = new Set<string>();
-  for (const nodeId of options.dirtyNodeIds ?? []) {
+  const roots = [...(options.dirtyNodeIds ?? [])];
+  if (options.runData !== undefined) {
+    for (const node of graph.nodes.values()) {
+      if (registry.get(node.type, node.typeVersion)?.pinnable === false) roots.push(node.id);
+    }
+  }
+  for (const nodeId of roots) {
     dirty.add(nodeId);
     for (const downstream of downstreamOf(graph, nodeId)) dirty.add(downstream);
   }

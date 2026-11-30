@@ -382,7 +382,7 @@ describe('ExecutionEngine', () => {
       pinnable: false,
       execute(ctx) {
         decided++;
-        return ctx.items.map((item, index) => ({ json: { ...item.json, decided: true }, pairedItem: { item: index } }));
+        return ctx.items.map((item, index) => ({ json: { ...item.json, decision: decided }, pairedItem: { item: index } }));
       },
     };
     const counted: NodeType = {
@@ -403,7 +403,7 @@ describe('ExecutionEngine', () => {
     });
 
     it('rejects pin data in the workflow and at run time', () => {
-      const pinned = flow({ d: [{ json: { decided: true } }] });
+      const pinned = flow({ d: [{ json: { decision: 1 } }] });
       expect(validateWorkflow(pinned, local).issues.map((issue) => [issue.code, issue.nodeId])).toEqual([['PIN_NOT_ALLOWED', 'd']]);
       const engine = new ExecutionEngine({ registry: local });
       expect(() => engine.run(pinned)).toThrow('Node "Decision" cannot be pinned');
@@ -412,14 +412,30 @@ describe('ExecutionEngine', () => {
       expect(validateWorkflow(flow({ c: [{ json: {} }] }), local).ok).toBe(true);
     });
 
-    it('executes again in a partial run instead of reusing its earlier output', async () => {
-      const engine = new ExecutionEngine({ registry: local });
-      const first = await engine.run(flow()).done;
-      expect([first.status, decided, echoed]).toEqual(['success', 1, 1]);
-      const second = await engine.run(flow(), { runData: first.runData, dirtyNodeIds: [] }).done;
+    it('executes again in a partial run, and so does everything after it', async () => {
+      // An ordinary node after the decision copies the decision it receives.
+      const after: NodeType = { ...echoType, type: 'test.after', execute: (ctx) => [...ctx.items] };
+      const registry = new NodeRegistry().registerAll([triggerType, counted, decision, after]);
+      const withAfter = workflow(
+        [
+          node('t', triggerType.type, 'Trigger', 0),
+          node('c', counted.type, 'Counted', 200),
+          node('d', decision.type, 'Decision', 400),
+          node('a', after.type, 'After', 600),
+        ],
+        [connect('t', 'c'), connect('c', 'd'), connect('d', 'a')],
+      );
+      const engine = new ExecutionEngine({ registry });
+      const before = { decided, echoed };
+      const first = await engine.run(withAfter).done;
+      expect(first.runData.a?.[0]?.output?.main?.[0]?.[0]?.json.decision).toBe(before.decided + 1);
+
+      const second = await engine.run(withAfter, { runData: first.runData, dirtyNodeIds: [] }).done;
       expect(second.status).toBe('success');
-      // The ordinary node is reused; the decision node runs again.
-      expect([decided, echoed]).toEqual([2, 1]);
+      // The node before the decision is reused; the decision runs again, and the node
+      // after it sees the new decision instead of keeping the earlier one.
+      expect([decided - before.decided, echoed - before.echoed]).toEqual([2, 1]);
+      expect(second.runData.a?.[0]?.output?.main?.[0]?.[0]?.json.decision).toBe(before.decided + 2);
     });
 
     it('passes a host wait to the persistence unchanged', async () => {

@@ -138,7 +138,7 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
 - **H1a-01**　次の内容で実施した。
   - **core。**
     - `SuspensionRequest` に `HostWaitRequest`（`{ mode: 'host', kind, dueAt, request }`）を足した。engine はそのまま `persistence.suspend` に渡す。
-    - `NodeType.pinnable` を足した。`false` のノードは `validateWorkflow` が `PIN_NOT_ALLOWED` を返し、engine は実行時のピンを拒否し、部分実行で以前の出力を再利用しない。
+    - `NodeType.pinnable` を足した。`false` のノードは `validateWorkflow` が `PIN_NOT_ALLOWED` を返し、engine は実行時のピンを拒否する。部分実行では、そのノードとその後のすべてのノードを実行し直す（Codex レビューの指摘）。
   - **human-task。** ADR 0003 の port と要求・決定の型、`parseApprovalWaitRequest` を加えた。`parseApprovalWaitRequest` は5項目だけの plain object を、getter を実行せずに検査する。
   - **apps/server。**
     - `NodeHost` に `approvals`（承認 port）を足した。組織が必要である。
