@@ -12,7 +12,7 @@
 
 - 式評価は `nowMillis` を省略すると `Date.now()` を補うので、同じ入力から同じ結果になるとは限らない。
 - If/Filter は全条件を評価し、`loose` で型を変換する。旧 Workflow との互換のため、この意味は変えられない。
-- Filter の `exists` は「null でも undefined でもない」を意味し、企画書の `exists`（キーがあれば null でも true）と逆になる。
+- Filter の `exists` は「null でも undefined でもない」を意味し、企画書 v0.3 が当初 `exists` と呼んだ演算子（キーがあれば null でも true）と逆になる。
 
 そこで、パッケージの置き場所と依存の向き、そして意味論 `strict/1` の細部を、ここで固定する。
 
@@ -61,7 +61,7 @@ const RULES_BUILD: string; // 監査用の build 情報。判断結果の同値�
 | 出力 | `then` があるときだけ、`matched` で複製を返す。出力の有無は `then` の値でなくプロパティの有無で決まり、`false`、`0`、`""`、`null` も出力になる |
 | 条件 ID | 定義内の JSON Pointer（例 `/when/all/0`）。作者に ID を付けさせない |
 
-**`exists` ではなく `hasField` と呼ぶ。** 既存 Filter の `exists` と意味が逆になるためである。R1c の Designer で両方を扱うときに混同しないよう、名前を分ける。企画書 v0.3 の `exists` の記述は、この名前に合わせて読み替える。
+**`exists` ではなく `hasField` と呼ぶ。** 既存 Filter の `exists` と意味が逆になるためである。R1c の Designer で両方を扱うときに混同しないよう、名前を分ける。企画書 v0.3 の記述も `hasField` に更新した（2026-11-30）。
 
 ### 4. 受け付けるデータ
 
@@ -123,4 +123,3 @@ const RULES_BUILD: string; // 監査用の build 情報。判断結果の同値�
 - **型の重複。** `JsonValue` など少量の型が core と重複する。企画書 4.3 の方針どおり許容する。
 - **毎回の検証コスト。** 評価のたびに全検証が走る。条件数に比例する費用で、計測値は R1a 計画に記録した。
 - **意味論の変更。** 意味論を変えるときは、新しい `semanticsVersion` を作る。`strict/1` の結果は変えない。
-- **残っている作業。** 企画書 v0.3 の `exists` の記述は、`hasField` に合わせて更新する必要がある。
