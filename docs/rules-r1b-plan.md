@@ -84,7 +84,12 @@ registry.register(createRuleEvaluateNode({
     - 時刻・乱数・IO・ホストのグローバルを参照しないこと
     - 他のパッケージ（rules と apps/server を含む）が rule-node に依存しないこと
   - 空ホストでノードを登録して評価する検査と、単体バンドルのサイズ予算は、ノードができる R1b-02 で加える。
-- **R1b-01**　`NodeType` に `errorModes?: readonly OnErrorMode[]` を加える案。省略時は今までどおりすべてを許す。Rule Evaluate は `['stop', 'errorOutput']` を宣言する。`errorOutput` は error 出力にエラーの item を送り、`Matched` には何も流さないので安全である。
+- **R1b-01**　`NodeType` に `errorModes?: readonly OnErrorMode[]` を加えた。Rule Evaluate は `['errorOutput']` を宣言する。`errorOutput` は error 出力にエラーの item を送り、`Matched` には何も流さないので安全である。次の内容で実施した。
+  - 省略時は今までどおり、すべてのモードを許す。`'stop'` は宣言の有無にかかわらず常に許す。既定値であり、item を流さないため。
+  - `validateWorkflow` は、宣言外のモードを `ON_ERROR_UNSUPPORTED`（path `settings.onError`）のエラーにする。`ExecutionEngine.run` は開始時にこの検証を通すので、そのような Workflow は実行されない。
+  - 多重の防御として、`resolveNodeSettings(node, nodeType)` も宣言外のモードを `'stop'` に解決する。engine は node type を渡して呼ぶ。node type を渡さない呼び出し（element の設定画面）の結果は変わらない。
+  - apps/server の公開 preview と、補償・取り込みの判定は、`node.settings.onError` を直接読む。これらは変えていない。宣言外のモードを持つ Workflow は、公開できても実行の開始時に拒否されるため、安全側に倒れる。
+  - element の On Error の選択肢を node type の宣言で絞る変更は、この delta に含めない。宣言を持つノードがエディターに載る時点（R1c 以降）で加える。
 - **R1b-02**　fixture は R1a の `evaluation.json` を流用せず、ノードの観点の少数のケースを持つ。評価の意味は R1a の試験で固定済みであり、ここではアダプターの責務（解決・射影・振り分け・エラー）を試験する。
 - **R1b-03**　企画書 13.2 の期限変更ルール（`delayDays` から `approvalRoute`）を使い、Prood を使わずに合成データで実行する。I1a で Prood のワーカーに登録するときは、`prood-worker.mjs` の registry に1行足すだけで済むことを確かめる。
 
