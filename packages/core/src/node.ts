@@ -116,7 +116,15 @@ interface BaseParam {
   default?: ParamValue;
   displayOptions?: DisplayOptions;
   placeholder?: string;
+  /** Editor hint: offer no expression mode. The engine still evaluates "=" values. */
   noExpression?: boolean;
+  /**
+   * The stored value is used as is: the engine never evaluates it, so it cannot vary by
+   * item or run, and validation rejects any string in it that starts with "=". For
+   * values that pin something, such as a rule id and revision. Set `noExpression` too,
+   * so the editor offers no expression mode.
+   */
+  literal?: boolean;
 }
 
 export interface StringParam extends BaseParam {

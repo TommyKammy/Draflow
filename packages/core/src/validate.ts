@@ -2,7 +2,7 @@ import { WorkflowValidationError } from './errors.js';
 import { isErrorModeSupported, type NodeRegistry } from './registry.js';
 import type { Connection, ValidationIssue, ValidationResult, Workflow, WorkflowNode } from './types.js';
 import { isParameterVisible } from './parameters.js';
-import { isUnsafeObjectKey } from './utils.js';
+import { isPlainObject, isUnsafeObjectKey } from './utils.js';
 
 export function validateWorkflow(
   workflow: Workflow,
@@ -75,6 +75,17 @@ export function validateWorkflow(
           nodeId: node.id,
           path: 'settings.onError',
         });
+      }
+      for (const parameter of nodeType.parameters) {
+        if (parameter.literal === true && containsExpression(node.parameters[parameter.name])) {
+          issues.push({
+            severity: 'error',
+            code: 'LITERAL_PARAMETER_EXPRESSION',
+            message: `Parameter "${parameter.name}" of node "${node.name}" must be a literal value, not an expression`,
+            nodeId: node.id,
+            path: `parameters.${parameter.name}`,
+          });
+        }
       }
       for (const parameter of nodeType.parameters) {
         if (parameter.required !== true) continue;
@@ -199,6 +210,14 @@ function validateConnection(
       });
     }
   }
+}
+
+/** Whether a stored parameter value holds a string the engine would read as an expression. */
+function containsExpression(value: unknown): boolean {
+  if (typeof value === 'string') return value.startsWith('=');
+  if (Array.isArray(value)) return value.some(containsExpression);
+  if (isPlainObject(value)) return Object.values(value).some(containsExpression);
+  return false;
 }
 
 export function assertValidWorkflow(workflow: Workflow, registry?: NodeRegistry): void {

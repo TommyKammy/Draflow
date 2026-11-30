@@ -903,15 +903,15 @@ export class ExecutionEngine {
     const makeExpressionContext = (index: number) => this.#expressionContext(input, index);
 
     const param = <T = ParamValue>(name: string, itemIndex = 0, fallback?: T): T => {
+      const schema = nodeType.parameters.find((parameter) => parameter.name === name);
+      const read = (value: unknown) =>
+        schema?.literal === true ? copyLiteral(value) : engine.expression.resolve(value, makeExpressionContext(itemIndex));
       const raw = node.parameters[name];
       if (raw === undefined) {
-        const schema = nodeType.parameters.find((parameter) => parameter.name === name);
-        if (schema?.default !== undefined) {
-          return engine.expression.resolve(schema.default, makeExpressionContext(itemIndex)) as T;
-        }
+        if (schema?.default !== undefined) return read(schema.default) as T;
         return fallback as T;
       }
-      return engine.expression.resolve(raw, makeExpressionContext(itemIndex)) as T;
+      return read(raw) as T;
     };
 
     const resolveValue = <T,>(value: T, itemIndex = 0): T =>
@@ -1606,4 +1606,15 @@ function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
       },
     );
   });
+}
+
+/** Copies arrays and plain objects as expression resolution does, without evaluating anything. */
+function copyLiteral(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyLiteral);
+  if (isPlainObject(value)) {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) result[key] = copyLiteral(entry);
+    return result;
+  }
+  return value;
 }

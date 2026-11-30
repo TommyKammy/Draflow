@@ -308,6 +308,45 @@ describe('ExecutionEngine', () => {
     expect(result.runData.handler?.[0]?.output?.main?.[0]?.[0]?.json.error).toBe('boom');
   });
 
+  it('reads literal parameters unevaluated, as a fresh copy each time', async () => {
+    const seen: unknown[] = [];
+    const reader: NodeType = {
+      ...echoType,
+      type: 'test.literal',
+      parameters: [
+        { name: 'pinned', label: 'Pinned', type: 'json', literal: true, noExpression: true },
+        { name: 'hinted', label: 'Hinted', type: 'string', noExpression: true },
+        { name: 'fallback', label: 'Fallback', type: 'string', literal: true, default: '={{ 1 + 1 }}' },
+      ],
+      execute(ctx) {
+        const pinned = ctx.param<{ rows: string[] }>('pinned', 0);
+        pinned.rows.push('mutated');
+        seen.push(ctx.param('pinned', 0));
+        return ctx.items.map((item, index) => ({
+          json: { hinted: ctx.param<boolean>('hinted', index), fallback: ctx.param<string>('fallback', index) },
+          pairedItem: { item: index },
+        }));
+      },
+    };
+    const local = new NodeRegistry().registerAll([triggerType, reader]);
+    const literal = createNode({
+      id: 'l',
+      type: reader.type,
+      name: 'Literal',
+      position: { x: 200, y: 0 },
+      parameters: { pinned: { rows: ['rule.a'] }, hinted: '={{ $json.started }}' },
+    });
+    const wf = workflow([node('t', triggerType.type, 'Trigger', 0), literal], [connect('t', 'l')]);
+
+    const result = await execute(wf, {}, new ExecutionEngine({ registry: local }));
+    expect(result.status).toBe('success');
+    // noExpression alone is only an editor hint: the engine still evaluates it.
+    expect(result.runData.l?.[0]?.output?.main?.[0]?.[0]?.json).toEqual({ hinted: true, fallback: '={{ 1 + 1 }}' });
+    // A change to one read reaches neither the workflow nor the next read.
+    expect(seen).toEqual([{ rows: ['rule.a'] }]);
+    expect(literal.parameters.pinned).toEqual({ rows: ['rule.a'] });
+  });
+
   describe('node types that declare their error modes', () => {
     // Like a rule node: output 0 means "matched", so 'continue' must not pass failures there.
     const guarded: NodeType = {
