@@ -1,5 +1,5 @@
 import { NodeTypeNotFoundError } from './errors.js';
-import type { NodeType } from './node.js';
+import type { NodeType, ParamSchema } from './node.js';
 import type { NodeSettings, OnErrorMode, WorkflowNode } from './types.js';
 
 const DEFAULT_SETTINGS: Required<Omit<NodeSettings, 'onError'>> & { onError: NonNullable<NodeSettings['onError']> } = {
@@ -15,6 +15,13 @@ export class NodeRegistry {
   readonly #versions = new Map<string, NodeType[]>();
 
   register(nodeType: NodeType): this {
+    const nested = nestedLiteralField(nodeType.parameters);
+    if (nested !== undefined) {
+      throw new Error(
+        `Node type "${nodeType.type}" version ${nodeType.version} sets literal on nested field "${nested}"; ` +
+          'only top-level parameters can be literal',
+      );
+    }
     const existing = this.#versions.get(nodeType.type) ?? [];
     if (existing.some((entry) => entry.version === nodeType.version)) {
       throw new Error(
@@ -88,6 +95,19 @@ export function resolveNodeSettings(node: WorkflowNode, nodeType?: NodeType): Re
     ),
     onError: isErrorModeSupported(nodeType, onError) ? onError : 'stop',
   };
+}
+
+/** The path of the first field inside a collection that sets `literal`, if any. */
+function nestedLiteralField(parameters: readonly ParamSchema[], parent?: string): string | undefined {
+  for (const parameter of parameters) {
+    const path = parent === undefined ? parameter.name : `${parent}.${parameter.name}`;
+    if (parent !== undefined && parameter.literal === true) return path;
+    if (parameter.type === 'collection' || parameter.type === 'fixedCollection') {
+      const found = nestedLiteralField(parameter.fields, path);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
 }
 
 /** Whether a node type supports an `onError` mode. `'stop'` is always supported. */

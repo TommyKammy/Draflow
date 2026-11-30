@@ -95,6 +95,7 @@ registry.register(createRuleEvaluateNode({
   - `literal: true` のパラメーターは、engine が評価せずに値を複写して返す（既定値も同じ）。
   - `validateWorkflow` は、値のどこかに `=` で始まる文字列があれば `LITERAL_PARAMETER_EXPRESSION`（path `parameters.<name>`）のエラーにする。実行の開始時に拒否される。
   - 既存のパラメーターは `literal` を使っていないので、挙動は変わらない。
+  - `literal` を付けられるのは、いちばん外側のパラメーターだけである。collection の中の field に付けても、collection を読むと中身が評価されてしまう。このため `NodeRegistry.register` は、入れ子の field に `literal` がある node type を拒否する。collection 全体を `literal` にすれば、中の field はすべて評価されない（Codex レビューの指摘）。
 - **R1b-02**　fixture は R1a の `evaluation.json` を流用せず、ノードの観点の少数のケースを持つ。評価の意味は R1a の試験で固定済みであり、ここではアダプターの責務（解決・射影・振り分け・エラー）を試験する。
 - **R1b-03**　企画書 13.2 の期限変更ルール（`delayDays` から `approvalRoute`）を使い、Prood を使わずに合成データで実行する。I1a で Prood のワーカーに登録するときは、`prood-worker.mjs` の registry に1行足すだけで済むことを確かめる。
 

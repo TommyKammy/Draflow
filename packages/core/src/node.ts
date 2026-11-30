@@ -122,7 +122,9 @@ interface BaseParam {
    * The stored value is used as is: the engine never evaluates it, so it cannot vary by
    * item or run, and validation rejects any string in it that starts with "=". For
    * values that pin something, such as a rule id and revision. Set `noExpression` too,
-   * so the editor offers no expression mode.
+   * so the editor offers no expression mode. Only top-level parameters may set it:
+   * `NodeRegistry.register` rejects it on a field inside a collection, because reading
+   * the collection would evaluate that field. Mark the whole collection literal instead.
    */
   literal?: boolean;
 }

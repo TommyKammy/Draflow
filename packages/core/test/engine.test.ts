@@ -347,6 +347,30 @@ describe('ExecutionEngine', () => {
     expect(literal.parameters.pinned).toEqual({ rows: ['rule.a'] });
   });
 
+  it('registers literal only on top-level parameters', () => {
+    const withFields = (fields: NodeType['parameters'], literal?: boolean): NodeType => ({
+      ...echoType,
+      type: 'test.collection',
+      parameters: [
+        {
+          name: 'config',
+          label: 'Config',
+          type: 'collection',
+          fields: [{ name: 'rows', label: 'Rows', type: 'fixedCollection', multiple: true, fields }],
+          ...(literal === undefined ? {} : { literal }),
+        },
+      ],
+    });
+    const nestedId: NodeType['parameters'] = [{ name: 'id', label: 'Id', type: 'string', literal: true }];
+    // Reading `config` would evaluate the nested field, so the flag would not hold there.
+    expect(() => new NodeRegistry().register(withFields(nestedId))).toThrow(
+      'Node type "test.collection" version 1 sets literal on nested field "config.rows.id"; only top-level parameters can be literal',
+    );
+    // The whole collection can be literal, which keeps every field in it unevaluated.
+    const plain: NodeType['parameters'] = [{ name: 'id', label: 'Id', type: 'string' }];
+    expect(new NodeRegistry().register(withFields(plain, true)).has('test.collection')).toBe(true);
+  });
+
   describe('node types that declare their error modes', () => {
     // Like a rule node: output 0 means "matched", so 'continue' must not pass failures there.
     const guarded: NodeType = {
