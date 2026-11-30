@@ -23,7 +23,7 @@ R1b の到達点は「ホストが任意に登録できる Rule Evaluate ノー�
 | 公開時の外部作用の表示 | `meta.externalEffect` を公開 preview が読む（[preview.ts](../apps/server/src/preview.ts)） | `'none'` を宣言する |
 | 依存方向 | ADR 0001：core、nodes、runtime、storage、element、apps/server は rules を import しない。「R1b でオプションノードを足すときに見直す」 | 新パッケージだけが rules を import する。既存パッケージの規則は変えない。ADR 0002 に記録する |
 
-## ノードの契約（案）
+## ノードの契約（R1b-02 で実装）
 
 ```ts
 import { createRuleEvaluateNode } from '@draflow/rule-node';
@@ -36,14 +36,16 @@ registry.register(createRuleEvaluateNode({
 }));
 ```
 
-- **type**　`draflow.ruleEvaluate`、version 1、category `flow`、`externalEffect: 'none'`。
+- **type**　`draflow.ruleEvaluate`、version 1、category `flow`、`externalEffect: 'none'`、`errorModes: ['errorOutput']`（R1b-01）。
 - **パラメーター**
   - `ruleId`（string、必須）、`revision`（number、1以上、必須）、`contentDigest`（string、必須）。いずれも `literal`（R1b-02a）とし、評価しない
-  - `inputs`：入力 field への対応付け（fixedCollection、任意）。各行は `field` と `value`。`inputs` 全体を `literal` で読み、`value` だけをノードが item ごとに評価する。`field` は式にできない
-  - `trace`：`none` / `conditions`（既定 `conditions`）
-  - `resultField`：結果を入れるキー（既定 `rule`、式不可）
+  - `inputs`：入力 field ID から値への JSON オブジェクト（任意、既定 `{}`）。値は式にでき、item ごとに評価する。式の評価はキーを変えないので、field ID は式にならない。`literal` にしないのは、`literal` の検証が値の中の式も拒否するため
+  - `trace`：`none` / `conditions`（既定 `conditions`、`literal`）
+  - `resultField`：結果を入れるキー（既定 `rule`、`literal`）。空文字と `__proto__` 等は `invalid_node_parameter`
 - **解決**　ノードの実行ごとに1回 resolver を呼ぶ。次のときは評価せずにエラーにする。
+  - `invalid_rule_reference`：`ruleId`・`revision`・`contentDigest` の型が正しくない
   - `rule_not_found`：resolver が undefined を返した
+  - `rule_definition_invalid`：返った定義がホストの上限で検証を通らない。検証は plain data だけを読むので、その後の読み出しでホストのコードは動かない
   - `rule_reference_mismatch`：定義の `id`・`revision`、または `contentDigest` がパラメーターと一致しない
   - resolver が投げた例外はそのままノードの失敗にする（ホストの DB 障害などは `retryOnFail` の対象）
 - **入力の射影**　item ごとに、定義の `inputSchema.fields` に宣言された field だけを読む。
@@ -57,7 +59,8 @@ registry.register(createRuleEvaluateNode({
   - `output`：`matched` で `then` がある場合だけ
   - `evidence`
   - `trace`：`trace` が `none` 以外の場合だけ
-- **invalid**　1件でも `invalid` があれば、ノード全体を失敗にする。エラーの message は item の位置と issue の code・path を持ち、入力値は持たない。item ごとに一部だけ流すことはしない。
+- **invalid**　1件でも `invalid` があれば、ノード全体を失敗にする（`rule_input_invalid`）。エラーの message は item の位置と issue の code・reason・path・field を持ち、入力値は持たない。item ごとに一部だけ流すことはしない。
+- **エラー**　`RuleEvaluateError`。message は `<code>: <説明>` の形で、`code` と `issues` も持つ。core の `serializeError` は message だけを保存するので、error 出力と実行台帳には message が残る。
 - **値入りの trace**　`conditionsWithValues` は R1b では選べない。item の JSON は実行台帳に保存されるため、入力値が trace に複写されると機密値が残る。必要になったら、保存先と保持期間を決めてから加える。
 
 ## Issue 分割
@@ -96,7 +99,17 @@ registry.register(createRuleEvaluateNode({
   - `validateWorkflow` は、値のどこかに `=` で始まる文字列があれば `LITERAL_PARAMETER_EXPRESSION`（path `parameters.<name>`）のエラーにする。実行の開始時に拒否される。
   - 既存のパラメーターは `literal` を使っていないので、挙動は変わらない。
   - `literal` を付けられるのは、いちばん外側のパラメーターだけである。collection の中の field に付けても、collection を読むと中身が評価されてしまう。このため `NodeRegistry.register` は、入れ子の field に `literal` がある node type を拒否する。collection 全体を `literal` にすれば、中の field はすべて評価されない（Codex レビューの指摘）。
-- **R1b-02**　fixture は R1a の `evaluation.json` を流用せず、ノードの観点の少数のケースを持つ。評価の意味は R1a の試験で固定済みであり、ここではアダプターの責務（解決・射影・振り分け・エラー）を試験する。
+- **R1b-02**　fixture は R1a の `evaluation.json` を流用せず、ノードの観点の少数のケースを持つ。評価の意味は R1a の試験で固定済みであり、ここではアダプターの責務（解決・射影・振り分け・エラー）を試験する。次の内容で実施した。
+  - 試験（`packages/rule-node/test/node.test.ts`）は core の `ExecutionEngine` で Workflow を実行する。
+    - 2出力への振り分けと `json.rule`。trace に値が入らないこと
+    - binary と `pairedItem` の保持
+    - 射影（対応付け・同名の property・宣言外のキーを読まない・undefined は欠落）
+    - 各エラー。どのエラーでも何も流れないこと、message に入力値が載らないこと
+    - error 出力への送出
+    - `continue` と、式による参照の固定が検証で拒否されること
+  - 任意の field に比較演算子を書くと、欠落時は strict/1 では invalid になる。試験の Rule は `hasField` で守っている。Prood の Rule を書くときも同じ注意が要る。
+  - `package-check.mjs` の空ホストは、tarball から rule-node を登録し、Manual → Set → Rule Evaluate で企画書の期限変更ルールを評価して `Matched` に流れることを確かめる。公開型 `RuleEvaluateResult` も型検査で使う。
+  - サイズは、rules を external にしたノード自身のコードで 1.74 KB gzip だった。予算は +20% の 2.1 KB とし、`size-report.mjs` に固定した。同じ検査で、core のコードがバンドルに入らないこと（型だけの依存）も確かめる。
 - **R1b-03**　企画書 13.2 の期限変更ルール（`delayDays` から `approvalRoute`）を使い、Prood を使わずに合成データで実行する。I1a で Prood のワーカーに登録するときは、`prood-worker.mjs` の registry に1行足すだけで済むことを確かめる。
 
 ## Phase 8.4 への適用可否（R1b-04 で確定する。現時点の見立て）
