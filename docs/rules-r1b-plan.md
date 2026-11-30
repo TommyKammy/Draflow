@@ -120,13 +120,45 @@ registry.register(createRuleEvaluateNode({
   - invalid な入力は実行を失敗させ、台帳に残るエラーに入力値は入らない。
   - apps/server のソースは変えていない。試験のために `@draflow/rule-node` を devDependencies に加えた。境界試験が見るのは dependencies・peerDependencies・optionalDependencies とソースの import なので、apps/server がこのパッケージに依存しないという規則は保たれる。
 
-## Phase 8.4 への適用可否（R1b-04 で確定する。現時点の見立て）
+## Phase 8.4 への適用可否（R1b-04 で確定）
 
-Prood の自動化ルールの「もし」は `from` / `to` / `ifUnassigned` で、Prood がタスクイベントの outbox を配送に振り分けるとき（`routeTaskEvent`）に評価する。一致しなければ、配送を `condition` の理由付きで保留として記録する。Draflow には一致したものだけが届く。
+結論：**Phase 8.4 の「もし」は Rule Evaluate ノードに移さない。Prood が `@draflow/rules` に置き換えることも、R1b では行わない。** ノードを最初に使うのは I1a の経路選択（企画書 13.2 の手順2）である。根拠は Prood `47ab504` の実装と、strict/1 での試算である。
 
-- **表現できるか**　`from`/`to` は文字列 ID の `eq`、`null` 指定は `isNull`、`ifUnassigned` は担当者の `isNull` で表せる。「変更前と変更後が異なる」は field 同士の比較で、strict/1 にはない。ホストが `changed` のような真偽値を射影すれば表せる。
-- **どこで評価するか**　条件は Prood のトランザクションの中で、配送するかどうかを決めるために使われる。Rule Evaluate ノードに移すと、すべてのイベントを Draflow に配送してから捨てることになり、Prood の保留記録（`condition`）が消える。このため Phase 8.4 の「もし」には、Workflow ノードではなく、Prood が `@draflow/rules` を直接呼ぶ形が合う。ノードの利用者は I1a の経路選択（企画書 13.2 の手順2）になる。
-- **移行**　企画書のとおり、置き換えるなら旧条件の意味を回帰データで固定してから移す。自動変換はしない。Prood 側の作業なので R1b の実装には含めない。
+**Prood が条件を評価する場所。** 「もし」は `from` / `to` / `ifUnassigned` の閉じた語彙で、Prood が次の3か所で、いずれも自分のトランザクションの中で評価する（`packages/application/src/automation.ts`、`work/automation-use-cases.ts`）。
+
+| 場所 | 評価の内容 | 不一致のとき |
+| --- | --- | --- |
+| 配送の振り分け（`routeTaskEvent`） | イベント種別、変更前後が異なること、`from`・`to`、`ifUnassigned` | 配送を `condition` の理由付きで記録し、実行しない |
+| 試運転 | 同じ `matchesTrigger` をサンプルイベントに適用 | `trigger-or-condition` でスキップを表示 |
+| 準備と適用の直前（`evaluate`。`prepareAutomation`・`executeAutomation` から呼ぶ） | タスクの現在の担当者で `ifUnassigned` を、タスクの版と一緒にもう一度確かめる | `skipped`（人が先に担当者を決めた場合） |
+
+3つめは、Phase 8.3 の「期待フィールドを業務更新と原子的に照合する」の実装である。条件の一部は業務 DB の現在の値に対して、更新と同じトランザクションで評価しなければならない。Draflow の Workflow ノードはこの位置で評価できない。
+
+**表現できるか。** strict/1 で表せる。ただし、Prood の意味に合わせるには次の2点が要る。いずれも `packages/rules/dist` で確かめた。
+- **変更前と変更後が異なること。** field 同士の比較は strict/1 にないので、ホストが `changed` のような真偽値を射影する。
+- **`to`（`from`）が null の値に当たる場合。** Prood の `to !== after` は、変更後の値が null なら「一致しない」としてスキップする。strict/1 の `eq` は、null に当たると `invalid`（`null_value`）を返す。Prood と同じ意味にするには、`isNotNull` を前に置いて守る必要がある。
+
+  例えば「状態がレビュー待ちに変わり、担当者が空」の定義は `all: [changed eq true, statusAfter isNotNull, statusAfter eq 'review', assigneeAfter isNull]` で、4つの場合（一致・担当者あり・変更なし・変更後 null）すべてで Prood と同じ結果になった。守りを省くと、変更後 null の場合が `invalid` になる。
+
+**判断。**
+- **ノードに移さない。** 振り分けと適用直前の判定が Prood のトランザクションから外れ、保留記録（`condition`）と原子的な再確認が失われる。
+- **Prood が純粋 API に置き換えることも、今は行わない。** 語彙は3項目でテンプレートから選ぶだけであり、置き換えても利用者に見える改善がない。一方で、null の扱いの違いを回帰データで固定する作業が要る。
+- **見直す時期。** Prood が利用者定義の条件（任意の field・演算子）を加える時点で再検討する。そのときは、企画書のとおり、旧条件の意味を回帰データで固定してから移す。自動変換はしない。上の守りの書き方が、その回帰データの出発点になる。
+
+## 上限の既定値（R1b-04 で確定）
+
+結論：**R1a の既定値をそのまま据え置く**（[R1a 計画の表](rules-r1a-plan.md)）。
+
+| 利用者 | 条件の総数 | 入力の field 数 | 定義のサイズ | 入力の値 |
+| --- | --- | --- | --- | --- |
+| I1a の期限変更ルール（企画書 6.3） | 2（`all` と葉1つ） | 1（`delayDays`） | 約 0.6 KB | 整数1つ |
+| Prood の「もし」を strict/1 で書いた場合 | 最大で約 7（`all` と、変更・`from`・`to` とその守り・担当者の葉） | 最大で約 5 | 約 0.6 KB | ID 文字列（数十文字）と真偽値 |
+| 既定の上限 | 256 | 128 | 64 KiB | 文字列 4,096 文字、入力 64 KiB |
+
+- 実際の利用は上限より2桁ほど小さい。上限を下げても、守れるものはほとんど増えない。最悪の 256 条件でも評価は 1 回 0.2 ms 程度（R1a-04）で、時間の面でも余裕がある。
+- 入力の上限 64 KiB は、Draflow が受け付ける業務配送の提案の上限（`apps/server/src/business.ts` の 65,536 バイト）と同じである。配送された提案をそのまま入力にしても、上限の違いで落ちることはない。
+- 小さくしたいホストは、`createRuleEvaluateNode({ limits })` で下げられる。上限は Workflow の作成者や Rule の定義からは変えられない。
+- 利用者定義の条件や決定表（R2）が入り、実データが変わった時点で見直す。
 
 ## 検証コマンド
 

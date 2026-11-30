@@ -6,7 +6,7 @@
 
 ## 背景
 
-企画書 v0.3 は、申請の経路選択や状態遷移の guard に使う条件判定を、Workflow とは別に使える部品として求めている。最初の利用者は Prood（R1b の Workflow ノード、Phase 8.4 の「もし」）で、Nobita のフォームや State 判定（S1a）も同じ評価器を使う予定である。
+企画書 v0.3 は、申請の経路選択や状態遷移の guard に使う条件判定を、Workflow とは別に使える部品として求めている。最初の利用者は Prood との I1a（R1b の Workflow ノードによる期限変更の経路選択）で、Nobita のフォームや State 判定（S1a）も同じ評価器を使う予定である。当初は Phase 8.4 の「もし」も候補だったが、R1b-04 で移さないと判断した（[R1b 計画](../rules-r1b-plan.md#phase-84-への適用可否r1b-04-で確定)）。
 
 既存の `ExpressionEngine` と If/Filter ノードは、この用途にそのまま使えない。
 
@@ -91,7 +91,7 @@ const RULES_BUILD: string; // 監査用の build 情報。判断結果の同値�
 
 - **バイト数の数え方。** compact JSON（`JSON.stringify` が書く形）の UTF-8 バイト数で、エスケープも含める。`TextEncoder` を使わずに自前で数える。
 - **走査の打ち切り。** 定義の JSON の入れ子は `2 × maxDepth + 8` まで読む。サイズも走査しながら数え、超えた時点で止める。こうすることで、悪意のある文書でも時間とメモリは上限に比例する範囲に収まる。
-- **初期値は仮の値。** R1b で Prood の実データ量を見て見直す。
+- **初期値は据え置く。** R1b-04 で Prood の実データ量を見て、既定値を変えないことにした（[R1b 計画](../rules-r1b-plan.md#上限の既定値r1b-04-で確定)）。
 
 ### 6. issue、trace、evidence
 
