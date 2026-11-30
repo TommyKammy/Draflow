@@ -11,7 +11,8 @@
  * 3. `npm install` the tarballs offline into an empty project, then:
  *    - type-check and bundle the embedding guide's custom element and vanilla
  *      snippets from that project, with no aliases or source conditions;
- *    - run a headless Manual → Set → If workflow in Node.
+ *    - run a headless Manual → Set → If workflow in Node;
+ *    - import @draflow/rule-node and confirm the standard node set leaves it out.
  * 4. Install @draflow/rules alone into a second empty project, type-check a host
  *    against it with only the ES2022 library (no DOM or Node types), evaluate the
  *    proposal's due-date rule from Node, and bundle that host for browsers from
@@ -26,7 +27,7 @@ import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules'];
+const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node'];
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
@@ -91,6 +92,7 @@ import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWork
 import { ifNode, manualTriggerNode, setNode, standardNodes } from '@draflow/nodes';
 import { MemoryRuntime } from '@draflow/runtime';
 import { MemoryWorkflowStore } from '@draflow/storage';
+import { RULE_EVALUATE_NODE_TYPE } from '@draflow/rule-node';
 
 const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
 const workflow = createWorkflow({
@@ -114,6 +116,9 @@ const store = new MemoryWorkflowStore();
 await store.save(workflow);
 if ((await store.load('packed'))?.nodes.length !== 3) throw new Error('MemoryWorkflowStore did not round-trip');
 if (typeof MemoryRuntime !== 'function' || standardNodes.length === 0) throw new Error('Missing runtime exports');
+// The Rule Evaluate node is opt-in: hosts register it themselves.
+if (RULE_EVALUATE_NODE_TYPE !== 'draflow.ruleEvaluate' || new NodeRegistry().registerAll(standardNodes).has(RULE_EVALUATE_NODE_TYPE))
+  throw new Error('@draflow/rule-node must be installable and outside the standard node set');
 console.log('headless: Manual → Set → If routed 1 item to True');
 `);
   writeFileSync(join(host, 'tsconfig.json'), JSON.stringify({

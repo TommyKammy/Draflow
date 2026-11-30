@@ -11,6 +11,7 @@
 - [Draflow architecture proposal](./design/draflow-design.md) — packages, APIs, schema, engine, UI, roadmap
 - [Implementation status](./implementation.md) — what exists today, tests, size, next steps
 - [Rules R1a plan](./rules-r1a-plan.md) — `@draflow/rules` semantics, limits, issues, measurements
+- [Rules R1b plan](./rules-r1b-plan.md) — optional Rule Evaluate node, fixed references, Phase 8.4 fit
 
 ## Decisions
 
