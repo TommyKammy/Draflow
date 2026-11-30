@@ -12,8 +12,10 @@
  *    - type-check and bundle the embedding guide's custom element and vanilla
  *      snippets from that project, with no aliases or source conditions;
  *    - run a headless Manual → Set → If workflow in Node.
- * 4. Install @draflow/rules alone into a second empty project, use it from Node,
- *    and bundle it for browsers from its dist files only.
+ * 4. Install @draflow/rules alone into a second empty project, type-check a host
+ *    against it with only the ES2022 library (no DOM or Node types), evaluate the
+ *    proposal's due-date rule from Node, and bundle that host for browsers from
+ *    the installed dist files only.
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -160,11 +162,44 @@ console.log('headless: Manual → Set → If routed 1 item to True');
   if (installedPackages.join() !== '@draflow' || installedScoped.join() !== 'rules') {
     problems.push(`@draflow/rules installed more than itself: ${[...installedPackages, ...installedScoped.map((name) => '@draflow/' + name)].join(', ')}`);
   }
-  writeFileSync(join(rulesHost, 'rules.mjs'), `
-import { RULE_SCHEMA, SEMANTICS_STRICT_1 } from '@draflow/rules';
-if (RULE_SCHEMA !== 'draflow.rule' || SEMANTICS_STRICT_1 !== 'strict/1') throw new Error('Unexpected @draflow/rules exports');
-console.log('rules: @draflow/rules runs alone in Node');
+  writeFileSync(join(rulesHost, 'rules.mjs'), `// @ts-check
+import { evaluateRule, RULES_BUILD, validateRuleDefinition } from '@draflow/rules';
+
+/** The due-date change rule from the extension proposal (6.3). @type {import('@draflow/rules').ResolvedRuleDefinition} */
+const resolved = {
+  definition: {
+    schema: 'draflow.rule', schemaVersion: 1, id: 'due-change.long-delay-route', revision: 1, semanticsVersion: 'strict/1',
+    inputSchema: { id: 'due-change.approval-facts', revision: 1, fields: { delayDays: { type: 'number', integer: true, required: true, nullable: false } } },
+    outputSchema: { id: 'due-change.approval-route', revision: 1, type: 'object', fields: { approvalRoute: { type: 'string', required: true, nullable: false } } },
+    when: { all: [{ field: 'delayDays', op: 'gte', value: 14 }] },
+    then: { approvalRoute: 'projectAdmin' },
+  },
+  contentDigest: 'sha256:package-check',
+  dependencies: [],
+};
+if (!validateRuleDefinition(resolved).ok) throw new Error('The proposal rule did not validate');
+const long = evaluateRule(resolved, { delayDays: 14 });
+if (long.status !== 'matched' || JSON.stringify(long.output) !== '{"approvalRoute":"projectAdmin"}') throw new Error('Expected a match with its route');
+const short = evaluateRule(resolved, { delayDays: 3 }, { trace: 'none' });
+if (short.status !== 'notMatched' || 'output' in short || 'trace' in short) throw new Error('Expected no match, no output and no trace');
+const wrong = evaluateRule(resolved, { delayDays: '14' });
+if (wrong.status !== 'invalid' || wrong.issues[0]?.reason !== 'type_mismatch') throw new Error('Expected invalid input');
+console.log('rules: @draflow/rules ' + RULES_BUILD + ' evaluates alone in Node (matched, notMatched, invalid)');
 `);
+  // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
+  writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');
+  writeFileSync(join(rulesHost, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022', lib: ['ES2022'], module: 'NodeNext', moduleResolution: 'NodeNext',
+      strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
+    },
+    files: ['rules.mjs', 'console.d.ts'],
+  }, null, 2));
+  try {
+    run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], rulesHost);
+  } catch (error) {
+    problems.push('type-check of the rules host against the installed @draflow/rules failed:\n' + (error.stdout || error.message));
+  }
   console.log(run('node', ['rules.mjs'], rulesHost).trim());
   const rulesInstalled = join(rulesHost, 'node_modules', '@draflow', 'rules', 'dist') + sep;
   const rulesBundle = await build({

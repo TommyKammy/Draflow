@@ -116,7 +116,7 @@ export type DecisionIssue = {
 | R1a-01 | 型と定義の検証、構造の上限 | `src/types.ts`、`src/definition.ts`、`src/schema.ts`、`src/issues.ts`、`src/collector.ts`、`src/limits.ts`、`src/plain.ts` | R-01：全分岐の事前検証、未知の version・演算子・field、型の不一致、空グループ、null 定数、`integer` 違反、`dependencies` が空でない、を path 付きで拒否する。getter を実行せずに plain data を確認し、深さ・条件数・`in`・文字列・field 数の上限を境界値で試験する |
 | R1a-02 | 入力の検証と厳密な評価 | `src/input.ts`、`src/evaluate.ts` | R-02、R-04：missing と null の仕様、型の不一致、数値・文字列・集合、短絡、`skipped`、invalid と未一致の分離、入力を変更しない |
 | R1a-03 | 定数出力・trace・バイト数の上限 | `src/output.ts`、`src/trace.ts`、`src/limits.ts`、`src/utf8.ts` | R-03、R-05、R-11、R-12：false/0/空文字/null の出力と `then` 省略の区別、既定 trace に値がない、各上限の境界値（上限ちょうどは受理、+1 で拒否）、危険なキー |
-| R1a-04 | 公開 entry・配布物・同値性・計測 | `src/index.ts`、`packages/rules/test/fixtures/*.json`、`apps/demo/test/rules-equivalence.spec.ts`、`apps/demo/bench/rules.mjs`、`package.json`（`bench:rules`） | R-08、P-02：tarball だけで Node から評価できる。同じ fixture を Node（vitest）と Chromium（Playwright）で評価し結果が一致する。サイズ予算と評価時間を記録する |
+| R1a-04 | 公開 entry・配布物・同値性・計測 | `src/index.ts`、`packages/rules/test/fixtures/*.json`、`apps/demo/test/rules-equivalence.spec.mjs`、`apps/demo/bench/rules.mjs`、`package.json`（`bench:rules`） | R-08、P-02：tarball だけで Node から評価できる。同じ fixture を Node（vitest）と Chromium（Playwright）で評価し結果が一致する。サイズ予算と評価時間を記録する |
 
 ### 各 Issue の補足
 
@@ -132,7 +132,29 @@ export type DecisionIssue = {
   - 定義のサイズは plain data の検査と同じ走査で数え、上限を超えた時点で走査を止める（`too_large`、path は `""`）。巨大なオブジェクト・配列は、キーを読む前に括弧とカンマの分で超過を検出する。出力のサイズは `then` 部分木に同じ検査を `maxOutputBytes` で適用する（path `/then`）。入力のサイズは検査を通った値とすべてのキーで数える。入力のキーにも `maxStringLength` を適用する。
   - `conditionsWithValues` の trace は、評価した葉が読んだ入力値だけを `value` に入れる。欠落した field と `skipped` の葉には入れない。定数は繰り返さない（`path` で固定された定義から引ける）。`maxTraceStringLength`（既定 256）を超える文字列はサロゲートペアを分割せずに切り、`truncated: true` を付ける。trace 全体の大きさは条件数とこの長さで抑えられるので、別の上限は設けない。
   - 出力は `matched` のときだけ、`then` の複製（JSON の値として再帰的に複製）を返す。`notMatched` と `invalid` には `output` キー自体がない。
-- **R1a-04**　サイズ予算は暫定で「バンドル・minify 後 8 KB gzip 以下」とし、計測値 +20% に締め直して `size-report.mjs` に固定する。評価時間は、条件数 16 と 256 の定義で p50/p95/p99 を、trace の有無に分けて記録する。収容件数や応答時間の保証値は、この計測を元に後で決める。
+- **R1a-04**　サイズ予算は暫定で「バンドル・minify 後 8 KB gzip 以下」とし、計測値 +20% に締め直して `size-report.mjs` に固定する。評価時間は、条件数 16 と 256 の定義で p50/p95/p99 を、trace の有無に分けて記録する。収容件数や応答時間の保証値は、この計測を元に後で決める。結果は次節「R1a-04 の計測」に記す。
+  - 同値性の spec は Node の API（`node:fs`）と esbuild を使うため、既存の Node 連携 spec に合わせて `.mjs` にした。Node と Chromium の両方で `packages/rules/dist` を評価し、結果の JSON 文字列が全 fixture で一致すること、さらに fixture の `expected` と `absent` にも合うことを確認する。
+  - `package:check` の rules 単体ホストは、企画書 6.3 の期限変更ルールを tarball から評価する（matched・notMatched・invalid）。型検査は lib を ES2022 だけにし、DOM と Node の型なしで公開型が成り立つことを確かめる。
+
+## R1a-04 の計測
+
+計測環境：Apple Silicon の開発機、Node 22、`pnpm build` 後に `pnpm bench:rules`。全条件が true になる定義を `all` のグループだけで組み、短絡で飛ばす条件を作らない（trace の全件が `true` であることを bench で確かめる）。1 回の呼び出しごとに定義と入力の全検証を含めて計る。値は 1 回あたりのミリ秒。
+
+| 条件数（定義の大きさ） | trace | p50 | p95 | p99 |
+| --- | --- | --- | --- | --- |
+| 16（1.2 KB） | none | 0.020 | 0.026 | 0.072 |
+| 16 | conditions | 0.019 | 0.026 | 0.065 |
+| 16 | conditionsWithValues | 0.021 | 0.026 | 0.058 |
+| 16 | 定義の検証のみ | 0.019 | 0.023 | 0.054 |
+| 256（10.4 KB） | none | 0.191 | 0.263 | 0.339 |
+| 256 | conditions | 0.193 | 0.266 | 0.351 |
+| 256 | conditionsWithValues | 0.198 | 0.269 | 0.352 |
+| 256 | 定義の検証のみ | 0.183 | 0.247 | 0.326 |
+
+- 時間のほとんど（約 95%）は毎回の定義の検証で、条件の評価と trace の作成は合わせても 0.01 ms 程度である。trace の種類による差は誤差の範囲だった。
+- **`compileRule` は R1a では追加しない。** 256 条件でも 1 回 0.2 ms 程度で、R1b の Workflow ノードや Prood の条件判定の想定件数では問題にならない。同じ定義を大量の入力に繰り返し適用するホストが現れたら、検証済みの定義を保持する `compileRule` で 1 回あたり 0.01 ms 程度まで下げられる。その時点で API を追加する。
+- サイズ：`@draflow/rules` だけを minify してバンドルすると 5.25 KB gzip。予算を計測値 +20% の **6.3 KB** に締め直し、`pnpm size` で検査する。既存の element（49.8 KB）と demo（81.1 KB）の値は変わっていない（P-02）。
+- CI の test ジョブで `pnpm bench:rules` を実行する。時間の上限は設けず、結果の正しさだけを確認する。
 
 ## v0.3 受入ケースとの対応
 
@@ -165,7 +187,7 @@ pnpm package:check
 R1a-04 では追加で次を実行する。
 
 ```bash
-pnpm test:browser apps/demo/test/rules-equivalence.spec.ts
+pnpm test:browser apps/demo/test/rules-equivalence.spec.mjs
 pnpm bench:rules
 ```
 

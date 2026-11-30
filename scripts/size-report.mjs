@@ -57,11 +57,23 @@ const elementBundle = await build({
   target: 'es2022',
   external: ['@draflow/core'],
 });
+// Rules alone, as a host that only evaluates conditions would ship it. The budget is the
+// R1a-04 measurement (5.25 KB) plus 20%; see docs/rules-r1a-plan.md.
+const rulesBundle = await build({
+  entryPoints: [join(root, 'packages/rules/dist/index.js')],
+  bundle: true,
+  write: false,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'browser',
+});
 const demoFiles = walk(join(root, 'apps/demo/dist/assets'));
 if (demoFiles.length === 0) throw new Error('Build the demo before measuring its bundle');
 const demoGzip = demoFiles.reduce((sum, path) => sum + gzipSync(readFileSync(path)).length, 0);
 for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
+  ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
   ['demo (shipped JS)', demoGzip, 250],
 ]) {
   console.log(`${name}: ${format(bytes)} gzip (budget ${budget} KB)`);
