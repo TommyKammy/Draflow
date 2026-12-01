@@ -296,6 +296,34 @@ export const businessCases: readonly ConformanceCase[] = [
     },
   }),
   business({
+    id: 'business.cancel-faults',
+    covers: ['H-A05', 'H-A09'],
+    title: 'a withdrawal whose response is lost is saved whole, with the overdue request it expired, and a resend replays it',
+    needs: ['faults'],
+    async run(host) {
+      const { scene, operationId, requestId, createdAt } = await pendingRequest(host);
+      await host.clock.advance(createdAt + scene.approvalMs - host.clock.now());
+      const withdraw = {
+        tenantId: scene.tenantId,
+        actor: scene.requester,
+        commandId: 'withdraw',
+        operationId,
+        reason: 'withdrawn' as const,
+      };
+      host.faults!.arm('afterCommit');
+      await assert.rejects(host.cancelOperation(withdraw));
+      assert.deepEqual(
+        await host.commandResult({ tenantId: scene.tenantId, actor: scene.requester, commandType: 'cancel', commandId: 'withdraw' }),
+        { status: 'canceled', replayed: true },
+      );
+      assert.deepEqual(await host.cancelOperation(withdraw), { status: 'canceled', replayed: true });
+      const decisions = await host.decisionEvents(scene.tenantId);
+      assert.deepEqual(decisions.map((event) => [event.decision.requestId, event.decision.result]), [[requestId, 'expired']]);
+      const events = await host.businessEvents(scene.tenantId);
+      assert.deepEqual(events.map((event) => [event.operationId, event.causationId]), [[operationId, 'withdraw']]);
+    },
+  }),
+  business({
     id: 'business.authorization',
     covers: ['8.3', 'X-02'],
     title: 'another tenant and a revoked user are refused, and a revoked user cannot fetch a stored result',

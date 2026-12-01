@@ -140,6 +140,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
   };
   const taskFor = (t: Tenant, operationId: string) =>
     [...t.tasks.values()].find((task) => task.operationId === operationId && task.approvalStepId === APPROVAL_STEP);
+  /** Expires an overdue task. Only for a call whose sole write this is. */
   const expireIfDue = (t: Tenant, task: Task) => {
     if (task.state === 'pending' && now >= task.dueAt) commit(() => decide(t, task, 'expired', []));
   };
@@ -433,12 +434,18 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       if (operation.state === 'canceled')
         return commit(() => remember(t, key, fingerprint, { status: 'canceled' as const, replayed: true }));
       const task = taskFor(t, operation.operationId);
-      if (task) expireIfDue(t, task);
-      if (command.reason !== 'withdrawn' && task?.state !== command.reason)
-        return commit(() =>
-          remember(t, key, fingerprint, { status: 'rejected' as const, reason: 'receipt_mismatch' as const }),
-        );
+      // An overdue request expires in the same commit as whatever this command saves.
+      const overdue = task?.state === 'pending' && now >= task.dueAt;
+      const expire = () => {
+        if (overdue) decide(t, task!, 'expired', []);
+      };
+      if (command.reason !== 'withdrawn' && (overdue ? 'expired' : task?.state) !== command.reason)
+        return commit(() => {
+          expire();
+          return remember(t, key, fingerprint, { status: 'rejected' as const, reason: 'receipt_mismatch' as const });
+        });
       return commit(() => {
+        expire();
         operation.state = 'canceled';
         // Withdrawing ends the pending request too; its decision event tells Draflow.
         if (task?.state === 'pending') decide(t, task, 'canceled', []);
