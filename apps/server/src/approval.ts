@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS approval_bindings(
   PRIMARY KEY(operationId, approvalStepId, occurrence));
 CREATE INDEX IF NOT EXISTS approvalBindingRun ON approval_bindings(runId);`;
 
+/** Most due approval queries one sweep reads and sends. */
+export const APPROVAL_QUERY_BATCH = 100;
+
 /**
  * The idempotency key of an approval request. It is fixed by the organization and the
  * request's identity, never by a retry attempt or run ID, so every attempt to create

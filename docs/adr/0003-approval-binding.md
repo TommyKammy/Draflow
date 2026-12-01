@@ -139,10 +139,22 @@ SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 
   - 終端なら、決定イベントと同じ扱いで再開する。
   - pending なら次の `queryAt` を置く。
   - Draflow の時計だけで分岐に進むことはない。期限の判定はホストが行い、`expired` の決定で届く。
+  - H1a-04 では次のように扱う。
+    - 照会の間隔は `approvalQueryMs` で、既定は1日とする。決定は普通はイベントで届き、照会は届かなかった決定を回収するだけだからである。
+    - 終端の答えは、`query:<申請 ID>` をイベント ID として、決定イベントと同じ照合を通す。
+    - 照会した binding と違う申請の答えは使わず、`approval:query-mismatch` を run の transition に残す。
+    - `unknown` の答えは `approval:query-unknown` を残し、次の照会を置く。
+    - 照会が例外になった場合は、間隔を空けて送り直す。
 - **取消。** run または親 run の取消では、`cancelState: requested` を保存してから `approvals.cancel(requestId, key)` を呼ぶ。
   - ホストが既に終端なら、その決定を記録する。
   - いずれの場合も run は取消として終わり、承認の分岐には進まない。
   - 結果が不明なら、巡回が同じキーで再送する。
+  - H1a-04 では次のように扱う。
+    - 取消 intent は `cancelTree` と同じトランザクションで保存する。親 run の取消も、呼び出しの木を辿って子の承認 wait に届く。
+    - 取消のキーは作成のキーから決まる（`sha256(JSON.stringify(['cancel', key]))`）。
+    - 作成を送っていない、またはホストが拒否した要求は、ホストに申請がないので、呼び出さずに確定する。
+    - 作成の結果が不明な要求は、同じキーで作成を送り直して申請 ID を得てから取り消す。
+    - 確定すると、run の transition に `approval:cancel-confirmed`、または `approval:cancel-terminal:<result>` を残す。
 - **巡回。** 次のものを回収する。
   - 未送信・結果不明の作成要求
   - 届かない決定
@@ -150,6 +162,7 @@ SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 
   - 照会期限の到来
 
   業務専用ホストでも動かす。ほかのスケジュール（Webhook の時刻起動など）は、今までどおり業務専用ホストでは動かさない。
+  H1a-04 では、巡回は承認専用のタイマー（最長1時間ごとに張り直す）で動く。次の機会にも動く：wait の保存後、取消の後、起動時、共有台帳の巡回。
 
 ### 8. 承認の分岐に進めない経路
 
@@ -199,5 +212,5 @@ interface ApprovalPort {
 - **得られること。** 承認の正当性はホストの中で完結する。Draflow は、ホストが確定した決定にだけ従って分岐する。トークン、タイマー、運用者の操作から承認の分岐に進む経路はない。
 - **core の変更。** `SuspensionRequest` の型の追加と、`NodeType.pinnable` の2つである。どちらも、宣言しないノードと保存済みの checkpoint の意味を変えない。
 - **既存例への影響。** `examples/approval.json` のトークン方式は残り、H-A12 の回帰試験で同じ結果を確かめる。
-- **巡回の追加。** 業務専用ホストに、承認に限った巡回が加わる。照会期限の既定値は H1a-04 で決める。
+- **巡回の追加。** 業務専用ホストに、承認に限った巡回が加わる。照会の間隔の既定は1日とした（H1a-04）。
 - **Prood との調整。** Prood の申請 API とイベントの形が決まるまで、テスト用ホストの形で進める。port の契約が変われば、adapter で吸収する。

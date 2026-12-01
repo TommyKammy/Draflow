@@ -4,8 +4,8 @@ import { type SharedOptions, OwnershipLost } from './postgres.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { isPlainObject, parseWorkflow, type ExecutionEngineOptions, type JsonObject, type Workflow } from '@draflow/core';
-import { isApprovalId, parseApprovalDecision, type ApprovalPort } from '@draflow/human-task';
-import type { ApprovalDecisionOutcome } from './approval.js';
+import { isApprovalId, parseApprovalDecision, type ApprovalDecision, type ApprovalPort } from '@draflow/human-task';
+import { APPROVAL_QUERY_BATCH, type ApprovalDecisionOutcome } from './approval.js';
 import { MemoryRuntime, type PublishedWorkflow, type TriggerEvent } from '@draflow/runtime';
 import type { ExecutionSummary } from '@draflow/storage';
 import {
@@ -56,7 +56,8 @@ interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
   approvals?: ApprovalPort;
   /**
    * How long after an approval wait starts the host queries its request, in
-   * milliseconds. Workflows cannot change it. H1a-04 settles the default.
+   * milliseconds, and again after each pending answer. Workflows cannot change it.
+   * Default: one day (H1a-04).
    */
   approvalQueryMs?: number;
   businessOnly?: boolean;
@@ -84,12 +85,18 @@ interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
 
 export class WebhookGone extends Error {}
 
-/** Provisional until H1a-04, which adds the query itself. */
+/**
+ * How long after an approval wait starts, and after each pending answer, the host queries
+ * the request (H1a-04). Decisions normally arrive as events; the query only recovers one
+ * that never did, so a day is enough.
+ */
 const DEFAULT_APPROVAL_QUERY_MS = 86_400_000;
-/** Longest wait for one `ApprovalPort.create` call before its outcome counts as unknown. */
-const APPROVAL_CREATE_TIMEOUT_MS = 30_000;
-/** Longest pause between attempts to send the same create request. */
+/** Longest wait for one approval port call before its outcome counts as unknown. */
+const APPROVAL_CALL_TIMEOUT_MS = 30_000;
+/** Longest pause between attempts of the same approval port call. */
 const MAX_APPROVAL_RETRY_MS = 60_000;
+/** Longest timer the approval sweep arms; it re-arms after that. */
+const MAX_APPROVAL_SWEEP_DELAY_MS = 3_600_000;
 /** Longest refusal reason kept in a run's error. */
 const MAX_APPROVAL_REASON_LENGTH = 500;
 
@@ -121,6 +128,15 @@ function own(value: object, key: string): unknown {
   return descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
 }
 
+/** Reads the seven decision fields of `value`, ignoring anything else, and checks them. */
+function readDecision(value: unknown) {
+  if (!isPlainObject(value)) return { ok: false as const, reason: 'Expected a decision object' };
+  const picked = Object.fromEntries(
+    DECISION_FIELDS.filter((key) => Object.hasOwn(value, key)).map((key) => [key, own(value, key)]),
+  );
+  return parseApprovalDecision(picked);
+}
+
 /**
  * Reads only the fields Draflow uses from a decision event. Anything else the host put in
  * it, such as answers or approver details, is never read (H-A11).
@@ -133,12 +149,34 @@ function readDecisionEvent(event: unknown) {
   if (typeof organization !== 'string' || organization === '') throw new TypeError('Expected an organization');
   if (!isApprovalId(eventId)) throw new TypeError('Expected an event ID of at most 256 characters');
   if (!isPlainObject(decision)) throw new TypeError('Expected a decision object');
-  const picked = Object.fromEntries(
-    DECISION_FIELDS.filter((key) => Object.hasOwn(decision, key)).map((key) => [key, own(decision, key)]),
-  );
-  const parsed = parseApprovalDecision(picked);
+  const parsed = readDecision(decision);
   if (!parsed.ok) throw new TypeError(`Invalid approval decision: ${parsed.reason}`);
   return { organization, eventId, decision: parsed.decision };
+}
+
+/** A query answer the host's port returned, or undefined when it is unreadable. */
+function approvalQueryOutcome(
+  value: unknown,
+): { status: 'pending' | 'unknown' } | { status: 'terminal'; decision: ApprovalDecision } | undefined {
+  if (!isPlainObject(value)) return undefined;
+  if (value.status === 'pending' || value.status === 'unknown') return { status: value.status };
+  if (value.status !== 'terminal') return undefined;
+  const parsed = readDecision(value.decision);
+  return parsed.ok ? { status: 'terminal' as const, decision: parsed.decision } : undefined;
+}
+
+/** A cancel answer the host's port returned, or undefined when it is unreadable. */
+function approvalCancelOutcome(value: unknown) {
+  if (!isPlainObject(value)) return undefined;
+  if (value.status === 'canceled') return { status: 'canceled' as const };
+  if (value.status !== 'alreadyTerminal') return undefined;
+  const parsed = readDecision(value.decision);
+  return parsed.ok ? { status: 'alreadyTerminal' as const, decision: parsed.decision } : undefined;
+}
+
+/** The idempotency key of a request's cancel: fixed by its create key, distinct from it. */
+function approvalCancelKey(key: string) {
+  return createHash('sha256').update(JSON.stringify(['cancel', key])).digest('hex');
 }
 
 /** Checks what the host's port returned. Anything else counts as an unknown outcome. */
@@ -283,7 +321,7 @@ export class NodeHost {
               }
               if (!this.#stopping) this.#wake();
               // Another worker may have stopped between saving a binding and sending it.
-              if (!this.#stopping) this.#sendApprovals();
+              if (!this.#stopping) this.#sweepApprovals();
             }
             if (!this.#stopping && this.#schedules()) this.#tickSchedules();
           } catch (error) {
@@ -300,7 +338,7 @@ export class NodeHost {
       this.#armSchedules();
       this.#wake();
       // Bindings saved before a stop may still need their create request (ADR 0003 §5).
-      this.#sendApprovals();
+      this.#sweepApprovals();
     } catch (error) {
       this.#ledger.close();
       throw error;
@@ -378,6 +416,8 @@ export class NodeHost {
     const ids = this.#ledger.cancelTree(runId);
     const abort = () => {
       for (const id of ids) this.#active.get(id)?.abort();
+      // A canceled approval wait's request is canceled at the host too (ADR 0003 §7).
+      this.#sweepApprovals();
     };
     if (this.#operatorEffects) this.#operatorEffects.commit.push(abort);
     else abort();
@@ -1060,7 +1100,7 @@ export class NodeHost {
     );
     if (result.status === 'waiting') {
       this.#armSchedules();
-      this.#sendApprovals();
+      this.#sweepApprovals();
       return;
     }
     const tasks = executionTasks(result.runData);
@@ -1084,13 +1124,19 @@ export class NodeHost {
   }
 
   /**
-   * Sends the approval create requests that are unsent, or sent with no known outcome,
-   * after their binding was saved (ADR 0003 §5). Every attempt for a request sends the
-   * same idempotency key, so the host returns the request it already created. A thrown
-   * error or an unreadable answer is an unknown outcome and is retried with backoff; a
-   * refusal is final. Runs one pass at a time, outside any run's worker lease.
+   * The approval sweep (ADR 0003 §5, §7). It runs after a wait is saved, after a cancel,
+   * at startup, on every shared-ledger poll and on its own timer, which business-only
+   * hosts arm too. One pass:
+   * 1. sends create requests that are unsent, or sent with no known outcome;
+   * 2. takes cancel intents to the host: a create never sent or refused needs nothing,
+   *    one with an unknown outcome is sent again with the same key to learn its request;
+   * 3. queries requests whose query time has come. A terminal answer is matched like a
+   *    decision event; a pending one waits one more query interval.
+   * Every call for a request sends the same key. A thrown error or an unreadable answer
+   * is an unknown outcome and is retried with backoff. Runs one pass at a time, outside
+   * any run's worker lease.
    */
-  #sendApprovals() {
+  #sweepApprovals() {
     const port = this.options.approvals;
     if (!port || this.#stopping || this.#fault || !this.#executes()) return;
     if (this.#approvalPass) {
@@ -1100,7 +1146,7 @@ export class NodeHost {
     const pass = async () => {
       do {
         this.#approvalAgain = false;
-        await this.#sendApprovalBatch(port);
+        await this.#sweepApprovalBatch(port);
       } while (this.#approvalAgain && !this.#stopping && !this.#fault);
     };
     const shared = this.#ledger.shared;
@@ -1111,37 +1157,119 @@ export class NodeHost {
       });
   }
 
-  async #sendApprovalBatch(port: ApprovalPort) {
-    const pending = this.#ledger.pendingApprovalCreates();
-    const live = new Set(pending.map((p) => p.key));
-    for (const key of this.#approvalRetry.keys()) if (!live.has(key)) this.#approvalRetry.delete(key);
+  async #sweepApprovalBatch(port: ApprovalPort) {
+    const now = () => this.#scheduleClock.now();
+    const halted = () => this.#stopping || this.#fault !== undefined;
+    const live = new Set<string>();
     let next = Infinity;
-    for (const { key, request } of pending) {
-      if (this.#stopping || this.#fault) return;
-      const retry = this.#approvalRetry.get(key);
-      if (retry && retry.at > this.#scheduleClock.now()) {
+    let calls = 0;
+    /** Calls the port unless a backoff holds it; an unknown outcome starts or extends one. */
+    const attempt = async <T>(
+      retryKey: string,
+      call: (signal: AbortSignal) => Promise<unknown>,
+      read: (value: unknown) => T | undefined,
+    ): Promise<T | undefined> => {
+      live.add(retryKey);
+      const retry = this.#approvalRetry.get(retryKey);
+      if (retry && retry.at > now()) {
         next = Math.min(next, retry.at);
-        continue;
+        return undefined;
       }
-      this.#ledger.markApprovalSent(key);
-      let outcome: ApprovalCreateOutcome | undefined;
+      let result: T | undefined;
+      calls += 1;
       try {
-        const signal = AbortSignal.any([this.#approvalStop.signal, AbortSignal.timeout(APPROVAL_CREATE_TIMEOUT_MS)]);
-        outcome = approvalCreateOutcome(await port.create({ ...request }, key, signal));
+        result = read(await call(AbortSignal.any([this.#approvalStop.signal, AbortSignal.timeout(APPROVAL_CALL_TIMEOUT_MS)])));
       } catch {
-        outcome = undefined;
+        result = undefined;
       }
-      if (this.#stopping || this.#fault) return;
-      if (outcome === undefined) {
+      if (result === undefined) {
         const attempts = (retry?.attempts ?? 0) + 1;
-        const at = this.#scheduleClock.now() + Math.min(MAX_APPROVAL_RETRY_MS, 1000 * 2 ** (attempts - 1));
-        this.#approvalRetry.set(key, { attempts, at });
+        const at = now() + Math.min(MAX_APPROVAL_RETRY_MS, 1000 * 2 ** (attempts - 1));
+        this.#approvalRetry.set(retryKey, { attempts, at });
         next = Math.min(next, at);
-        continue;
-      }
-      this.#approvalRetry.delete(key);
-      if (this.#ledger.settleApprovalCreate(key, request.runId, outcome)) this.#wake();
+      } else this.#approvalRetry.delete(retryKey);
+      return result;
+    };
+
+    for (const { key, request } of this.#ledger.pendingApprovalCreates()) {
+      if (halted()) return;
+      live.add('create:' + key);
+      // A cancel saved since the list was read wins: the create is not sent.
+      if (!this.#ledger.markApprovalSent(key)) continue;
+      const outcome = await attempt('create:' + key, (signal) => port.create({ ...request }, key, signal), approvalCreateOutcome);
+      if (halted()) return;
+      if (outcome && this.#ledger.settleApprovalCreate(key, request.runId, outcome)) this.#wake();
     }
+
+    for (const intent of this.#ledger.pendingApprovalCancels()) {
+      if (halted()) return;
+      const { key, runId } = intent;
+      let requestId = intent.requestId;
+      if (requestId === null) {
+        if (this.#ledger.confirmApprovalCancelLocally(key, runId, now())) continue;
+        const created = await attempt(
+          'create:' + key,
+          (signal) => port.create({ ...intent.request }, key, signal),
+          approvalCreateOutcome,
+        );
+        if (halted()) return;
+        if (!created) continue;
+        this.#ledger.settleApprovalCreate(key, runId, created);
+        if (!('requestId' in created)) {
+          this.#ledger.confirmApprovalCancelLocally(key, runId, now());
+          continue;
+        }
+        requestId = created.requestId;
+      }
+      const id = requestId;
+      const answer = await attempt(
+        'cancel:' + key,
+        (signal) => port.cancel(id, approvalCancelKey(key), signal),
+        approvalCancelOutcome,
+      );
+      if (halted()) return;
+      if (!answer) continue;
+      const matched = this.#ledger.settleApprovalCancel(key, runId, answer, now());
+      if (matched?.status === 'resumed' && !matched.duplicate) this.#wake();
+    }
+
+    const due = this.#ledger.dueApprovalQueries(now());
+    const callsBeforeQueries = calls;
+    for (const binding of due) {
+      if (halted()) return;
+      const { key, runId, requestId } = binding;
+      const answer = await attempt('query:' + key, (signal) => port.query(requestId, signal), approvalQueryOutcome);
+      if (halted()) return;
+      if (!answer) continue;
+      let note: string | undefined;
+      const { decision } = answer as { decision?: ApprovalDecision };
+      if (
+        decision &&
+        (decision.requestId !== requestId ||
+          decision.operationId !== binding.operationId ||
+          decision.approvalStepId !== binding.approvalStepId ||
+          decision.occurrence !== binding.occurrence)
+      ) {
+        // The host answered for another request: never hold it under someone else's binding.
+        note = 'approval:query-mismatch';
+      } else if (answer.status === 'terminal') {
+        const matched = this.#ledger.acceptApprovalDecision(this.organization!, 'query:' + requestId, answer.decision, now());
+        if (matched.status === 'resumed') {
+          if (!matched.duplicate) this.#wake();
+          continue;
+        }
+        if (matched.status !== 'ignored') continue;
+        note = 'approval:query-ignored:' + (matched.reason ?? 'unknown');
+      } else if (answer.status === 'unknown') note = 'approval:query-unknown';
+      this.#ledger.rescheduleApprovalQuery(key, runId, now(), note);
+    }
+    // More may be due beyond this batch. Start again only when this one made progress, so
+    // a batch held entirely by backoff waits for its timer instead of spinning.
+    if (due.length === APPROVAL_QUERY_BATCH && calls > callsBeforeQueries) this.#approvalAgain = true;
+
+    for (const key of this.#approvalRetry.keys()) if (!live.has(key)) this.#approvalRetry.delete(key);
+    const upcoming = this.#ledger.nextApprovalQuery();
+    if (upcoming !== undefined && upcoming > now()) next = Math.min(next, upcoming);
     this.#cancelApprovalRetry?.();
     this.#cancelApprovalRetry =
       next === Infinity
@@ -1149,9 +1277,9 @@ export class NodeHost {
         : this.#scheduleClock.arm(
             () => {
               this.#cancelApprovalRetry = undefined;
-              this.#sendApprovals();
+              this.#sweepApprovals();
             },
-            Math.max(0, next - this.#scheduleClock.now()),
+            Math.min(MAX_APPROVAL_SWEEP_DELAY_MS, Math.max(0, next - now())),
           );
   }
 
