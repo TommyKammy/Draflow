@@ -1676,10 +1676,12 @@ export class ExecutionLedger {
           queryAt,
         );
       }
+      // The token names the binding this wait is for. A run can attach to several bindings
+      // in turn (an error output may lead to another approval); only this one may resume it.
       this.#prepare('INSERT OR REPLACE INTO continuations VALUES(?,?,?,?,?,NULL)').run(
         state.runId,
         json,
-        '',
+        key,
         'host',
         queryAt,
       );
@@ -1755,13 +1757,19 @@ export class ExecutionLedger {
       const json = JSON.stringify(decision);
       const binding = this.#prepare(
         `SELECT b.runId,b.requestId,b.decision,r.state,c.mode,c.response FROM approval_bindings b
-        LEFT JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId
+        LEFT JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
         WHERE b.operationId=? AND b.approvalStepId=? AND b.occurrence=?`,
       ).get(decision.operationId, decision.approvalStepId, decision.occurrence);
+      // Another binding owns this request ID: the event names the wrong operation or step.
+      // Checked even when this binding exists, since its own request ID may not be known yet.
+      if (
+        this.#prepare(
+          `SELECT 1 FROM approval_bindings WHERE requestId=?
+          AND NOT (operationId=? AND approvalStepId=? AND occurrence=?)`,
+        ).get(decision.requestId, decision.operationId, decision.approvalStepId, decision.occurrence)
+      )
+        return record({ status: 'ignored', reason: 'request_mismatch' }, binding?.runId == null ? null : String(binding.runId), true);
       if (!binding) {
-        // Another binding owns this request ID: the event names the wrong operation or step.
-        if (this.#prepare('SELECT 1 FROM approval_bindings WHERE requestId=?').get(decision.requestId))
-          return record({ status: 'ignored', reason: 'request_mismatch' }, null, true);
         this.#prepare(
           `INSERT INTO approval_bindings(operationId,approvalStepId,occurrence,runId,idempotencyKey,requestId,
           createState,decision) VALUES(?,?,?,NULL,?,?,'confirmed',?)`,
@@ -1804,7 +1812,10 @@ export class ExecutionLedger {
   /** The approval binding attached to a run, if any. A run that takes over a request takes its binding. */
   approvalBinding(runId: string) {
     if (this.#approvalQueryMs === undefined) return undefined;
-    return this.#prepare('SELECT * FROM approval_bindings WHERE runId=?').get(runId);
+    return this.#prepare(
+      `SELECT b.* FROM approval_bindings b LEFT JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
+      WHERE b.runId=? ORDER BY c.runId IS NULL LIMIT 1`,
+    ).get(runId);
   }
 
   /**
@@ -1815,7 +1826,8 @@ export class ExecutionLedger {
     if (this.#approvalQueryMs === undefined) return [];
     return this.#prepare(
       `SELECT b.idempotencyKey,b.runId,b.operationId,b.approvalStepId,b.occurrence,b.policyId,b.policyRevision,
-      c.checkpoint FROM approval_bindings b JOIN continuations c ON c.runId=b.runId JOIN runs r ON r.runId=b.runId
+      c.checkpoint FROM approval_bindings b JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
+      JOIN runs r ON r.runId=b.runId
       WHERE b.createState IN ('unsent','sent') AND c.mode='host' AND c.response IS NULL AND r.state='waiting'
       ORDER BY b.queryAt`,
     )
@@ -1859,7 +1871,7 @@ export class ExecutionLedger {
     this.#transaction(() => {
       const row = this.#prepare(
         `SELECT b.requestId,b.createState,c.mode,c.response,r.state FROM approval_bindings b
-        JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId
+        JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
         WHERE b.idempotencyKey=? AND b.runId=?`,
       ).get(key, runId);
       if (!row || !['unsent', 'sent'].includes(String(row.createState))) return;

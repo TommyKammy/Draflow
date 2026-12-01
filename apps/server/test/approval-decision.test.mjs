@@ -318,3 +318,103 @@ test('a decision accepted just before a stop resumes the run once after the rest
   await settle();
   assert.deepEqual(await executed(host, id), ['expired']);
 });
+
+/** An approval node on `step`, for flows that wait on more than one step. */
+const approvalOn = (id, step, settings) => ({
+  id,
+  name: id,
+  type: 'draflow.approval',
+  typeVersion: 1,
+  parameters: { operationId: '={{ $json.operationId }}', approvalStepId: step, policyId: 'due-change', policyRevision: 3 },
+  ...(settings && { settings }),
+  position: { x: 200, y: 0 },
+});
+const link = (from, to, port = 'main', index = 0) => ({
+  id: `${from}-${port}-${index}-${to}`,
+  from: { node: from, port, index },
+  to: { node: to, port: 'main', index: 0 },
+});
+const triggerNode = { id: 'a', name: 'a', type: 'event', typeVersion: 1, parameters: {}, position: { x: 0, y: 0 } };
+
+test("a decision carrying another step's request ID never resumes a binding still waiting for its own", async (t) => {
+  const { open, organization } = setup(t);
+  // The manager step's request is created; the director step's create never answers.
+  const port = {
+    create: (request, _key, signal) =>
+      request.approvalStepId === 'manager'
+        ? Promise.resolve({ status: 'created', requestId: 'req-' + request.operationId })
+        : new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    query: async () => ({ status: 'pending' }),
+    cancel: async () => ({ status: 'canceled' }),
+  };
+  const host = open({ approvals: port });
+  host.activate('approval', host.publish(flow));
+  const director = { ...flow, id: 'director', nodes: [triggerNode, approvalOn('approve', 'director'), ...flow.nodes.slice(2)] };
+  host.activate('director', host.publish(director));
+  const operationId = 'op-' + randomUUID();
+  const manager = await waiting(host, operationId);
+  const second = host.accept('director', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => host.approvalBinding(second)?.createState === 'sent');
+  assert.equal(host.approvalBinding(second).requestId, null);
+
+  const stolen = decisionFor(operationId, { approvalStepId: 'director' }); // carries the manager's request ID
+  assert.deepEqual(host.acceptApprovalDecision(event(organization, stolen)), {
+    status: 'ignored',
+    reason: 'request_mismatch',
+  });
+  await settle();
+  assert.equal(host.receipt(second).state, 'waiting');
+  assert.equal(host.approvalBinding(second).requestId, null);
+  assert.equal(host.approvalBinding(second).decision, null);
+  assert.equal(host.receipt(manager).state, 'waiting');
+});
+
+test('a late decision for an earlier binding of the run never resumes its current approval wait', async (t) => {
+  const { open, organization } = setup(t);
+  const calls = [];
+  // The host refuses the manager request; the run goes on through the error output to the director step.
+  const port = {
+    async create(request) {
+      calls.push(request.approvalStepId);
+      return request.approvalStepId === 'manager'
+        ? { status: 'rejected', reason: 'no manager' }
+        : { status: 'created', requestId: 'req-director-' + request.operationId };
+    },
+    query: async () => ({ status: 'pending' }),
+    cancel: async () => ({ status: 'canceled' }),
+  };
+  const host = open({ approvals: port });
+  const operationId = 'op-' + randomUUID();
+  // The error output carries only the error, so the second step names its operation itself.
+  const second = approvalOn('second', 'director');
+  second.parameters = { ...second.parameters, operationId };
+  const chained = {
+    ...flow,
+    id: 'chained',
+    nodes: [triggerNode, approvalOn('first', 'manager', { onError: 'errorOutput' }), second, ...flow.nodes.slice(2)],
+    connections: [link('a', 'first'), link('first', 'second', 'error'), ...branches.map((b, i) => link('second', b, 'main', i))],
+  };
+  host.activate('chained', host.publish(chained));
+  const id = host.accept('chained', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => host.approvalBinding(id)?.approvalStepId === 'director' && host.approvalBinding(id).createState === 'confirmed');
+
+  // The manager request is decided after all, but the run no longer waits on it.
+  assert.deepEqual(host.acceptApprovalDecision(event(organization, decisionFor(operationId))), {
+    status: 'held',
+    reason: 'wait_finished',
+  });
+  await settle();
+  assert.equal(host.receipt(id).state, 'waiting');
+  assert.equal(host.approvalBinding(id).approvalStepId, 'director');
+  assert.deepEqual(calls, ['manager', 'director'], 'the refused request is not sent again');
+
+  // The director's own decision resumes it.
+  const director = decisionFor(operationId, { approvalStepId: 'director', requestId: 'req-director-' + operationId, result: 'rejected' });
+  assert.equal(host.acceptApprovalDecision(event(organization, director)).status, 'resumed');
+  await until(() => host.receipt(id).state === 'finished');
+  const run = await host.history.get('chained', id);
+  assert.deepEqual(
+    run.tasks.map((task) => task.nodeId).filter((node) => branches.includes(node)),
+    ['rejected'],
+  );
+});

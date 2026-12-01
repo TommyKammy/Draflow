@@ -129,6 +129,7 @@ SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 
     - `duplicate`：binding に同じ決定が既にある。
     - `ignored`：`organization_mismatch`、`request_mismatch`（申請 ID が binding と違う。または、その申請 ID を別の step の binding が持つ）、`decision_conflict`、`event_id_reused`。
   - 形が不正なイベント（必須項目の欠落など）は、記録せずに例外にする。配送側の誤りだからである。
+- **今の wait との照合（H1a-03）。** 1つの run は、順に複数の binding に結び付くことがある（error 出力から別の承認ノードへ進む場合など）。承認 wait の continuation の `token` に binding の冪等キーを置き、決定・作成要求・作成の拒否は、その binding の wait だけを再開する。
 - **binding より先に届いた場合。** `runId` が空の binding 行に決定を保持する。wait の保存時にその行が見つかれば、保存と同じトランザクションで決定を照合して再開する（H-A13）。
 - **受け取らないもの。** 回答や承認者の資格情報は受け取らない。イベントに入っていても使わない（H-A11）。H1a-03 では、イベントから `organization`・`eventId` と決定の7項目だけを、getter を実行せずに読む。ほかの項目は読まない。
 

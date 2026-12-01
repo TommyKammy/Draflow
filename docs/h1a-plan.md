@@ -190,6 +190,9 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
   - **早着（H-A13）。** binding がなければ、`runId` が空の行に決定を保持する（`createState` は `confirmed`）。wait の保存時にその行が見つかれば、保存と同じトランザクションで再開する。ホストへの作成要求は送らない。
   - **終端済みの wait。** 取消などで run が待っていなければ、再開しない（`held`、`wait_finished`）。決定は binding に残る。
   - **記録先。** 照合の結果は `operator_audit` に記録する（ADR 0003 §6）。新しい表は増やさない。
+  - **Codex レビューの指摘で加えた規則。**
+    - 申請 ID を別の binding が持っていれば、対象の binding があっても `request_mismatch` にする。対象の binding の申請 ID がまだ分からない場合も同じである。
+    - 承認 wait の continuation の `token` に binding の冪等キーを置く。決定・作成要求の送信・作成の拒否で run を再開できるのは、run が今待っている binding だけである。error 出力から別の承認ノードに進んだ run が、前の binding への遅れた決定で再開されることはない（`held`・`wait_finished`）。
   - **試験。** `apps/server/test/approval-decision.test.mjs`（SQLite と PostgreSQL 18.4。CI の shared-ledger の手順に加えた）。次のことを確かめた。
     - 4つの分岐への再開
     - 再配送と重複
