@@ -9,15 +9,21 @@
 
 export {
   APPROVAL_NODE_TYPE,
+  APPROVAL_RESULTS,
   APPROVAL_WAIT_KIND,
   MAX_APPROVAL_ID_LENGTH,
+  isApprovalId,
+  parseApprovalDecision,
   parseApprovalWaitRequest,
 } from './approval.js';
+export { approvalNode } from './node.js';
+export type { ApprovalOutcome } from './node.js';
 export type {
   ApprovalCreateRequest,
   ApprovalDecision,
   ApprovalPort,
   ApprovalResult,
   ApprovalWaitRequest,
+  ParsedApprovalDecision,
   ParsedApprovalWaitRequest,
 } from './approval.js';

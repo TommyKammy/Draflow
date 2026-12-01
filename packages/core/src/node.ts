@@ -52,7 +52,8 @@ export interface WaitRequest {
  * A wait the host handles for the node, such as an approval held by a host system.
  * The host stores `request`, does any IO itself, and resumes the node with
  * `reason: 'result'`. `dueAt` is when the host checks on it, not a timeout: no
- * branch is taken because the time passed. A host that does not handle `kind`
+ * branch is taken because the time passed. A host may use its own setting for a
+ * `kind` instead, as it does for approvals. A host that does not handle `kind`
  * fails the run instead of waiting.
  */
 export interface HostWaitRequest {

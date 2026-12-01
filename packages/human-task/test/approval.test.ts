@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_APPROVAL_ID_LENGTH, parseApprovalWaitRequest } from '../src/index.js';
+import { APPROVAL_RESULTS, MAX_APPROVAL_ID_LENGTH, parseApprovalDecision, parseApprovalWaitRequest } from '../src/index.js';
 
 const valid = { operationId: 'op-1', approvalStepId: 'manager', occurrence: 1, policyId: 'due-change', policyRevision: 2 };
 
@@ -53,5 +53,44 @@ describe('parseApprovalWaitRequest', () => {
     });
     expect(parseApprovalWaitRequest(request)).toMatchObject({ ok: false });
     expect(ran).toBe(false);
+  });
+});
+
+describe('parseApprovalDecision', () => {
+  const decision = {
+    requestId: 'req-1',
+    operationId: 'op-1',
+    approvalStepId: 'manager',
+    occurrence: 1,
+    result: 'approved',
+    decidedAt: 1_700_000_000_000,
+    recordRef: 'record-1',
+  };
+
+  it('accepts the seven fields and returns a copy', () => {
+    const parsed = parseApprovalDecision(decision);
+    expect(parsed).toEqual({ ok: true, decision });
+    if (parsed.ok) expect(parsed.decision).not.toBe(decision);
+    for (const result of APPROVAL_RESULTS) expect(parseApprovalDecision({ ...decision, result }).ok).toBe(true);
+  });
+
+  it('rejects other shapes, fields and values', () => {
+    expect(parseApprovalDecision({ ...decision, answer: 'yes' })).toEqual({
+      ok: false,
+      reason: 'Unknown approval decision field "answer"',
+    });
+    for (const bad of [
+      { result: 'maybe' },
+      { result: undefined },
+      { requestId: '' },
+      { recordRef: 'x'.repeat(MAX_APPROVAL_ID_LENGTH + 1) },
+      { occurrence: 0 },
+      { decidedAt: -1 },
+      { decidedAt: 1.5 },
+      { decidedAt: '2026-12-01' },
+    ]) {
+      expect(parseApprovalDecision({ ...decision, ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
+    }
+    expect(parseApprovalDecision([decision])).toMatchObject({ ok: false });
   });
 });

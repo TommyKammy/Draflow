@@ -72,7 +72,7 @@ pinnable?: boolean; // 省略時 true
 | 承認方針の定義参照 | `policyId`・`policyRevision`、`literal`。ホストの承認方針（承認者の解決など）を固定する |
 | `operationId` | 式で item から読む。ホストが申請時に発行し、イベントで届く値である |
 | `occurrence` | `literal`、既定 1 |
-| 照会期限 | ホストの設定で決まる。Workflow の作成者は変えられない |
+| 照会期限 | ホストの設定（`NodeHost` の `approvalQueryMs`）で決まる。Workflow の作成者は変えられない。ノードの `dueAt` は `0` で、ホストは使わない |
 | `errorModes` | `['errorOutput']`。`continue` で失敗が `Approved` に流れるのを防ぐ |
 | 出力する item | 入力 item に `json.approval = { result, requestId, operationId, approvalStepId, decidedAt, recordRef }` を加える。`recordRef` はホストの承認記録の参照である。業務更新を許可する証拠ではない |
 
@@ -87,7 +87,7 @@ pinnable?: boolean; // 省略時 true
 | `idempotencyKey` | `sha256(JSON.stringify([organization, operationId, approvalStepId, occurrence]))`。retry や run ID に依存しない |
 | `policyId`、`policyRevision` | 固定した承認方針 |
 | `requestId` | ホストの申請 ID。作成の応答か、決定イベントで分かる |
-| `createState` | `unsent`、`sent`、`confirmed` |
+| `createState` | `unsent`、`sent`、`confirmed`。ホストが拒否したときは `rejected` または `conflict`（H1a-02）。同じ要求を後の run が待つと、`unsent` に戻して同じキーで送り直す |
 | `decision` | 確定した決定（JSON）。一度入ったら変えない |
 | `cancelState` | なし、`requested`、`confirmed` |
 | `queryAt` | 次に照会する時刻 |
@@ -104,7 +104,9 @@ SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 
    - 応答があれば `requestId` を記録し、`confirmed` にする。
    - 結果が不明なら `sent` のまま残す。
    - 新しいキーでは送り直さない。照合の巡回が同じキーで再送する。ホストは同じキーに同じ申請を返す。
+   - H1a-02 では、送る直前に `sent` を記録する。結果が不明なら、ホストの中で間隔を空けて（最長 60 秒）同じキーで送り直す。ホストの起動時と、共有台帳の巡回でも送る。業務専用ホストでの照会を含む巡回は H1a-04 で加える。
 4. ホストが作成を拒否・競合とした場合は、理由を記録して run をエラーで終える。新しい申請へ自動的に変換しない。
+   - H1a-02 では、待っている run を `reason: 'result'` と `failure` で再開する。承認ノードは失敗し、どの分岐にも流さない（`errorOutput` なら error 出力に流す）。理由は 500 文字までとする。
 
 ### 6. 決定イベントの受付
 

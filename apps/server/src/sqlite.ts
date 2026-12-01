@@ -5,7 +5,7 @@ import {
   type BusinessDelivery,
 } from './business.js';
 import { approvalKey, approvalSchema } from './approval.js';
-import { APPROVAL_WAIT_KIND, parseApprovalWaitRequest } from '@draflow/human-task';
+import { APPROVAL_WAIT_KIND, parseApprovalWaitRequest, type ApprovalCreateRequest } from '@draflow/human-task';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
 import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
@@ -81,7 +81,8 @@ export class ExecutionLedger {
   readonly operators: OperatorStore;
   readonly #businessEnabled: boolean;
   readonly #organization: string | undefined;
-  readonly #approvals: boolean;
+  /** How long after an approval wait starts the host queries it. Undefined: no approvals. */
+  readonly #approvalQueryMs: number | undefined;
   #inTransaction = false;
   readonly history: ExecutionStore;
 
@@ -95,12 +96,13 @@ export class ExecutionLedger {
     private readonly maxCallDepth = 8,
     shared?: SharedOptions,
     organization?: string,
-    approvals = false,
+    approvalQueryMs?: number,
   ) {
     this.#businessEnabled = Boolean(organization || shared);
     this.#organization = shared?.organization ?? organization;
-    if (approvals && this.#organization === undefined) throw Error('Approval waits require an organization');
-    this.#approvals = approvals;
+    if (approvalQueryMs !== undefined && this.#organization === undefined)
+      throw Error('Approval waits require an organization');
+    this.#approvalQueryMs = approvalQueryMs;
     if (organization !== undefined) validateOrganization(organization);
     this.#db = shared ? (this.shared = new PostgresDatabase(shared)) : new DatabaseSync(path);
     if (!shared) {
@@ -1608,13 +1610,14 @@ export class ExecutionLedger {
    * resolveWait and dueWaits cover only event and time waits.
    */
   #suspendHost(state: Checkpoint, json: string, request: HostWaitRequest, now: number) {
-    if (request.kind !== APPROVAL_WAIT_KIND || !this.#approvals)
+    if (request.kind !== APPROVAL_WAIT_KIND || this.#approvalQueryMs === undefined)
       throw new Error(`This host does not handle "${request.kind}" waits`);
-    if (!Number.isSafeInteger(request.dueAt)) throw new Error('Invalid wait');
     const parsed = parseApprovalWaitRequest(request.request);
     if (!parsed.ok) throw new Error(parsed.reason);
     const binding = parsed.request;
     const key = approvalKey(this.#organization!, binding);
+    // The host's setting decides when it queries the request, not the workflow (ADR 0003).
+    const queryAt = now + this.#approvalQueryMs;
     this.#transaction(() => {
       if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
       if (
@@ -1638,15 +1641,17 @@ export class ExecutionLedger {
           !['finished', 'interrupted'].includes(String(existing.state))
         )
           throw new Error('Approval binding conflict: another run is waiting on this request');
-        // The same request again, for example after a redrive: keep its host state.
+        // The same request again, for example after a redrive: keep its host state. A create
+        // the host refused is sent again with the same key, so the host decides again.
         this.#prepare(
-          `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?
+          `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?,
+          createState=CASE WHEN createState IN ('rejected','conflict') THEN 'unsent' ELSE createState END
           WHERE operationId=? AND approvalStepId=? AND occurrence=?`,
         ).run(
           state.runId,
           binding.policyId,
           binding.policyRevision,
-          request.dueAt,
+          queryAt,
           binding.operationId,
           binding.approvalStepId,
           binding.occurrence,
@@ -1663,7 +1668,7 @@ export class ExecutionLedger {
           key,
           binding.policyId,
           binding.policyRevision,
-          request.dueAt,
+          queryAt,
         );
       }
       this.#prepare('INSERT OR REPLACE INTO continuations VALUES(?,?,?,?,?,NULL)').run(
@@ -1671,7 +1676,7 @@ export class ExecutionLedger {
         json,
         '',
         'host',
-        request.dueAt,
+        queryAt,
       );
       this.#prepare('INSERT INTO transitions VALUES(?,?,?,?)').run(
         state.runId,
@@ -1683,12 +1688,90 @@ export class ExecutionLedger {
     });
   }
 
-  /** The approval binding a run is waiting on, if any. */
+  /** The approval binding attached to a run, if any. A run that takes over a request takes its binding. */
   approvalBinding(runId: string) {
+    if (this.#approvalQueryMs === undefined) return undefined;
+    return this.#prepare('SELECT * FROM approval_bindings WHERE runId=?').get(runId);
+  }
+
+  /**
+   * Bindings whose create request is unsent, or sent with no known outcome, for runs that
+   * still wait on them: each with its idempotency key and the request to send.
+   */
+  pendingApprovalCreates(): { key: string; request: ApprovalCreateRequest }[] {
+    if (this.#approvalQueryMs === undefined) return [];
     return this.#prepare(
-      `SELECT b.* FROM approval_bindings b JOIN continuations c ON c.runId=b.runId
-      WHERE b.runId=? AND c.mode='host' AND c.response IS NULL`,
-    ).get(runId);
+      `SELECT b.idempotencyKey,b.runId,b.operationId,b.approvalStepId,b.occurrence,b.policyId,b.policyRevision,
+      c.checkpoint FROM approval_bindings b JOIN continuations c ON c.runId=b.runId JOIN runs r ON r.runId=b.runId
+      WHERE b.createState IN ('unsent','sent') AND c.mode='host' AND c.response IS NULL AND r.state='waiting'
+      ORDER BY b.queryAt`,
+    )
+      .all()
+      .map((row) => ({
+        key: String(row.idempotencyKey),
+        request: {
+          tenantId: this.#organization!,
+          operationId: String(row.operationId),
+          approvalStepId: String(row.approvalStepId),
+          occurrence: Number(row.occurrence),
+          policyId: String(row.policyId),
+          policyRevision: Number(row.policyRevision),
+          runId: String(row.runId),
+          nodeId: (JSON.parse(String(row.checkpoint)) as Checkpoint).stack[0]!.nodeId,
+        },
+      }));
+  }
+
+  /** Records that a create request is going out. Its outcome stays unknown until settled. */
+  markApprovalSent(key: string) {
+    this.#transaction(() => {
+      this.#prepare("UPDATE approval_bindings SET createState='sent' WHERE idempotencyKey=? AND createState='unsent'").run(
+        key,
+      );
+    });
+  }
+
+  /**
+   * Records the host's answer to a create request. A created or existing request confirms
+   * the binding. A refusal is final: the waiting run resumes with the reason as its
+   * failure, so the approval node fails instead of taking a branch. Returns whether a run
+   * was resumed.
+   */
+  settleApprovalCreate(
+    key: string,
+    runId: string,
+    outcome: { status: 'created' | 'existing'; requestId: string } | { status: 'conflict' | 'rejected'; reason: string },
+  ) {
+    let resumed = false;
+    this.#transaction(() => {
+      const row = this.#prepare(
+        `SELECT b.requestId,b.createState,c.mode,c.response,r.state FROM approval_bindings b
+        JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId
+        WHERE b.idempotencyKey=? AND b.runId=?`,
+      ).get(key, runId);
+      if (!row || !['unsent', 'sent'].includes(String(row.createState))) return;
+      if ('requestId' in outcome && (row.requestId === null || row.requestId === outcome.requestId)) {
+        this.#prepare("UPDATE approval_bindings SET requestId=?,createState='confirmed' WHERE idempotencyKey=?").run(
+          outcome.requestId,
+          key,
+        );
+        return;
+      }
+      const refusal =
+        'reason' in outcome
+          ? outcome
+          : { status: 'conflict' as const, reason: 'the host returned another request for this key' };
+      this.#prepare('UPDATE approval_bindings SET createState=? WHERE idempotencyKey=?').run(refusal.status, key);
+      if (row.mode === 'host' && row.response === null && row.state === 'waiting') {
+        this.#resume(runId, {
+          reason: 'result',
+          data: {},
+          failure: `Approval request ${refusal.status === 'conflict' ? 'conflicts with another request' : 'rejected by the host'}: ${refusal.reason}`,
+        });
+        resumed = true;
+      }
+    });
+    return resumed;
   }
 
   resolveWait(

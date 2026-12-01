@@ -86,10 +86,15 @@ export interface ApprovalPort {
 }
 
 export type ParsedApprovalWaitRequest = { ok: true; request: ApprovalWaitRequest } | { ok: false; reason: string };
+export type ParsedApprovalDecision = { ok: true; decision: ApprovalDecision } | { ok: false; reason: string };
 
-const FIELDS = ['operationId', 'approvalStepId', 'occurrence', 'policyId', 'policyRevision'] as const;
+const REQUEST_FIELDS = ['operationId', 'approvalStepId', 'occurrence', 'policyId', 'policyRevision'] as const;
+const DECISION_FIELDS = ['requestId', 'operationId', 'approvalStepId', 'occurrence', 'result', 'decidedAt', 'recordRef'] as const;
+/** The results in the order of the approval node's outputs. */
+export const APPROVAL_RESULTS: readonly ApprovalResult[] = ['approved', 'rejected', 'expired', 'canceled'];
 
-function validId(value: unknown): value is string {
+/** Whether `value` is an ID the contract accepts: a non-empty, bounded string. */
+export function isApprovalId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_APPROVAL_ID_LENGTH;
 }
 
@@ -98,34 +103,65 @@ function positiveInteger(value: unknown): value is number {
 }
 
 /**
+ * Reads exactly `fields` from a plain object, as own data properties so no getter runs.
+ * Returns a reason instead when the value is not a plain object or has other keys.
+ */
+function readFields<K extends string>(
+  value: unknown,
+  fields: readonly K[],
+  what: string,
+  label: string,
+): { ok: true; fields: Record<K, unknown> } | { ok: false; reason: string } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
+    return { ok: false, reason: `${what} must be a plain object` };
+  }
+  const unknown = Reflect.ownKeys(value).find((key) => typeof key !== 'string' || !(fields as readonly string[]).includes(key));
+  if (unknown !== undefined) return { ok: false, reason: `Unknown ${label} field "${String(unknown)}"` };
+  const read = {} as Record<K, unknown>;
+  for (const key of fields) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    read[key] = descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
+  }
+  return { ok: true, fields: read };
+}
+
+const ID_REASON = `must be a non-empty string of at most ${MAX_APPROVAL_ID_LENGTH} characters`;
+
+/**
  * Checks the `request` of an approval wait. It must be a plain object with exactly the
  * five fields, read as own data properties so no getter runs. Returns a copy.
  */
 export function parseApprovalWaitRequest(value: unknown): ParsedApprovalWaitRequest {
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
-    return { ok: false, reason: 'Approval wait request must be a plain object' };
-  }
-  const keys = Reflect.ownKeys(value);
-  const unknown = keys.find((key) => typeof key !== 'string' || !(FIELDS as readonly string[]).includes(key));
-  if (unknown !== undefined) return { ok: false, reason: `Unknown approval wait field "${String(unknown)}"` };
-  const read = (key: (typeof FIELDS)[number]) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
-  };
-  const request = {
-    operationId: read('operationId'),
-    approvalStepId: read('approvalStepId'),
-    occurrence: read('occurrence'),
-    policyId: read('policyId'),
-    policyRevision: read('policyRevision'),
-  };
+  const read = readFields(value, REQUEST_FIELDS, 'Approval wait request', 'approval wait');
+  if (!read.ok) return read;
+  const request = read.fields;
   for (const key of ['operationId', 'approvalStepId', 'policyId'] as const) {
-    if (!validId(request[key])) {
-      return { ok: false, reason: `${key} must be a non-empty string of at most ${MAX_APPROVAL_ID_LENGTH} characters` };
-    }
+    if (!isApprovalId(request[key])) return { ok: false, reason: `${key} ${ID_REASON}` };
   }
   for (const key of ['occurrence', 'policyRevision'] as const) {
     if (!positiveInteger(request[key])) return { ok: false, reason: `${key} must be a positive safe integer` };
   }
-  return { ok: true, request: request as ApprovalWaitRequest };
+  return { ok: true, request: request as unknown as ApprovalWaitRequest };
+}
+
+/**
+ * Checks a terminal decision: a plain object with exactly the seven fields of
+ * `ApprovalDecision`, read without running getters. Returns a copy. A valid decision
+ * still has to be matched to its binding before a run may take its branch.
+ */
+export function parseApprovalDecision(value: unknown): ParsedApprovalDecision {
+  const read = readFields(value, DECISION_FIELDS, 'Approval decision', 'approval decision');
+  if (!read.ok) return read;
+  const decision = read.fields;
+  for (const key of ['requestId', 'operationId', 'approvalStepId', 'recordRef'] as const) {
+    if (!isApprovalId(decision[key])) return { ok: false, reason: `${key} ${ID_REASON}` };
+  }
+  if (!positiveInteger(decision.occurrence)) return { ok: false, reason: 'occurrence must be a positive safe integer' };
+  if (!(APPROVAL_RESULTS as readonly unknown[]).includes(decision.result)) {
+    return { ok: false, reason: `result must be one of ${APPROVAL_RESULTS.join(', ')}` };
+  }
+  if (typeof decision.decidedAt !== 'number' || !Number.isSafeInteger(decision.decidedAt) || decision.decidedAt < 0) {
+    return { ok: false, reason: 'decidedAt must be epoch milliseconds' };
+  }
+  return { ok: true, decision: decision as unknown as ApprovalDecision };
 }
