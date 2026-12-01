@@ -48,7 +48,7 @@ G0-02c で [ADR 0003](adr/0003-approval-binding.md) として確定した。以�
 - binding より先に届いた決定は、`runId` が空の binding 行に保持する。新しい表は増やさない。
 - 承認ノードの出力 item（`json.approval`）、パラメーター名（`policyId`・`policyRevision`）、`externalEffect: 'write'` を決めた。
 - ピンと部分実行の再利用を閉じるため、core に `NodeType.pinnable` を加えることにした。engine はピンしたノードの item をそのまま出力 0 に流すので、承認ノードでは決定なしに `Approved` へ流れてしまう。
-- 照合に失敗したイベントの記録先は H1a-03 で決める。
+- 照合に失敗したイベントの記録先は H1a-03 で決めた（`operator_audit`。ADR 0003 §6）。
 
 ADR と以下の案が食い違う場合は、ADR に従う。
 
@@ -181,6 +181,24 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
   - **試験。**
     - `packages/human-task/test/node.test.ts`
     - `apps/server/test/approval-create.test.mjs`（SQLite と PostgreSQL 18.4。CI の shared-ledger の手順に加えた）
+
+- **H1a-03**　次の内容で実施した。
+  - **`NodeHost.acceptApprovalDecision(event)`。**
+    - イベントは `{ organization, eventId, decision }` である。`decision` の7項目（申請 ID、`operationId`、承認 step、`occurrence`、結果、決定時刻、承認記録の参照）だけを読み、`parseApprovalDecision` で検査する。ほかの項目は読まない（H-A11）。
+    - binding は `operationId`・承認 step・`occurrence` で探し、申請 ID の一致を確かめる。
+    - 一致して待っている run があれば、決定を binding に記録し、同じトランザクションで `reason: 'result'` で再開する。transition に `approval:<result>` を残す。
+  - **早着（H-A13）。** binding がなければ、`runId` が空の行に決定を保持する（`createState` は `confirmed`）。wait の保存時にその行が見つかれば、保存と同じトランザクションで再開する。ホストへの作成要求は送らない。
+  - **終端済みの wait。** 取消などで run が待っていなければ、再開しない（`held`、`wait_finished`）。決定は binding に残る。
+  - **記録先。** 照合の結果は `operator_audit` に記録する（ADR 0003 §6）。新しい表は増やさない。
+  - **試験。** `apps/server/test/approval-decision.test.mjs`（SQLite と PostgreSQL 18.4。CI の shared-ledger の手順に加えた）。次のことを確かめた。
+    - 4つの分岐への再開
+    - 再配送と重複
+    - 別組織、申請 ID や step の不一致、決定の競合
+    - 早着
+    - 取消後
+    - 回答や資格情報を読まないこと
+    - 形の不正
+    - 受付直後に停止しても一度だけ再開すること
 
 ### 企画書の H1a-01〜05 との対応
 
