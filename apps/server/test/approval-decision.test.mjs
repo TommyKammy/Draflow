@@ -4,7 +4,7 @@
 // audit. Runs on SQLite, and on PostgreSQL when DRAFLOW_TEST_POSTGRES is set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -103,7 +103,7 @@ function setup(t) {
     return host;
   };
   const admin = { organization, actor: 'admin', role: 'admin' };
-  return { open, organization, remote, admin };
+  return { open, organization, remote, admin, path };
 }
 
 function decisionFor(operationId, overrides = {}) {
@@ -417,4 +417,51 @@ test('a late decision for an earlier binding of the run never resumes its curren
     run.tasks.map((task) => task.nodeId).filter((node) => branches.includes(node)),
     ['rejected'],
   );
+});
+
+/** Runs SQL against the ledger directly, as an older Draflow revision would have left it. */
+async function rewrite(organization, path, statements) {
+  if (process.env.DRAFLOW_TEST_POSTGRES) {
+    const { default: pg } = await import('pg');
+    const schema = 'df_' + createHash('sha256').update(organization).digest('hex').slice(0, 56);
+    const client = new pg.Client({ connectionString: process.env.DRAFLOW_TEST_POSTGRES });
+    await client.connect();
+    try {
+      for (const [sql, params] of statements) await client.query(sql.replaceAll('{schema}', schema), params);
+    } finally {
+      await client.end();
+    }
+    return;
+  }
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path);
+  try {
+    for (const [sql, params] of statements) db.prepare(sql.replaceAll('{schema}.', '').replaceAll(/\$\d/g, '?')).run(...params);
+  } finally {
+    db.close();
+  }
+}
+
+test('approval waits saved before continuations named their binding still create and resume', async (t) => {
+  const { open, organization, path, remote } = setup(t);
+  let host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  const id = await waiting(host, operationId);
+  await host.close();
+  // How H1a-02 saved this wait: no token, and here its create request was never sent.
+  await rewrite(organization, path, [
+    [`UPDATE {schema}.continuations SET token='' WHERE "runId"=$1`, [id]],
+    [`UPDATE {schema}.approval_bindings SET "createState"='unsent',"requestId"=NULL WHERE "runId"=$1`, [id]],
+  ]);
+
+  host = open();
+  await until(() => host.approvalBinding(id)?.createState === 'confirmed');
+  assert.equal(remote.calls.length, 2, 'the unsent create is sent after the upgrade');
+  assert.deepEqual(host.acceptApprovalDecision(event(organization, decisionFor(operationId))), {
+    status: 'resumed',
+    runId: id,
+  });
+  await until(() => host.receipt(id).state === 'finished');
+  assert.deepEqual(await executed(host, id), ['approved']);
 });

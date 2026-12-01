@@ -164,6 +164,7 @@ export class ExecutionLedger {
       () => this.#now(),
       Boolean(this.shared),
     );
+    if (this.#organization !== undefined) this.#backfillApprovalTokens();
     this.history = {
       append: async (summary, detail) => this.#append(summary, detail),
       list: async (id, status) =>
@@ -1694,6 +1695,22 @@ export class ExecutionLedger {
       // A decision the host sent before this wait was saved resumes it at once (H-A13).
       if (existing?.decision != null) this.#resumeApproval(state.runId, String(existing.decision), now);
       else this.#recordPause(state.runId);
+    });
+  }
+
+  /**
+   * Approval waits saved before host continuations named their binding have an empty
+   * token. Each one is saved in the same transaction as its binding, with the binding's
+   * queryAt as its dueAt, so that pair identifies the binding. Idempotent.
+   */
+  #backfillApprovalTokens() {
+    this.#transaction(() => {
+      this.#prepare(
+        `UPDATE continuations SET token=(SELECT b.idempotencyKey FROM approval_bindings b
+          WHERE b.runId=continuations.runId AND b.queryAt=continuations.dueAt LIMIT 1)
+        WHERE mode='host' AND token='' AND EXISTS(SELECT 1 FROM approval_bindings b
+          WHERE b.runId=continuations.runId AND b.queryAt=continuations.dueAt)`,
+      ).run();
     });
   }
 
