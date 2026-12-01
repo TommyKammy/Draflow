@@ -1222,12 +1222,29 @@ export class NodeHost {
         requestId = created.requestId;
       }
       const id = requestId;
+      let mismatch = false;
       const answer = await attempt(
         'cancel:' + key,
         (signal) => port.cancel(id, approvalCancelKey(key), signal),
-        approvalCancelOutcome,
+        (value) => {
+          const read = approvalCancelOutcome(value);
+          const decision = read?.status === 'alreadyTerminal' ? read.decision : undefined;
+          // A decision about another request is never taken for this one: retry the cancel.
+          if (
+            decision &&
+            (decision.requestId !== id ||
+              decision.operationId !== intent.request.operationId ||
+              decision.approvalStepId !== intent.request.approvalStepId ||
+              decision.occurrence !== intent.request.occurrence)
+          ) {
+            mismatch = true;
+            return undefined;
+          }
+          return read;
+        },
       );
       if (halted()) return;
+      if (mismatch) this.#ledger.noteApproval(runId, 'approval:cancel-mismatch', now());
       if (!answer) continue;
       const matched = this.#ledger.settleApprovalCancel(key, runId, answer, now());
       if (matched?.status === 'resumed' && !matched.duplicate) this.#wake();
@@ -1240,7 +1257,11 @@ export class NodeHost {
       const { key, runId, requestId } = binding;
       const answer = await attempt('query:' + key, (signal) => port.query(requestId, signal), approvalQueryOutcome);
       if (halted()) return;
-      if (!answer) continue;
+      if (!answer) {
+        const retry = this.#approvalRetry.get('query:' + key);
+        if (retry) this.#ledger.deferApprovalQuery(key, runId, retry.at);
+        continue;
+      }
       let note: string | undefined;
       const { decision } = answer as { decision?: ApprovalDecision };
       if (
@@ -1268,8 +1289,10 @@ export class NodeHost {
     if (due.length === APPROVAL_QUERY_BATCH && calls > callsBeforeQueries) this.#approvalAgain = true;
 
     for (const key of this.#approvalRetry.keys()) if (!live.has(key)) this.#approvalRetry.delete(key);
+    // A query can fall due while this pass runs (a slow host, a short interval). Sweep again
+    // for it, at least a second later so nothing that stays due can make the sweep spin.
     const upcoming = this.#ledger.nextApprovalQuery();
-    if (upcoming !== undefined && upcoming > now()) next = Math.min(next, upcoming);
+    if (upcoming !== undefined) next = Math.min(next, Math.max(upcoming, now() + 1_000));
     this.#cancelApprovalRetry?.();
     this.#cancelApprovalRetry =
       next === Infinity

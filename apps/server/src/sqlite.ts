@@ -1656,10 +1656,16 @@ export class ExecutionLedger {
         )
           throw new Error('Approval binding conflict: another run is waiting on this request');
         // The same request again, for example after a redrive: keep its host state. A create
-        // the host refused is sent again with the same key, so the host decides again.
+        // the host refused is sent again with the same key, so the host decides again. The
+        // earlier run's cancel no longer holds this wait back: a confirmed one is done (the
+        // host's request is terminal, and a query finds out how), and one for a request the
+        // host never had has nothing left to cancel. A cancel still on its way is kept.
         this.#prepare(
           `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?,
-          createState=CASE WHEN createState IN ('rejected','conflict') THEN 'unsent' ELSE createState END
+          createState=CASE WHEN createState IN ('rejected','conflict') THEN 'unsent' ELSE createState END,
+          cancelState=CASE WHEN cancelState='confirmed' THEN NULL
+            WHEN cancelState='requested' AND createState IN ('unsent','rejected','conflict') THEN NULL
+            ELSE cancelState END
           WHERE operationId=? AND approvalStepId=? AND occurrence=?`,
         ).run(
           state.runId,
@@ -1890,7 +1896,7 @@ export class ExecutionLedger {
   /** The approval waits a query is due for: confirmed, undecided, and still waited on. */
   #queryable = `FROM approval_bindings b JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
     JOIN runs r ON r.runId=b.runId
-    WHERE b.createState='confirmed' AND b.decision IS NULL AND b.requestId IS NOT NULL AND b.cancelState IS NULL
+    WHERE b.createState='confirmed' AND b.decision IS NULL AND b.requestId IS NOT NULL
     AND c.mode='host' AND c.response IS NULL AND r.state='waiting'`;
 
   /** Approval requests whose query time has come (ADR 0003 §7). */
@@ -1936,6 +1942,31 @@ export class ExecutionLedger {
         return;
       this.#prepare("UPDATE continuations SET dueAt=? WHERE runId=? AND token=? AND mode='host'").run(queryAt, runId, key);
       if (note) this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(runId, now, note);
+    });
+  }
+
+  /**
+   * Moves a query that failed to its retry time, so the next batch of due queries reaches
+   * other requests instead of the same failing ones.
+   */
+  deferApprovalQuery(key: string, runId: string, queryAt: number) {
+    this.#transaction(() => {
+      if (
+        !this.#prepare('UPDATE approval_bindings SET queryAt=? WHERE idempotencyKey=? AND decision IS NULL AND queryAt<?').run(
+          queryAt,
+          key,
+          queryAt,
+        ).changes
+      )
+        return;
+      this.#prepare("UPDATE continuations SET dueAt=? WHERE runId=? AND token=? AND mode='host'").run(queryAt, runId, key);
+    });
+  }
+
+  /** Records an approval event on a run's transitions, such as an answer that was not used. */
+  noteApproval(runId: string, reason: string, now: number) {
+    this.#transaction(() => {
+      this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(runId, now, reason);
     });
   }
 

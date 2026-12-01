@@ -407,3 +407,77 @@ test('a cancel whose create was never sent is confirmed without calling the host
   assert.equal(remote.calls('create').length, 1);
   assert.ok(reasons(host, id).includes('approval:cancel-confirmed'));
 });
+
+test('a later run on a request whose cancel was confirmed can still query it', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  const first = await waiting(host, operationId);
+  host.cancel(first);
+  await until(() => host.approvalBinding(first)?.cancelState === 'confirmed' && host.receipt(first).state === 'finished');
+
+  const again = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => host.receipt(again).state === 'waiting');
+  assert.equal(host.approvalBinding(again).cancelState, null);
+  // The host canceled the request; its event never came, so the query finds out.
+  remote.script.query.push({ status: 'terminal', decision: decisionFor(operationId, { result: 'canceled' }) });
+  clock.advance(QUERY_MS);
+  await until(() => host.receipt(again).state === 'finished');
+  assert.deepEqual(await branchesRun(host, again), ['canceled']);
+  assert.equal(remote.calls('create').length, 1, 'the request is reused');
+});
+
+test('a failed query moves to its retry time, so other due requests are reached', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const id = await waiting(host, 'op-' + randomUUID());
+  remote.script.query.push(new Error('host busy'));
+  clock.advance(QUERY_MS);
+  await until(() => remote.calls('query').length === 1);
+  await until(() => Number(host.approvalBinding(id).queryAt) === clock.now() + 1_000);
+});
+
+test('a cancel answer about another request is not taken, and the cancel is tried again', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  const other = 'op-' + randomUUID();
+  const id = await waiting(host, operationId);
+  const bystander = await waiting(host, other);
+  remote.script.cancel.push({ status: 'alreadyTerminal', decision: decisionFor(other) });
+  host.cancel(id);
+  await until(() => reasons(host, id).includes('approval:cancel-mismatch'));
+  assert.equal(host.approvalBinding(id).cancelState, 'requested');
+  await settle();
+  assert.equal(host.receipt(bystander).state, 'waiting', 'the other run is not resumed');
+  assert.equal(host.approvalBinding(bystander).decision, null);
+
+  clock.advance(1_000);
+  await until(() => host.approvalBinding(id)?.cancelState === 'confirmed');
+  assert.equal(remote.calls('cancel').length, 2);
+});
+
+test('a query that falls due during a slow pass is swept again', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const a = 'op-' + randomUUID();
+  const b = 'op-' + randomUUID();
+  await waiting(host, a);
+  await waiting(host, b);
+  // The first answer is pending; the second takes two intervals to arrive.
+  const query = remote.port.query;
+  remote.port.query = async (requestId, signal) => {
+    if (requestId === 'req-' + b && remote.calls('query').length === 1) clock.advance(2 * QUERY_MS);
+    return query(requestId, signal);
+  };
+  clock.advance(QUERY_MS);
+  await until(() => remote.calls('query').length === 2);
+  await settle();
+  clock.advance(1_000);
+  await until(() => remote.calls('query').length >= 3);
+  assert.equal(remote.calls('query')[2][1], 'req-' + a);
+});
