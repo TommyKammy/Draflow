@@ -475,9 +475,47 @@ test('a query that falls due during a slow pass is swept again', async (t) => {
     return query(requestId, signal);
   };
   clock.advance(QUERY_MS);
-  await until(() => remote.calls('query').length === 2);
+  // A shared ledger's poll may sweep the overdue query at once; elsewhere the re-armed timer does.
+  await until(() => remote.calls('query').length >= 2);
   await settle();
   clock.advance(1_000);
   await until(() => remote.calls('query').length >= 3);
   assert.equal(remote.calls('query')[2][1], 'req-' + a);
+});
+
+test('a failing query keeps backing off while it is deferred out of the due batch', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const id = await waiting(host, 'op-' + randomUUID());
+  remote.script.query.push(new Error('host busy'), new Error('host busy'));
+  clock.advance(QUERY_MS);
+  await until(() => remote.calls('query').length === 1);
+  // Another wait sweeps while the failed query is deferred.
+  await waiting(host, 'op-' + randomUUID());
+  clock.advance(1_000);
+  await until(() => remote.calls('query').length === 2);
+  await until(() => Number(host.approvalBinding(id).queryAt) === clock.now() + 2_000, 'the second failure waits longer');
+});
+
+test('a refused create learned while canceling resumes the run that took the request over', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  remote.script.create.push(new Error('response lost'), { status: 'rejected', reason: 'no approver' });
+  const first = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => remote.calls('create').length === 1);
+  host.cancel(first);
+  await until(() => host.receipt(first).state === 'finished');
+
+  // The cancel is still on its way (the create outcome is unknown), and a new run takes the request.
+  const again = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => host.receipt(again).state === 'waiting');
+  assert.equal(host.approvalBinding(again).cancelState, 'requested');
+  await settle();
+  clock.advance(1_000);
+  await until(() => host.receipt(again).state === 'finished');
+  assert.equal(host.receipt(again).outcome, 'error');
+  assert.deepEqual(await branchesRun(host, again), []);
 });

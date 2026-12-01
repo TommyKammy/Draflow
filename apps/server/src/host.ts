@@ -1214,7 +1214,8 @@ export class NodeHost {
         );
         if (halted()) return;
         if (!created) continue;
-        this.#ledger.settleApprovalCreate(key, runId, created);
+        // A later run may have taken the binding over and be waiting on it: a refusal resumes it.
+        if (this.#ledger.settleApprovalCreate(key, runId, created)) this.#wake();
         if (!('requestId' in created)) {
           this.#ledger.confirmApprovalCancelLocally(key, runId, now());
           continue;
@@ -1288,7 +1289,10 @@ export class NodeHost {
     // a batch held entirely by backoff waits for its timer instead of spinning.
     if (due.length === APPROVAL_QUERY_BATCH && calls > callsBeforeQueries) this.#approvalAgain = true;
 
-    for (const key of this.#approvalRetry.keys()) if (!live.has(key)) this.#approvalRetry.delete(key);
+    // Forget a backoff only once it has run out without the call coming up again. A failed
+    // query is deferred to its retry time, so it is missing from the due batch until then.
+    for (const [key, retry] of this.#approvalRetry)
+      if (!live.has(key) && retry.at <= now()) this.#approvalRetry.delete(key);
     // A query can fall due while this pass runs (a slow host, a short interval). Sweep again
     // for it, at least a second later so nothing that stays due can make the sweep spin.
     const upcoming = this.#ledger.nextApprovalQuery();
