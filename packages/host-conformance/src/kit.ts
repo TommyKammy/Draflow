@@ -27,7 +27,10 @@ export interface ConformanceResult {
   covers: readonly string[];
   title: string;
   status: 'passed' | 'failed' | 'skipped';
+  /** Why the case failed: its own error first, else the host's failure to open or close. */
   error?: unknown;
+  /** The host's `close` failed. A case whose host cannot be closed fails. */
+  cleanupError?: unknown;
 }
 
 /** Whether a host can run a case, and why not. */
@@ -38,8 +41,9 @@ export function unsupported(host: ConformanceHost, check: ConformanceCase): stri
 
 /**
  * Runs cases against hosts from `open`, one fresh host per case, and reports each. It
- * never throws for a failing case; a test runner can instead register each case
- * itself from `conformanceCases`.
+ * never throws: a case that fails, a host that cannot be opened and a host that cannot
+ * be closed are each reported on their case, and the run goes on. A test runner can
+ * instead register each case itself from `conformanceCases`.
  */
 export async function runConformance(
   open: () => ConformanceHost | Promise<ConformanceHost>,
@@ -48,19 +52,24 @@ export async function runConformance(
   const results: ConformanceResult[] = [];
   for (const check of cases) {
     const { id, contract, covers, title } = check;
-    const host = await open();
+    const result: ConformanceResult = { id, contract, covers, title, status: 'passed' };
+    let host: ConformanceHost | undefined;
     try {
-      if (unsupported(host, check)) {
-        results.push({ id, contract, covers, title, status: 'skipped' });
-        continue;
-      }
-      await check.run(host);
-      results.push({ id, contract, covers, title, status: 'passed' });
+      host = await open();
+      if (unsupported(host, check)) result.status = 'skipped';
+      else await check.run(host);
     } catch (error) {
-      results.push({ id, contract, covers, title, status: 'failed', error });
-    } finally {
-      await host.close?.();
+      result.status = 'failed';
+      result.error = error;
     }
+    try {
+      await host?.close?.();
+    } catch (error) {
+      result.cleanupError = error;
+      if (result.status !== 'failed') result.error = error;
+      result.status = 'failed';
+    }
+    results.push(result);
   }
   return results;
 }

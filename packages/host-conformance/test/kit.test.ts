@@ -53,6 +53,26 @@ describe('the conformance kit against the test host', () => {
   });
 });
 
+describe('runConformance', () => {
+  it('reports hosts that cannot be opened or closed on their case, keeps the case error, and goes on', async () => {
+    const [first, second, third] = conformanceCases;
+    const failing = { ...first!, run: async () => Promise.reject(new Error('case failed')) };
+    let opened = 0;
+    const results = await runConformance(() => {
+      opened += 1;
+      if (opened === 3) throw new Error('cannot open');
+      return { ...createTestHost(), close: async () => Promise.reject(new Error('cannot close')) };
+    }, [failing, second!, third!]);
+    expect(opened).toBe(3);
+    expect(results.map((result) => result.status)).toEqual(['failed', 'failed', 'failed']);
+    expect((results[0]!.error as Error).message).toBe('case failed');
+    expect((results[0]!.cleanupError as Error).message).toBe('cannot close');
+    expect((results[1]!.error as Error).message).toBe('cannot close');
+    expect((results[2]!.error as Error).message).toBe('cannot open');
+    expect(results[2]!.cleanupError).toBeUndefined();
+  });
+});
+
 describe('the kit fails a host that breaks the contract', () => {
   it('when create makes a second request for the same key', async () => {
     const ids = await failed(
