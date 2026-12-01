@@ -330,9 +330,14 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       });
     },
     async runExpiry() {
-      for (const t of tenants.values())
-        for (const task of t.tasks.values())
-          if (task.state === 'pending' && now >= task.dueAt) decide(t, task, 'expired', []);
+      const due = [...tenants.values()].flatMap((t) =>
+        [...t.tasks.values()].filter((task) => task.state === 'pending' && now >= task.dueAt).map((task) => ({ t, task })),
+      );
+      if (due.length === 0) return;
+      // One sweep is one transaction: a stop saves all of it or none of it.
+      commit(() => {
+        for (const { t, task } of due) decide(t, task, 'expired', []);
+      });
     },
     async receipt(tenantId: string, requestId: string) {
       const receipt = tenant(tenantId)?.tasks.get(requestId)?.receipt;

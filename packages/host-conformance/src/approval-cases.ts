@@ -333,6 +333,27 @@ export const approvalCases: readonly ConformanceCase[] = [
     },
   }),
   approval({
+    id: 'approval.expiry-faults',
+    covers: ['H-A05', 'H-A10'],
+    title: 'an expiry sweep that stops before commit expires nothing; one that stops after commit is not repeated',
+    needs: ['faults'],
+    async run(host) {
+      const { scene, requestId, createdAt } = await pendingRequest(host);
+      await host.clock.advance(createdAt + scene.approvalMs - host.clock.now());
+      host.faults!.arm('beforeCommit');
+      await assert.rejects(host.runExpiry());
+      assert.deepEqual(await host.approvals(scene.tenantId).query(requestId, signal()), { status: 'pending' });
+      assert.deepEqual(await host.decisionEvents(scene.tenantId), []);
+
+      host.faults!.arm('afterCommit');
+      await assert.rejects(host.runExpiry());
+      await host.runExpiry();
+      const events = await host.decisionEvents(scene.tenantId);
+      assert.deepEqual(events.map((event) => event.decision.result), ['expired'], 'expired once');
+      assert.equal((await host.receipt(scene.tenantId, requestId))?.result, 'expired');
+    },
+  }),
+  approval({
     id: 'approval.create-faults',
     covers: ['H-A05'],
     title: 'a create that stops before commit can be sent again; one whose response is lost returns the same request',

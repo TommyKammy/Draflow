@@ -157,6 +157,15 @@ async function setup(t) {
   return { remote, scene, calls, clock, open, start, answer, deliver };
 }
 
+/** Like `until`, for checks that read the test host (its reads are async). */
+async function untilHost(check, timeoutMs = 5000) {
+  const end = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error('The test host did not reach the expected state');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 async function branchesRun(host, id) {
   const run = await host.history.get('approval', id);
   return run.tasks.map((task) => task.nodeId).filter((node) => branches.includes(node));
@@ -255,7 +264,7 @@ test("a run's cancel withdraws the host's pending request, and the run takes no 
   const { id, requestId } = await start(host);
   host.cancel(id);
   await until(() => host.receipt(id).state === 'finished');
-  await until(async () => (await remote.decisionEvents(scene.tenantId)).length === 1);
+  await untilHost(async () => (await remote.decisionEvents(scene.tenantId)).length === 1);
   assert.equal((await remote.receipt(scene.tenantId, requestId)).result, 'canceled');
   assert.deepEqual(await branchesRun(host, id), []);
 });

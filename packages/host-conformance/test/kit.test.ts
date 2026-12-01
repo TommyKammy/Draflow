@@ -101,6 +101,21 @@ describe('the kit fails a host that breaks the contract', () => {
     expect(ids).toContain('approval.expiry');
   });
 
+  it('when an expiry sweep hides that it stopped', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        runExpiry: async () => {
+          try {
+            await inner.runExpiry();
+          } catch {
+            // Swallowed: the caller believes the sweep finished.
+          }
+        },
+      })),
+    );
+    expect(ids).toContain('approval.expiry-faults');
+  });
+
   it("when a port reaches another tenant's requests", async () => {
     const ids = await failed(
       flawed((inner) => ({ approvals: (tenantId) => inner.approvals(tenantId.replace(/-foreign$/, '')) })),
