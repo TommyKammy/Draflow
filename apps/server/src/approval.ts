@@ -30,8 +30,28 @@ CREATE INDEX IF NOT EXISTS approvalBindingRun ON approval_bindings(runId);`;
  * request's identity, never by a retry attempt or run ID, so every attempt to create
  * the same request sends the same key.
  */
-export function approvalKey(organization: string, request: ApprovalWaitRequest): string {
+export function approvalKey(
+  organization: string,
+  request: Pick<ApprovalWaitRequest, 'operationId' | 'approvalStepId' | 'occurrence'>,
+): string {
   return createHash('sha256')
     .update(JSON.stringify([organization, request.operationId, request.approvalStepId, request.occurrence]))
     .digest('hex');
+}
+
+/**
+ * What happened to a host decision event (ADR 0003 §6).
+ * - `resumed`: the waiting run resumes into the decision's branch.
+ * - `held`: no run waits on the request (`no_wait_yet`, `wait_finished`); the decision is
+ *   kept, and a run that later waits on the same request resumes with it at once.
+ * - `duplicate`: the binding already holds this decision.
+ * - `ignored`: not used (`organization_mismatch`, `request_mismatch`, `decision_conflict`,
+ *   `event_id_reused`).
+ * `duplicate: true` marks a redelivered event, answered from its first record.
+ */
+export interface ApprovalDecisionOutcome {
+  status: 'resumed' | 'held' | 'duplicate' | 'ignored';
+  reason?: string;
+  runId?: string;
+  duplicate?: true;
 }

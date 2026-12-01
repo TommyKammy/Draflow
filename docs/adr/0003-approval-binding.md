@@ -118,9 +118,20 @@ SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 
   - `operationId` と承認 step。
 - **一致した場合。** `decision` を記録し、run を `reason: 'result'` で再開する。承認ノードは結果に応じた出力に流す。
 - **重複配送。** 同じ決定の重複は、何もせず受理する。
-- **一致しない場合。** 別組織、未知の申請、別 step、異なる決定、終端済みの wait では、再開せずに理由とイベント ID を記録する。記録先は H1a-03 で決める。新しい表は増やさない。
+- **一致しない場合。** 別組織、未知の申請、別 step、異なる決定、終端済みの wait では、再開せずに理由とイベント ID を記録する。新しい表は増やさない。
+  - **記録先（H1a-03）。** 既存の `operator_audit` に、`approval:<eventId>` を主キーとして1件ずつ記録する。一致して再開したイベントも記録する。
+    - `actor` は `approval-host`、`action` は `approvalDecision`、`target` は分かれば run ID、`reason` は結果の理由。
+    - `changeinfo` には ID と結果だけを置く。別組織のイベントは、イベント ID だけを置く。
+    - 同じイベント ID の再配送には、最初の結果をそのまま返す。内容が違えば `event_id_reused` で拒否する。
+  - **結果の種類。**
+    - `resumed`：待っている run を再開した。
+    - `held`：待っている run がない（`no_wait_yet`、`wait_finished`）。決定は binding に残り、後で同じ要求を待つ run はすぐにその決定で再開する。
+    - `duplicate`：binding に同じ決定が既にある。
+    - `ignored`：`organization_mismatch`、`request_mismatch`（申請 ID が binding と違う。または、その申請 ID を別の step の binding が持つ）、`decision_conflict`、`event_id_reused`。
+  - 形が不正なイベント（必須項目の欠落など）は、記録せずに例外にする。配送側の誤りだからである。
+- **今の wait との照合（H1a-03）。** 1つの run は、順に複数の binding に結び付くことがある（error 出力から別の承認ノードへ進む場合など）。承認 wait の continuation の `token` に binding の冪等キーを置き、決定・作成要求・作成の拒否は、その binding の wait だけを再開する。
 - **binding より先に届いた場合。** `runId` が空の binding 行に決定を保持する。wait の保存時にその行が見つかれば、保存と同じトランザクションで決定を照合して再開する（H-A13）。
-- **受け取らないもの。** 回答や承認者の資格情報は受け取らない。イベントに入っていても使わない（H-A11）。
+- **受け取らないもの。** 回答や承認者の資格情報は受け取らない。イベントに入っていても使わない（H-A11）。H1a-03 では、イベントから `organization`・`eventId` と決定の7項目だけを、getter を実行せずに読む。ほかの項目は読まない。
 
 ### 7. 照会期限・取消・照合の巡回
 

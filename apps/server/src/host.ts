@@ -4,7 +4,8 @@ import { type SharedOptions, OwnershipLost } from './postgres.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { isPlainObject, parseWorkflow, type ExecutionEngineOptions, type JsonObject, type Workflow } from '@draflow/core';
-import { isApprovalId, type ApprovalPort } from '@draflow/human-task';
+import { isApprovalId, parseApprovalDecision, type ApprovalPort } from '@draflow/human-task';
+import type { ApprovalDecisionOutcome } from './approval.js';
 import { MemoryRuntime, type PublishedWorkflow, type TriggerEvent } from '@draflow/runtime';
 import type { ExecutionSummary } from '@draflow/storage';
 import {
@@ -95,6 +96,50 @@ const MAX_APPROVAL_REASON_LENGTH = 500;
 type ApprovalCreateOutcome =
   | { status: 'created' | 'existing'; requestId: string }
   | { status: 'conflict' | 'rejected'; reason: string };
+
+/** A host decision event, as the host's delivery loop passes it (ADR 0003 §6). */
+export interface ApprovalDecisionEvent {
+  organization: string;
+  /** The host's ID for this delivery. Redelivering it returns the first answer. */
+  eventId: string;
+  decision: {
+    requestId: string;
+    operationId: string;
+    approvalStepId: string;
+    occurrence: number;
+    result: 'approved' | 'rejected' | 'expired' | 'canceled';
+    decidedAt: number;
+    recordRef: string;
+  };
+}
+
+const DECISION_FIELDS = ['requestId', 'operationId', 'approvalStepId', 'occurrence', 'result', 'decidedAt', 'recordRef'];
+
+/** Reads an own data property without running a getter. */
+function own(value: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
+}
+
+/**
+ * Reads only the fields Draflow uses from a decision event. Anything else the host put in
+ * it, such as answers or approver details, is never read (H-A11).
+ */
+function readDecisionEvent(event: unknown) {
+  if (!isPlainObject(event)) throw new TypeError('Expected an approval decision event object');
+  const organization = own(event, 'organization');
+  const eventId = own(event, 'eventId');
+  const decision = own(event, 'decision');
+  if (typeof organization !== 'string' || organization === '') throw new TypeError('Expected an organization');
+  if (!isApprovalId(eventId)) throw new TypeError('Expected an event ID of at most 256 characters');
+  if (!isPlainObject(decision)) throw new TypeError('Expected a decision object');
+  const picked = Object.fromEntries(
+    DECISION_FIELDS.filter((key) => Object.hasOwn(decision, key)).map((key) => [key, own(decision, key)]),
+  );
+  const parsed = parseApprovalDecision(picked);
+  if (!parsed.ok) throw new TypeError(`Invalid approval decision: ${parsed.reason}`);
+  return { organization, eventId, decision: parsed.decision };
+}
 
 /** Checks what the host's port returned. Anything else counts as an unknown outcome. */
 function approvalCreateOutcome(value: unknown): ApprovalCreateOutcome | undefined {
@@ -272,6 +317,23 @@ export class NodeHost {
   }
   get organization() {
     return this.options.shared?.organization ?? this.options.organization;
+  }
+
+  /**
+   * Accepts a decision the host has committed for an approval request (ADR 0003 §6). The
+   * host's delivery loop calls it, as it does `acceptBusiness`. The run waiting on the
+   * request resumes into the decision's branch once; a decision that arrives before the
+   * wait is held for it. Mismatches, conflicts and other organizations' events resume
+   * nothing. Every event is recorded in the operator audit under its event ID, so
+   * redelivery is safe. Throws only for a malformed event or a host without approvals.
+   */
+  acceptApprovalDecision(event: ApprovalDecisionEvent): ApprovalDecisionOutcome {
+    this.#ready();
+    if (!this.options.approvals) throw new Error('This host does not handle approval decisions');
+    const { organization, eventId, decision } = readDecisionEvent(event);
+    const outcome = this.#ledger.acceptApprovalDecision(organization, eventId, decision, this.#scheduleClock.now());
+    if (outcome.status === 'resumed' && !outcome.duplicate) this.#wake();
+    return outcome;
   }
   recordOperatorAlerts(
     evaluate: (metrics: ReturnType<NodeHost['operatorMetrics']>) => { kind: string; run: string | null }[],
