@@ -155,6 +155,33 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
   - **H-A12。** 既存の `continuation.test.mjs`（`examples/approval.json` の 4.4 を含む）は変更なしで通る。
   - **まだ扱わないこと。** 承認を待っている run を取り消すと、今は run が取消で終わり、binding は終わった run を指したまま残る。ホストへの取消の伝播は H1a-04 で加える。
 
+- **H1a-02**　次の内容で実施した。
+  - **承認ノード**（`@draflow/human-task` の `approvalNode`）。
+    - ADR 0003 の表のとおりである（4つの出力、`pinnable: false`、`errorModes: ['errorOutput']`、`externalEffect: 'write'`）。
+    - `operationId` は式で item から読む。ほかの4つのパラメーターは `literal` である。
+    - 入力が1 item でなければ、wait を作らずに失敗する（H-A02）。
+    - 再開時は、`parseApprovalDecision` で決定を検査する。待った要求（`operationId`・承認 step・`occurrence`）と一致するときだけ、結果の出力に `json.approval` を付けて流す。ホストの失敗、不正な決定、別の要求への決定は、どの分岐にも流さない。
+    - durable host でなければ動かない（`package:check` でも確かめる）。
+  - **照会期限。** ホストの設定 `approvalQueryMs` で決める（既定値 24 時間は仮の値で、H1a-04 で決める）。ノードの `dueAt` は使わない。
+  - **作成要求**（`apps/server`）。
+    - binding の保存後、ホストは `approvals.create` を冪等キー付きで呼ぶ。送る直前に `sent` を記録する。
+    - 応答で `requestId` を記録し、`confirmed` にする。
+    - 例外や読めない応答は結果不明として、同じキーで送り直す（1 秒から倍々、最長 60 秒）。
+    - 送る機会は3つある：wait の保存直後、ホストの起動時、共有台帳の巡回。いずれも run の worker lease の外で行う。
+  - **拒否と競合。**
+    - binding を `rejected`・`conflict` にし、run を `failure` 付きで再開する。承認ノードは失敗し、再送はしない。
+    - 同じ要求を後の run が待つと、`unsent` に戻して同じキーで送り直す。ホストが改めて判断する。
+  - **企画書7.8の表の上3行。**
+    - commit 前の停止：binding もホスト申請もない。`create` は binding の commit 後にだけ呼ばれることを試験した。
+    - 作成要求の前の停止：再起動したホストが同じキーで送る。
+    - 応答前の停止：同じキーで同じ申請が返り、申請は1つだけになる。
+  - **H-A08 の Draflow 分。** 待っていた run の後に同じ要求を待つ run は、確定済みの申請を再利用し、`create` を呼ばない。
+  - **`approvalBinding(runId)`。** run が再開した後も、その run の binding を返すようにした（拒否の確認のため）。
+  - **サイズ。** human-task の単体バンドルは 1.65 KB（gzip）である。予算を 2.0 KB とし、core のコードを含まないことも検査する。
+  - **試験。**
+    - `packages/human-task/test/node.test.ts`
+    - `apps/server/test/approval-create.test.mjs`（SQLite と PostgreSQL 18.4。CI の shared-ledger の手順に加えた）
+
 ### 企画書の H1a-01〜05 との対応
 
 企画書第13.3節の H1a-01〜05 は候補である。本書では、core の拡張と binding 表を1つの delta（H1a-01）にまとめ、承認ノードと作成要求を H1a-02 に分けた。企画書との対応は次のとおり。

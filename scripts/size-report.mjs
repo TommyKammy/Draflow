@@ -87,6 +87,24 @@ if (ruleNodeInputs.some((input) => !input.startsWith('packages/rule-node/'))) {
   console.log(`rule-node bundled code outside its package: ${ruleNodeInputs.join(', ')}`);
   process.exitCode = 1;
 }
+// The approval node and its contract. It takes only types from @draflow/core, so no
+// other module may be bundled. Budget: the H1a-02 measurement (1.65 KB) plus 20%; see
+// docs/h1a-plan.md.
+const humanTaskBundle = await build({
+  entryPoints: [join(root, 'packages/human-task/dist/index.js')],
+  bundle: true,
+  write: false,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'browser',
+  metafile: true,
+});
+const humanTaskInputs = Object.keys(humanTaskBundle.metafile.inputs);
+if (humanTaskInputs.some((input) => !input.startsWith('packages/human-task/'))) {
+  console.log(`human-task bundled code outside its package: ${humanTaskInputs.join(', ')}`);
+  process.exitCode = 1;
+}
 const demoFiles = walk(join(root, 'apps/demo/dist/assets'));
 if (demoFiles.length === 0) throw new Error('Build the demo before measuring its bundle');
 const demoGzip = demoFiles.reduce((sum, path) => sum + gzipSync(readFileSync(path)).length, 0);
@@ -94,6 +112,7 @@ for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
+  ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],
 ]) {
   console.log(`${name}: ${format(bytes)} gzip (budget ${budget} KB)`);

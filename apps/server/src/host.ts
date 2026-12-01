@@ -4,7 +4,7 @@ import { type SharedOptions, OwnershipLost } from './postgres.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { isPlainObject, parseWorkflow, type ExecutionEngineOptions, type JsonObject, type Workflow } from '@draflow/core';
-import type { ApprovalPort } from '@draflow/human-task';
+import { isApprovalId, type ApprovalPort } from '@draflow/human-task';
 import { MemoryRuntime, type PublishedWorkflow, type TriggerEvent } from '@draflow/runtime';
 import type { ExecutionSummary } from '@draflow/storage';
 import {
@@ -53,6 +53,11 @@ interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
    * approval requests; without it, they fail. Requires an organization.
    */
   approvals?: ApprovalPort;
+  /**
+   * How long after an approval wait starts the host queries its request, in
+   * milliseconds. Workflows cannot change it. H1a-04 settles the default.
+   */
+  approvalQueryMs?: number;
   businessOnly?: boolean;
   prepareBusiness?: (
     organization: string,
@@ -78,6 +83,29 @@ interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
 
 export class WebhookGone extends Error {}
 
+/** Provisional until H1a-04, which adds the query itself. */
+const DEFAULT_APPROVAL_QUERY_MS = 86_400_000;
+/** Longest wait for one `ApprovalPort.create` call before its outcome counts as unknown. */
+const APPROVAL_CREATE_TIMEOUT_MS = 30_000;
+/** Longest pause between attempts to send the same create request. */
+const MAX_APPROVAL_RETRY_MS = 60_000;
+/** Longest refusal reason kept in a run's error. */
+const MAX_APPROVAL_REASON_LENGTH = 500;
+
+type ApprovalCreateOutcome =
+  | { status: 'created' | 'existing'; requestId: string }
+  | { status: 'conflict' | 'rejected'; reason: string };
+
+/** Checks what the host's port returned. Anything else counts as an unknown outcome. */
+function approvalCreateOutcome(value: unknown): ApprovalCreateOutcome | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const { status, requestId } = value;
+  if ((status === 'created' || status === 'existing') && isApprovalId(requestId)) return { status, requestId };
+  if ((value.status === 'conflict' || value.status === 'rejected') && typeof value.reason === 'string')
+    return { status: value.status, reason: value.reason.slice(0, MAX_APPROVAL_REASON_LENGTH) };
+  return undefined;
+}
+
 export class NodeHost {
   readonly #ledger: ExecutionLedger;
   readonly #httpAuth: HttpAuth | undefined;
@@ -96,6 +124,12 @@ export class NodeHost {
   #poll?: ReturnType<typeof setInterval>;
   #worker: Promise<void> | undefined;
   #fault: Error | undefined;
+  /** In-process backoff for create requests with an unknown outcome, by idempotency key. */
+  readonly #approvalRetry = new Map<string, { attempts: number; at: number }>();
+  readonly #approvalStop = new AbortController();
+  #approvalPass: Promise<void> | undefined;
+  #approvalAgain = false;
+  #cancelApprovalRetry: (() => void) | undefined;
 
   constructor(
     path: string,
@@ -117,6 +151,9 @@ export class NodeHost {
     for (const n of [this.#capacity, this.#ttl, budget, options.maxCallDepth ?? 8]) {
       if (!Number.isSafeInteger(n) || n < 0) throw new RangeError('Invalid host limit');
     }
+    const approvalQueryMs = options.approvalQueryMs ?? DEFAULT_APPROVAL_QUERY_MS;
+    if (!Number.isSafeInteger(approvalQueryMs) || approvalQueryMs < 1)
+      throw new RangeError('Invalid approval query interval');
     if (options.organization && options.shared && options.organization !== options.shared.organization)
       throw Error('Ledger organization mismatch');
     const organization = options.shared?.organization ?? options.organization;
@@ -167,7 +204,7 @@ export class NodeHost {
       options.maxCallDepth ?? 8,
       options.shared,
       options.organization,
-      options.approvals !== undefined,
+      options.approvals !== undefined ? approvalQueryMs : undefined,
     );
     if (this.#ledger.shared)
       this.#ledger.shared.onDisconnect = () =>
@@ -200,6 +237,8 @@ export class NodeHost {
                 if (this.#ledger.canceled(id) || !shared.ownsLiveRun(id)) controller.abort();
               }
               if (!this.#stopping) this.#wake();
+              // Another worker may have stopped between saving a binding and sending it.
+              if (!this.#stopping) this.#sendApprovals();
             }
             if (!this.#stopping && this.#schedules()) this.#tickSchedules();
           } catch (error) {
@@ -215,6 +254,8 @@ export class NodeHost {
       }
       this.#armSchedules();
       this.#wake();
+      // Bindings saved before a stop may still need their create request (ADR 0003 §5).
+      this.#sendApprovals();
     } catch (error) {
       this.#ledger.close();
       throw error;
@@ -352,7 +393,7 @@ export class NodeHost {
   isWaitDue(dueAt: number) {
     return dueAt <= this.#scheduleClock.now();
   }
-  /** The approval binding a run is waiting on, if any (ADR 0003). */
+  /** The approval binding attached to a run, if any (ADR 0003). */
   approvalBinding(runId: string) {
     return this.#ledger.approvalBinding(runId);
   }
@@ -957,6 +998,7 @@ export class NodeHost {
     );
     if (result.status === 'waiting') {
       this.#armSchedules();
+      this.#sendApprovals();
       return;
     }
     const tasks = executionTasks(result.runData);
@@ -979,15 +1021,89 @@ export class NodeHost {
     });
   }
 
+  /**
+   * Sends the approval create requests that are unsent, or sent with no known outcome,
+   * after their binding was saved (ADR 0003 §5). Every attempt for a request sends the
+   * same idempotency key, so the host returns the request it already created. A thrown
+   * error or an unreadable answer is an unknown outcome and is retried with backoff; a
+   * refusal is final. Runs one pass at a time, outside any run's worker lease.
+   */
+  #sendApprovals() {
+    const port = this.options.approvals;
+    if (!port || this.#stopping || this.#fault || !this.#executes()) return;
+    if (this.#approvalPass) {
+      this.#approvalAgain = true;
+      return;
+    }
+    const pass = async () => {
+      do {
+        this.#approvalAgain = false;
+        await this.#sendApprovalBatch(port);
+      } while (this.#approvalAgain && !this.#stopping && !this.#fault);
+    };
+    const shared = this.#ledger.shared;
+    this.#approvalPass = (shared ? shared.lease.exit(pass) : pass())
+      .catch((error) => this.#workerFailed(error))
+      .finally(() => {
+        this.#approvalPass = undefined;
+      });
+  }
+
+  async #sendApprovalBatch(port: ApprovalPort) {
+    const pending = this.#ledger.pendingApprovalCreates();
+    const live = new Set(pending.map((p) => p.key));
+    for (const key of this.#approvalRetry.keys()) if (!live.has(key)) this.#approvalRetry.delete(key);
+    let next = Infinity;
+    for (const { key, request } of pending) {
+      if (this.#stopping || this.#fault) return;
+      const retry = this.#approvalRetry.get(key);
+      if (retry && retry.at > this.#scheduleClock.now()) {
+        next = Math.min(next, retry.at);
+        continue;
+      }
+      this.#ledger.markApprovalSent(key);
+      let outcome: ApprovalCreateOutcome | undefined;
+      try {
+        const signal = AbortSignal.any([this.#approvalStop.signal, AbortSignal.timeout(APPROVAL_CREATE_TIMEOUT_MS)]);
+        outcome = approvalCreateOutcome(await port.create({ ...request }, key, signal));
+      } catch {
+        outcome = undefined;
+      }
+      if (this.#stopping || this.#fault) return;
+      if (outcome === undefined) {
+        const attempts = (retry?.attempts ?? 0) + 1;
+        const at = this.#scheduleClock.now() + Math.min(MAX_APPROVAL_RETRY_MS, 1000 * 2 ** (attempts - 1));
+        this.#approvalRetry.set(key, { attempts, at });
+        next = Math.min(next, at);
+        continue;
+      }
+      this.#approvalRetry.delete(key);
+      if (this.#ledger.settleApprovalCreate(key, request.runId, outcome)) this.#wake();
+    }
+    this.#cancelApprovalRetry?.();
+    this.#cancelApprovalRetry =
+      next === Infinity
+        ? undefined
+        : this.#scheduleClock.arm(
+            () => {
+              this.#cancelApprovalRetry = undefined;
+              this.#sendApprovals();
+            },
+            Math.max(0, next - this.#scheduleClock.now()),
+          );
+  }
+
   /** On timeout retain ownership until the process exits or close is called again. */
   async close(deadlineMs = 5000) {
     if (this.#closed) return;
     this.#stopping = true;
     this.#cancelSchedule?.();
+    this.#cancelApprovalRetry?.();
+    this.#approvalStop.abort();
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
-        Promise.all([this.#worker, ...this.#parallel]),
+        Promise.all([this.#worker, ...this.#parallel, this.#approvalPass]),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('Worker shutdown deadline exceeded')), deadlineMs);
         }),

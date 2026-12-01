@@ -1,6 +1,7 @@
 // H1a-01 (ADR 0003): an approval wait is a host-handled wait saved together with its
 // binding. No token, timer or operator path can resume it. Runs on SQLite, and on
-// PostgreSQL when DRAFLOW_TEST_POSTGRES is set.
+// PostgreSQL when DRAFLOW_TEST_POSTGRES is set. The create request is covered by
+// approval-create.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -21,7 +22,11 @@ const trigger = {
   ports: { inputs: [], outputs: [{ type: 'main' }] },
   parameters: [],
 };
-/** Stands in for the approval node until H1a-02: suspends on the request in its item. */
+/**
+ * Suspends on whatever request its item carries, so the ledger's own checks and binding
+ * rules can be tested apart from the approval node. Its `dueAt` is ignored: the host's
+ * `approvalQueryMs` decides.
+ */
 const approvalWait = {
   type: 'test.approvalWait',
   version: 1,
@@ -29,7 +34,7 @@ const approvalWait = {
   ports: { inputs: [{ type: 'main', required: true }], outputs: [{ type: 'main' }] },
   parameters: [],
   pinnable: false,
-  wait: (ctx) => ({ mode: 'host', kind: 'approval', dueAt: ctx.items[0].json.queryAt, request: ctx.items[0].json.request }),
+  wait: (ctx) => ({ mode: 'host', kind: 'approval', dueAt: 0, request: ctx.items[0].json.request }),
   execute: (ctx) => [...ctx.items],
 };
 const registry = new NodeRegistry().registerAll([...standardNodes, trigger, approvalWait]);
@@ -53,8 +58,9 @@ const request = (overrides = {}) => ({
   policyRevision: 3,
   ...overrides,
 });
+/** A host that never answers a create request, so bindings keep their saved state. */
 const port = {
-  create: async () => assert.fail('H1a-01 does not create requests'),
+  create: (_request, _key, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
   query: async () => ({ status: 'pending' }),
   cancel: async () => ({ status: 'canceled' }),
 };
@@ -82,22 +88,26 @@ function setup(t, { approvals = port, organization = randomUUID() } = {}) {
   };
   return { open, organization };
 }
-function start(host, req, queryAt = Date.now() + 86_400_000) {
-  return host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { request: req, queryAt } }] });
+function start(host, req) {
+  return host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { request: req } }] });
 }
 
 test('an approval wait saves its binding with a key fixed by organization and request', async (t) => {
   const { open, organization } = setup(t);
-  const host = open();
+  const host = open({ approvalQueryMs: 3_600_000 });
   host.activate('approval', host.publish(flow));
   const req = request();
-  const queryAt = Date.now() + 3_600_000;
-  const id = start(host, req, queryAt);
-  await until(() => host.receipt(id).state === 'waiting');
+  const before = Date.now();
+  const id = start(host, req);
+  // The host sends the create request right after saving; this port never answers it.
+  await until(() => host.approvalBinding(id)?.createState === 'sent');
+  const after = Date.now();
 
   const binding = host.approvalBinding(id);
+  const queryAt = Number(binding.queryAt);
+  assert.ok(queryAt >= before + 3_600_000 && queryAt <= after + 3_600_000, 'the host setting decides the query time');
   assert.deepEqual(
-    { ...binding, occurrence: Number(binding.occurrence), policyRevision: Number(binding.policyRevision), queryAt: Number(binding.queryAt) },
+    { ...binding, occurrence: Number(binding.occurrence), policyRevision: Number(binding.policyRevision), queryAt },
     {
       ...req,
       runId: id,
@@ -105,7 +115,7 @@ test('an approval wait saves its binding with a key fixed by organization and re
         .update(JSON.stringify([organization, req.operationId, req.approvalStepId, req.occurrence]))
         .digest('hex'),
       requestId: null,
-      createState: 'unsent',
+      createState: 'sent',
       decision: null,
       cancelState: null,
       queryAt,
@@ -117,9 +127,12 @@ test('an approval wait saves its binding with a key fixed by organization and re
 test('no token, timer or operator path can resume an approval wait', async (t) => {
   let now = Date.now();
   const { open, organization } = setup(t);
-  const host = open({ scheduleClock: { now: () => now, arm: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); } } });
+  const host = open({
+    approvalQueryMs: 1_000,
+    scheduleClock: { now: () => now, arm: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); } },
+  });
   host.activate('approval', host.publish(flow));
-  const id = start(host, request(), now + 1_000);
+  const id = start(host, request());
   await until(() => host.receipt(id).state === 'waiting');
 
   // waitInfo hides it, so resolveWait has nothing to match.
