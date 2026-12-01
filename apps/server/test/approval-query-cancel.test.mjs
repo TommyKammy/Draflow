@@ -519,3 +519,34 @@ test('a refused create learned while canceling resumes the run that took the req
   assert.equal(host.receipt(again).outcome, 'error');
   assert.deepEqual(await branchesRun(host, again), []);
 });
+
+test('a create learned while canceling is kept for the run that took the request over during the call', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  let answer;
+  const gate = new Promise((resolve) => (answer = resolve));
+  remote.script.create.push(new Error('response lost'), gate);
+  const first = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => remote.calls('create').length === 1);
+  host.cancel(first);
+  await until(() => host.receipt(first).state === 'finished');
+  clock.advance(1_000);
+  // The cancel creates again with the same key to learn the request ID; the call is on its way.
+  await until(() => remote.calls('create').length === 2);
+
+  const again = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => host.receipt(again).state === 'waiting');
+  answer({ status: 'created', requestId: 'req-' + operationId });
+  await until(() => host.approvalBinding(again).cancelState === 'confirmed');
+  const binding = host.approvalBinding(again);
+  assert.equal(binding.createState, 'confirmed');
+  assert.equal(binding.requestId, 'req-' + operationId);
+
+  // The host canceled the request; its event never came, so the query finds out.
+  remote.script.query.push({ status: 'terminal', decision: decisionFor(operationId, { result: 'canceled' }) });
+  clock.advance(QUERY_MS);
+  await until(() => host.receipt(again).state === 'finished');
+  assert.deepEqual(await branchesRun(host, again), ['canceled']);
+});

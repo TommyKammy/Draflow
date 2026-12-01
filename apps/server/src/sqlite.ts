@@ -2053,19 +2053,22 @@ export class ExecutionLedger {
    * the binding. A refusal is final: the waiting run resumes with the reason as its
    * failure, so the approval node fails instead of taking a branch. Returns whether a run
    * was resumed.
+   *
+   * The outcome belongs to the key, not to the run that sent the create: a later run may
+   * have taken the binding over while the call was on its way, and it is that run's wait
+   * the outcome settles.
    */
   settleApprovalCreate(
     key: string,
-    runId: string,
     outcome: { status: 'created' | 'existing'; requestId: string } | { status: 'conflict' | 'rejected'; reason: string },
   ) {
     let resumed = false;
     this.#transaction(() => {
       const row = this.#prepare(
-        `SELECT b.requestId,b.createState,c.mode,c.response,r.state FROM approval_bindings b
+        `SELECT b.runId,b.requestId,b.createState,c.mode,c.response,r.state FROM approval_bindings b
         JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
-        WHERE b.idempotencyKey=? AND b.runId=?`,
-      ).get(key, runId);
+        WHERE b.idempotencyKey=?`,
+      ).get(key);
       if (!row || !['unsent', 'sent'].includes(String(row.createState))) return;
       if ('requestId' in outcome && (row.requestId === null || row.requestId === outcome.requestId)) {
         this.#prepare("UPDATE approval_bindings SET requestId=?,createState='confirmed' WHERE idempotencyKey=?").run(
@@ -2080,7 +2083,7 @@ export class ExecutionLedger {
           : { status: 'conflict' as const, reason: 'the host returned another request for this key' };
       this.#prepare('UPDATE approval_bindings SET createState=? WHERE idempotencyKey=?').run(refusal.status, key);
       if (row.mode === 'host' && row.response === null && row.state === 'waiting') {
-        this.#resume(runId, {
+        this.#resume(String(row.runId), {
           reason: 'result',
           data: {},
           failure: `Approval request ${refusal.status === 'conflict' ? 'conflicts with another request' : 'rejected by the host'}: ${refusal.reason}`,

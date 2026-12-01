@@ -1198,7 +1198,7 @@ export class NodeHost {
       if (!this.#ledger.markApprovalSent(key)) continue;
       const outcome = await attempt('create:' + key, (signal) => port.create({ ...request }, key, signal), approvalCreateOutcome);
       if (halted()) return;
-      if (outcome && this.#ledger.settleApprovalCreate(key, request.runId, outcome)) this.#wake();
+      if (outcome && this.#ledger.settleApprovalCreate(key, outcome)) this.#wake();
     }
 
     for (const intent of this.#ledger.pendingApprovalCancels()) {
@@ -1214,8 +1214,9 @@ export class NodeHost {
         );
         if (halted()) return;
         if (!created) continue;
-        // A later run may have taken the binding over and be waiting on it: a refusal resumes it.
-        if (this.#ledger.settleApprovalCreate(key, runId, created)) this.#wake();
+        // The outcome settles whichever run holds the binding now: a later run may have taken it
+        // over while the call was on its way. A refusal resumes that run.
+        if (this.#ledger.settleApprovalCreate(key, created)) this.#wake();
         if (!('requestId' in created)) {
           this.#ledger.confirmApprovalCancelLocally(key, runId, now());
           continue;
