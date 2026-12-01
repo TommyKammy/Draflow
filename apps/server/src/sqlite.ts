@@ -4,7 +4,7 @@ import {
   describeDelivery,
   type BusinessDelivery,
 } from './business.js';
-import { approvalKey, approvalSchema, type ApprovalDecisionOutcome } from './approval.js';
+import { APPROVAL_QUERY_BATCH, approvalKey, approvalSchema, type ApprovalDecisionOutcome } from './approval.js';
 import {
   APPROVAL_WAIT_KIND,
   parseApprovalWaitRequest,
@@ -426,6 +426,14 @@ export class ExecutionLedger {
       for (const row of rows) {
         const run = String(row.runId);
         this.#prepare('INSERT OR IGNORE INTO canceledRuns VALUES(?)').run(run);
+        // A run waiting on an approval keeps the cancel intent with its binding, so the
+        // host's request is canceled too, even after a stop (ADR 0003 §7).
+        if (this.#organization !== undefined)
+          this.#prepare(
+            `UPDATE approval_bindings SET cancelState='requested' WHERE runId=? AND cancelState IS NULL
+            AND decision IS NULL AND idempotencyKey IN
+              (SELECT token FROM continuations WHERE runId=? AND mode='host' AND response IS NULL)`,
+          ).run(run, run);
         this.#prepare('DELETE FROM syncQueue WHERE runId=?').run(run);
         this.#prepare('UPDATE pageRuns SET retryAt=NULL WHERE runId=?').run(run);
         this.#prepare("INSERT INTO transitions VALUES(?, '', ?, 'cancelRequested')").run(run, this.#now());
@@ -1648,10 +1656,16 @@ export class ExecutionLedger {
         )
           throw new Error('Approval binding conflict: another run is waiting on this request');
         // The same request again, for example after a redrive: keep its host state. A create
-        // the host refused is sent again with the same key, so the host decides again.
+        // the host refused is sent again with the same key, so the host decides again. The
+        // earlier run's cancel no longer holds this wait back: a confirmed one is done (the
+        // host's request is terminal, and a query finds out how), and one for a request the
+        // host never had has nothing left to cancel. A cancel still on its way is kept.
         this.#prepare(
           `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?,
-          createState=CASE WHEN createState IN ('rejected','conflict') THEN 'unsent' ELSE createState END
+          createState=CASE WHEN createState IN ('rejected','conflict') THEN 'unsent' ELSE createState END,
+          cancelState=CASE WHEN cancelState='confirmed' THEN NULL
+            WHEN cancelState='requested' AND createState IN ('unsent','rejected','conflict') THEN NULL
+            ELSE cancelState END
           WHERE operationId=? AND approvalStepId=? AND occurrence=?`,
         ).run(
           state.runId,
@@ -1869,11 +1883,168 @@ export class ExecutionLedger {
   }
 
   /** Records that a create request is going out. Its outcome stays unknown until settled. */
-  markApprovalSent(key: string) {
+  markApprovalSent(key: string): boolean {
+    return this.#transaction(
+      () =>
+        this.#prepare(
+          `UPDATE approval_bindings SET createState='sent'
+          WHERE idempotencyKey=? AND createState IN ('unsent','sent') AND cancelState IS NULL`,
+        ).run(key).changes > 0,
+    );
+  }
+
+  /** The approval waits a query is due for: confirmed, undecided, and still waited on. */
+  #queryable = `FROM approval_bindings b JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
+    JOIN runs r ON r.runId=b.runId
+    WHERE b.createState='confirmed' AND b.decision IS NULL AND b.requestId IS NOT NULL
+    AND c.mode='host' AND c.response IS NULL AND r.state='waiting'`;
+
+  /** Approval requests whose query time has come (ADR 0003 §7). */
+  dueApprovalQueries(now: number): {
+    key: string;
+    runId: string;
+    requestId: string;
+    operationId: string;
+    approvalStepId: string;
+    occurrence: number;
+  }[] {
+    if (this.#approvalQueryMs === undefined) return [];
+    return this.#prepare(
+      `SELECT b.idempotencyKey,b.runId,b.requestId,b.operationId,b.approvalStepId,b.occurrence
+      ${this.#queryable} AND b.queryAt<=? ORDER BY b.queryAt LIMIT ${APPROVAL_QUERY_BATCH}`,
+    )
+      .all(now)
+      .map((row) => ({
+        key: String(row.idempotencyKey),
+        runId: String(row.runId),
+        requestId: String(row.requestId),
+        operationId: String(row.operationId),
+        approvalStepId: String(row.approvalStepId),
+        occurrence: Number(row.occurrence),
+      }));
+  }
+
+  /** When the next approval query is due, if any wait needs one. */
+  nextApprovalQuery(): number | undefined {
+    if (this.#approvalQueryMs === undefined) return undefined;
+    const row = this.#prepare(`SELECT MIN(b.queryAt) AS next ${this.#queryable}`).get();
+    return row?.next == null ? undefined : Number(row.next);
+  }
+
+  /**
+   * Puts the next query of a still-pending request one query interval away. `note`, when
+   * given, is recorded as a transition of the waiting run.
+   */
+  rescheduleApprovalQuery(key: string, runId: string, now: number, note?: string) {
+    const queryAt = now + this.#approvalQueryMs!;
     this.#transaction(() => {
-      this.#prepare("UPDATE approval_bindings SET createState='sent' WHERE idempotencyKey=? AND createState='unsent'").run(
-        key,
+      if (!this.#prepare('UPDATE approval_bindings SET queryAt=? WHERE idempotencyKey=? AND decision IS NULL').run(queryAt, key).changes)
+        return;
+      this.#prepare("UPDATE continuations SET dueAt=? WHERE runId=? AND token=? AND mode='host'").run(queryAt, runId, key);
+      if (note) this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(runId, now, note);
+    });
+  }
+
+  /**
+   * Moves a query that failed to its retry time, so the next batch of due queries reaches
+   * other requests instead of the same failing ones.
+   */
+  deferApprovalQuery(key: string, runId: string, queryAt: number) {
+    this.#transaction(() => {
+      if (
+        !this.#prepare('UPDATE approval_bindings SET queryAt=? WHERE idempotencyKey=? AND decision IS NULL AND queryAt<?').run(
+          queryAt,
+          key,
+          queryAt,
+        ).changes
+      )
+        return;
+      this.#prepare("UPDATE continuations SET dueAt=? WHERE runId=? AND token=? AND mode='host'").run(queryAt, runId, key);
+    });
+  }
+
+  /** Records an approval event on a run's transitions, such as an answer that was not used. */
+  noteApproval(runId: string, reason: string, now: number) {
+    this.#transaction(() => {
+      this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(runId, now, reason);
+    });
+  }
+
+  /** Cancel intents not yet confirmed by the host, with what a create retry would need. */
+  pendingApprovalCancels(): {
+    key: string;
+    runId: string;
+    requestId: string | null;
+    createState: string;
+    request: ApprovalCreateRequest;
+  }[] {
+    if (this.#approvalQueryMs === undefined) return [];
+    return this.#prepare(
+      `SELECT b.*,(SELECT t.nodeId FROM transitions t WHERE t.runId=b.runId AND t.reason='waiting:host:approval'
+        ORDER BY t.at DESC LIMIT 1) AS waitNode FROM approval_bindings b WHERE b.cancelState='requested'`,
+    )
+      .all()
+      .map((row) => ({
+        key: String(row.idempotencyKey),
+        runId: String(row.runId),
+        requestId: row.requestId === null ? null : String(row.requestId),
+        createState: String(row.createState),
+        request: {
+          tenantId: this.#organization!,
+          operationId: String(row.operationId),
+          approvalStepId: String(row.approvalStepId),
+          occurrence: Number(row.occurrence),
+          policyId: String(row.policyId),
+          policyRevision: Number(row.policyRevision),
+          runId: String(row.runId),
+          nodeId: String(row.waitNode ?? ''),
+        },
+      }));
+  }
+
+  /**
+   * Confirms a cancel intent the host never has to see: the create was never sent, or the
+   * host refused it, so no request exists there. Returns whether it was confirmed.
+   */
+  confirmApprovalCancelLocally(key: string, runId: string, now: number): boolean {
+    return this.#transaction(() => {
+      const done =
+        this.#prepare(
+          `UPDATE approval_bindings SET cancelState='confirmed' WHERE idempotencyKey=? AND cancelState='requested'
+          AND createState IN ('unsent','rejected','conflict')`,
+        ).run(key).changes > 0;
+      if (done) this.#prepare("INSERT INTO transitions VALUES(?, '', ?, 'approval:cancel-confirmed')").run(runId, now);
+      return done;
+    });
+  }
+
+  /**
+   * Records the host's answer to a cancel. A request the host had already decided keeps
+   * that decision, matched like a decision event; the canceled run still takes no branch.
+   */
+  settleApprovalCancel(
+    key: string,
+    runId: string,
+    outcome: { status: 'canceled' } | { status: 'alreadyTerminal'; decision: ApprovalDecision },
+    now: number,
+  ): ApprovalDecisionOutcome | undefined {
+    return this.#transaction(() => {
+      const row = this.#prepare(
+        "SELECT requestId FROM approval_bindings WHERE idempotencyKey=? AND cancelState='requested'",
+      ).get(key);
+      if (!row) return undefined;
+      const matched =
+        outcome.status === 'alreadyTerminal'
+          ? this.acceptApprovalDecision(this.#organization!, 'cancel:' + String(row.requestId), outcome.decision, now)
+          : undefined;
+      this.#prepare("UPDATE approval_bindings SET cancelState='confirmed' WHERE idempotencyKey=?").run(key);
+      this.#prepare('INSERT INTO transitions VALUES(?, ?, ?, ?)').run(
+        runId,
+        '',
+        now,
+        outcome.status === 'canceled' ? 'approval:cancel-confirmed' : 'approval:cancel-terminal:' + outcome.decision.result,
       );
+      return matched;
     });
   }
 
@@ -1882,19 +2053,22 @@ export class ExecutionLedger {
    * the binding. A refusal is final: the waiting run resumes with the reason as its
    * failure, so the approval node fails instead of taking a branch. Returns whether a run
    * was resumed.
+   *
+   * The outcome belongs to the key, not to the run that sent the create: a later run may
+   * have taken the binding over while the call was on its way, and it is that run's wait
+   * the outcome settles.
    */
   settleApprovalCreate(
     key: string,
-    runId: string,
     outcome: { status: 'created' | 'existing'; requestId: string } | { status: 'conflict' | 'rejected'; reason: string },
   ) {
     let resumed = false;
     this.#transaction(() => {
       const row = this.#prepare(
-        `SELECT b.requestId,b.createState,c.mode,c.response,r.state FROM approval_bindings b
+        `SELECT b.runId,b.requestId,b.createState,c.mode,c.response,r.state FROM approval_bindings b
         JOIN runs r ON r.runId=b.runId LEFT JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
-        WHERE b.idempotencyKey=? AND b.runId=?`,
-      ).get(key, runId);
+        WHERE b.idempotencyKey=?`,
+      ).get(key);
       if (!row || !['unsent', 'sent'].includes(String(row.createState))) return;
       if ('requestId' in outcome && (row.requestId === null || row.requestId === outcome.requestId)) {
         this.#prepare("UPDATE approval_bindings SET requestId=?,createState='confirmed' WHERE idempotencyKey=?").run(
@@ -1909,7 +2083,7 @@ export class ExecutionLedger {
           : { status: 'conflict' as const, reason: 'the host returned another request for this key' };
       this.#prepare('UPDATE approval_bindings SET createState=? WHERE idempotencyKey=?').run(refusal.status, key);
       if (row.mode === 'host' && row.response === null && row.state === 'waiting') {
-        this.#resume(runId, {
+        this.#resume(String(row.runId), {
           reason: 'result',
           data: {},
           failure: `Approval request ${refusal.status === 'conflict' ? 'conflicts with another request' : 'rejected by the host'}: ${refusal.reason}`,
