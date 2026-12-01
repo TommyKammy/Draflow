@@ -1700,16 +1700,20 @@ export class ExecutionLedger {
 
   /**
    * Approval waits saved before host continuations named their binding have an empty
-   * token. Each one is saved in the same transaction as its binding, with the binding's
-   * queryAt as its dueAt, so that pair identifies the binding. Idempotent.
+   * token. Each one was saved in the same transaction as its binding, with the binding's
+   * queryAt as its dueAt. A run can hold several bindings with the same queryAt: before
+   * decisions were taken in, a run only moved past an approval wait when the host refused
+   * its create, so every earlier binding is `rejected` or `conflict`. The one binding of
+   * the run that is neither, and is undecided, is the current one. A wait with no single
+   * such binding is left as it is. Idempotent.
    */
   #backfillApprovalTokens() {
+    const current = `FROM approval_bindings b WHERE b.runId=continuations.runId AND b.queryAt=continuations.dueAt
+      AND b.createState NOT IN ('rejected','conflict') AND b.decision IS NULL`;
     this.#transaction(() => {
       this.#prepare(
-        `UPDATE continuations SET token=(SELECT b.idempotencyKey FROM approval_bindings b
-          WHERE b.runId=continuations.runId AND b.queryAt=continuations.dueAt LIMIT 1)
-        WHERE mode='host' AND token='' AND EXISTS(SELECT 1 FROM approval_bindings b
-          WHERE b.runId=continuations.runId AND b.queryAt=continuations.dueAt)`,
+        `UPDATE continuations SET token=(SELECT MIN(b.idempotencyKey) ${current})
+        WHERE mode='host' AND token='' AND (SELECT COUNT(*) ${current})=1`,
       ).run();
     });
   }

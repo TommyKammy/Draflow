@@ -193,7 +193,9 @@ Prood の承認記録に依存する部分（申請を作る API、決定イベ�
   - **Codex レビューの指摘で加えた規則。**
     - 申請 ID を別の binding が持っていれば、対象の binding があっても `request_mismatch` にする。対象の binding の申請 ID がまだ分からない場合も同じである。
     - 承認 wait の continuation の `token` に binding の冪等キーを置く。決定・作成要求の送信・作成の拒否で run を再開できるのは、run が今待っている binding だけである。error 出力から別の承認ノードに進んだ run が、前の binding への遅れた決定で再開されることはない（`held`・`wait_finished`）。
-    - それ以前に保存された承認 wait は `token` が空である。台帳を開くときに、binding の `queryAt` と continuation の `dueAt` が一致する binding のキーで埋める（同じトランザクションで同じ値を保存しているため、一意に決まる）。
+    - それ以前に保存された承認 wait は `token` が空である。台帳を開くときに、その run の binding のうち、`queryAt` が continuation の `dueAt` と一致し、拒否（`rejected`・`conflict`）も決定もされていないもののキーで埋める。
+      - 決定の受付がなかった H1a-02 までは、run が承認 wait を抜けるのは作成の拒否だけである。そのため、前の binding はすべて拒否済みで、今の binding は1つに決まる。同じミリ秒に保存されて `queryAt` が同じでも同じである。
+      - 1つに決まらない wait には触れない。
   - **試験。** `apps/server/test/approval-decision.test.mjs`（SQLite と PostgreSQL 18.4。CI の shared-ledger の手順に加えた）。次のことを確かめた。
     - 4つの分岐への再開
     - 再配送と重複

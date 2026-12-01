@@ -465,3 +465,48 @@ test('approval waits saved before continuations named their binding still create
   await until(() => host.receipt(id).state === 'finished');
   assert.deepEqual(await executed(host, id), ['approved']);
 });
+
+test('the backfill picks the current binding when an earlier refused one shares its query time', async (t) => {
+  const { open, organization, path } = setup(t);
+  const port = {
+    async create(request) {
+      return request.approvalStepId === 'manager'
+        ? { status: 'rejected', reason: 'no manager' }
+        : { status: 'created', requestId: 'req-director-' + request.operationId };
+    },
+    query: async () => ({ status: 'pending' }),
+    cancel: async () => ({ status: 'canceled' }),
+  };
+  let host = open({ approvals: port });
+  const operationId = 'op-' + randomUUID();
+  const second = approvalOn('second', 'director');
+  second.parameters = { ...second.parameters, operationId };
+  const chained = {
+    ...flow,
+    id: 'chained',
+    nodes: [triggerNode, approvalOn('first', 'manager', { onError: 'errorOutput' }), second, ...flow.nodes.slice(2)],
+    connections: [link('a', 'first'), link('first', 'second', 'error'), ...branches.map((b, i) => link('second', b, 'main', i))],
+  };
+  host.activate('chained', host.publish(chained));
+  const id = host.accept('chained', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+  await until(() => host.approvalBinding(id)?.approvalStepId === 'director' && host.approvalBinding(id).createState === 'confirmed');
+  const queryAt = Number(host.approvalBinding(id).queryAt);
+  await host.close();
+  // As H1a-02 left it, with both waits saved in the same millisecond.
+  await rewrite(organization, path, [
+    [`UPDATE {schema}.continuations SET token='' WHERE "runId"=$1`, [id]],
+    [`UPDATE {schema}.approval_bindings SET "queryAt"=$1 WHERE "runId"=$2`, [queryAt, id]],
+  ]);
+
+  host = open({ approvals: port });
+  assert.equal(host.approvalBinding(id).approvalStepId, 'director');
+  assert.deepEqual(host.acceptApprovalDecision(event(organization, decisionFor(operationId))), {
+    status: 'held',
+    reason: 'wait_finished',
+  });
+  const director = decisionFor(operationId, { approvalStepId: 'director', requestId: 'req-director-' + operationId });
+  assert.equal(host.acceptApprovalDecision(event(organization, director)).status, 'resumed');
+  await until(() => host.receipt(id).state === 'finished');
+  const run = await host.history.get('chained', id);
+  assert.deepEqual(run.tasks.map((task) => task.nodeId).filter((node) => branches.includes(node)), ['approved']);
+});
