@@ -122,8 +122,15 @@ interface Receipt {
   - **失効。** 既存の `revoke` で表す。`answer` は回答時に本人のアカウント有効性を確かめ直す（第7.4節）。
   - **同時の回答。** `Promise.all` で送る。H1a の `concurrent-answers` と同じく、どちらの順序でも結果が集約表を満たすことを確かめる。ALL の承認と却下は `rejected`、ANY の承認と却下は `approved` になる。
   - **欠陥のあるホスト。** kit の試験に4件を足した。ALL を最初の承認で終える（ANY と同じ集約）、途中の回答で決定イベントを出す、失効者を人数から外す、作成済みの申請が承認者の元の変更に従う。それぞれ該当する case が失敗する。kit の網羅の試験に H-B01 を加えた。
-- **H1b-03**
-  - NodeHost の変更は想定しない。決定イベントの形、照会の結果、取消の結果は H1a と同じだからである。試験が落ちた場合は、その原因をこの issue で直す。
+- **H1b-03**　次の内容で実施した。
+  - **試験。** `apps/server/test/approval-conformance.test.mjs` に5件を足した。ワークフローのポリシーを場面から選べるようにし、テスト用ホストの `allPolicy`・`anyPolicy` で次を確かめる。
+    - ALL で1人目の承認の後、決定イベントは出ない。照会期限の照会は `pending` を返し、`queryAt` が次の間隔に進み、run は `waiting` のまま分岐に進まない。2人目の承認で一度だけ再開し、再配送は重複として何も再開しない。
+    - 集約の結果どおりの分岐に進む。ALL の承認と却下は Rejected、ANY の却下と承認は Approved、ANY の全員の却下は Rejected。
+    - ALL で未回答者が失効しても run は待ち続け、ホストの期限切れで Expired に進む。
+    - 途中まで回答がある run を取り消すと、ホストの申請は `canceled` になり、受理済みの回答は receipt に残る。run は分岐に進まない。
+    - ANY の承認の後の redrive は、作成も照会も呼ばず、同じ申請を使って Approved に進む。
+  - **NodeHost。** 変更は要らなかった。決定イベントの形、照会の結果、取消の結果が H1a と同じだからである。
+  - **実行。** SQLite と PostgreSQL 16 で通した。CI の shared-ledger は、この試験を既に PostgreSQL で実行している。
 
 ## H1 受入条件との対応
 
