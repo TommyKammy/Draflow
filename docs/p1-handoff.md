@@ -128,7 +128,7 @@ Prood の計画では、通常承認は PR 20 として計画されているが�
 | `edit` | タスクの直接編集。`subject` は `dueOn`、`note` は期限と無関係の項目に当たる |
 | `record` | タスクの現在の状態（`recordVersion` と `subjectContentVersion`） |
 | `commandResult` | 保存した command の結果を再取得する |
-| `businessEvents` | テナントの outbox にある業務イベント（企画書第9.2節の項目） |
+| `businessEvents` | 最終コマンド（`execute` と `cancelOperation`）が outbox に入れた業務イベントを、確定順に返す（企画書第9.2節の項目）。申請そのもののイベント（`openOperation` の `dueChange.requested`）は含めない |
 | `faults`（任意） | 障害の注入。commit 前に止める、commit 後に応答だけを失う、承認記録の照会を一時的に失敗させる |
 | `multiApproval`（任意） | 複数人承認。`setApprovers` は、方針の承認者の出どころ（ロールやグループ）を管理者として変更する操作に当たる |
 | `close`（任意） | case ごとに資源を解放する |
@@ -144,7 +144,7 @@ Prood の計画では、通常承認は PR 20 として計画されているが�
   - `selfPolicy`：申請者自身
   - `allPolicy`：承認者2人で ALL
   - `anyPolicy`：承認者2人で ANY
-  - `duplicatePolicy`：同じ承認者を2回含む ALL
+  - `duplicatePolicy`：承認者を2回、2人目の承認者を1回並べた ALL（正規化すると2人）
   - `groupSelfPolicy`：承認者と申請者の ANY
 - **その他。** 承認 step の ID と、申請から期限までの時間（`approvalMs`）。
 
@@ -235,6 +235,7 @@ describe('Draflow host conformance', () => {
 - **拒否した場合。** 業務レコード・業務イベント・決定イベントを、どれも変えない。キットはこれを毎回確かめる。
 - **割当の固定。** 作成後に承認者の出どころが変わっても、作成済みの申請の割当は変えない。新しい申請は、新しい割当を使う。
 - **receipt の参照。** 呼び出し側が示した receipt の参照は、それだけでは証拠にならない。Prood は自分の承認記録で照合する。
+- **業務イベントの範囲。** `openOperation` は実際の申請の use case を通すので、`dueChange.requested` も outbox に入る。キットが数えるのは最終コマンドのイベントだけなので、`businessEvents` の実装ではこれを除く。outbox そのものから外すのではない。
 
 ## 7. P1 でやらないこと
 
