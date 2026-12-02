@@ -7,6 +7,7 @@ import {
   keyFor,
   runConformance,
   type ConformanceHost,
+  type DecisionEvent,
   type PolicyRef,
   type Scene,
 } from '../src/index.js';
@@ -38,9 +39,9 @@ describe('the conformance kit against the test host', () => {
     expect(new Set(conformanceCases.map((check) => check.contract))).toEqual(new Set(CONFORMANCE_CONTRACTS));
   });
 
-  it('covers every host acceptance condition of H1a and the Phase 8.3 receipt contract', () => {
+  it('covers every host acceptance condition of H1a and H1b and the Phase 8.3 receipt contract', () => {
     const covered = new Set(conformanceCases.flatMap((check) => check.covers));
-    const host = ['H-A01', 'H-A02', 'H-A03', 'H-A05', 'H-A06', 'H-A07', 'H-A08', 'H-A09', 'H-A10', 'H-A13'];
+    const host = ['H-A01', 'H-A02', 'H-A03', 'H-A05', 'H-A06', 'H-A07', 'H-A08', 'H-A09', 'H-A10', 'H-A13', 'H-B01'];
     for (const id of [...host, '8.3', 'X-01', 'X-02', 'X-03']) expect(covered, id).toContain(id);
   });
 
@@ -289,5 +290,98 @@ describe('the kit fails a host that breaks the contract', () => {
       })),
     );
     expect(ids).toContain('business.authorization');
+  });
+
+  it('when ALL ends on the first approval, as ANY would', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        answer: async (input) => {
+          const outcome = await inner.answer(input);
+          return outcome.status === 'recorded' && input.answer === 'approve'
+            ? { status: 'accepted', result: 'approved', replayed: outcome.replayed }
+            : outcome;
+        },
+      })),
+    );
+    expect(ids).toContain('approval.all-approve');
+  });
+
+  it('when a partial answer already sends a decision event', async () => {
+    const ids = await failed(
+      flawed((inner) => {
+        const early: DecisionEvent[] = [];
+        return {
+          answer: async (input) => {
+            const outcome = await inner.answer(input);
+            if (outcome.status === 'recorded' && !outcome.replayed) {
+              early.push({
+                organization: input.tenantId,
+                eventId: 'early-' + input.requestKey,
+                decision: {
+                  requestId: input.requestId,
+                  operationId: 'unknown',
+                  approvalStepId: 'unknown',
+                  occurrence: 1,
+                  result: input.answer === 'approve' ? 'approved' : 'rejected',
+                  decidedAt: 0,
+                  recordRef: 'none',
+                },
+              });
+            }
+            return outcome;
+          },
+          decisionEvents: async (tenantId) => [
+            ...early.filter((event) => event.organization === tenantId),
+            ...(await inner.decisionEvents(tenantId)),
+          ],
+        };
+      }),
+    );
+    expect(ids).toContain('approval.all-approve');
+    expect(ids).toContain('approval.any-reject');
+  });
+
+  it('when a lapsed assignee is dropped from the count', async () => {
+    const ids = await failed(
+      flawed((inner) => {
+        const lapsed = new Set<string>();
+        return {
+          revoke: async (tenantId, userId) => {
+            lapsed.add(userId);
+            await inner.revoke(tenantId, userId);
+          },
+          answer: async (input) => {
+            const outcome = await inner.answer(input);
+            return outcome.status === 'recorded' && lapsed.size > 0
+              ? { status: 'accepted', result: input.answer === 'approve' ? 'approved' : 'rejected', replayed: outcome.replayed }
+              : outcome;
+          },
+        };
+      }),
+    );
+    expect(ids).toContain('approval.lapsed-approver');
+  });
+
+  it('when a created request follows later changes to its approver source', async () => {
+    const ids = await failed(
+      flawed((inner) => {
+        let current: readonly string[] = [];
+        return {
+          multiApproval: {
+            setApprovers: async (tenantId, policyId, users) => {
+              current = users;
+              await inner.multiApproval!.setApprovers(tenantId, policyId, users);
+            },
+          },
+          answer: async (input) => {
+            const outcome = await inner.answer(input);
+            return outcome.status === 'denied' && outcome.reason === 'not_assigned' && current.includes(input.actor)
+              ? { status: 'recorded', replayed: false }
+              : outcome;
+          },
+        };
+      }),
+    );
+    expect(ids).toContain('approval.assignment-fixed');
   });
 });

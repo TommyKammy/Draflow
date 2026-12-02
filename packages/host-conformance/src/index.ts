@@ -1,5 +1,5 @@
 /**
- * @draflow/host-conformance — conformance kit and minimal test host (H1a-05).
+ * @draflow/host-conformance — conformance kit and minimal test host (H1a-05, H1b).
  *
  * Checks a host against the approval record contract (proposal v0.3, chapter 7) and
  * the business update contract (chapter 9), including the Phase 8.3 receipt contract,
@@ -11,12 +11,13 @@
 
 import { approvalCases } from './approval-cases.js';
 import { businessCases } from './business-cases.js';
+import { multiApprovalCases } from './multi-approval-cases.js';
 import type { ConformanceCase } from './kit.js';
 
-/** Every case, approval records first. */
-export const conformanceCases: readonly ConformanceCase[] = [...approvalCases, ...businessCases];
+/** Every case, approval records first, then several approvers (H1b), then business updates. */
+export const conformanceCases: readonly ConformanceCase[] = [...approvalCases, ...multiApprovalCases, ...businessCases];
 
-export { approvalCases, businessCases };
+export { approvalCases, businessCases, multiApprovalCases };
 export {
   CONFORMANCE_CONTRACTS,
   approvedRequest,

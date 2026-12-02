@@ -85,7 +85,7 @@ interface Receipt {
 | `approval.any-approve` | ANY で1人目の承認で `approved`。2人目の回答は `closed` |
 | `approval.any-reject` | ANY で1人目の却下は `recorded`。全員の却下で `rejected`。1人目の却下の後、2人目の承認で `approved` |
 | `approval.duplicate-approvers` | 重複した承認者は1人に正規化される。同じ人が2回答えても集約は進まず、2回目は `conflict` |
-| `approval.multi-self` | 申請者を含む集合は作成エラー（PO 決定） |
+| `approval.multi-self` | 申請者を含む集合は作成エラー（PO 決定）。H1b-01 で `create-refusals` に入れた |
 | `approval.assignment-fixed` | 作成後に `setApprovers` で集合の元を変えても、割当は変わらない。新しく加わった人は回答できず、外れた人は回答できる。同じキーの再作成は既存の申請を返す |
 | `approval.lapsed-approver` | 未回答者を `revoke` しても人数は減らない。ALL は `pending` のまま期限で `expired`、ANY は残る有効者の承認で `approved`。失効した人の回答は拒否される |
 | `approval.answer-before-lapse` | 回答の後に回答者を `revoke` しても、受理済みの回答は残り、集約に数える |
@@ -116,9 +116,12 @@ interface Receipt {
   - **回答の結果。** 同じ割当の2回目の回答は、task が終端でも `pending` でも `conflict` とする。他の割当の回答が既に終端を決めていれば `closed` とする。同じ request key の再送は、保存した結果（`accepted` または `recorded`）を `replayed: true` で返す。
   - **既存の case。** `create-refusals` は、申請者を含む集合の拒否をどちらの水準でも確かめ（H-A03 を加えた）、承認者2人の拒否は `multiApproval` の無いホストでだけ確かめる。`approve` の receipt の比較に `mode` と `assignees` を加えた。
   - **試験。** kit の試験に、H1a 水準のテスト用ホストで全 case が通ること（複数人承認の case は `skipped`）と、テスト用ホストの集約（ALL・ANY の承認と却下、重複の正規化、割当の固定、期限切れで途中の回答が残ること、申請者を含む集合の拒否）を足した。H-B01 の case そのものは H1b-02 で足す。
-- **H1b-02**
-  - 失効は既存の `revoke` で表す。`answer` は回答時に本人のアカウント有効性を確かめ直す（第7.4節）。
-  - 同時の回答は `Promise.all` で送る。H1a の `concurrent-answers` と同じく、テスト用ホストでは各呼び出しが原子的なので、どちらの順序でも結果が契約を満たすことを確かめる形にする。
+- **H1b-02**　次の内容で実施した。
+  - **case。** `packages/host-conformance/src/multi-approval-cases.ts` に12件を置き、`conformanceCases` の承認記録の case の後に並べた。すべて `needs: ['multiApproval']` を持ち、`multi-answer-faults` は `faults` も要る。表の `approval.multi-self` は独立させず、H1b-01 で `create-refusals` に入れた「申請者を含む集合の拒否」で確かめる。
+  - **観測の仕方。** `pending` の間は、照会が `pending`、その申請の決定イベントが0件、receipt が無いことを確かめる。`assignees` は順序を契約にしないので、並べ替えて比べる。`decisions` は受理した順とする。
+  - **失効。** 既存の `revoke` で表す。`answer` は回答時に本人のアカウント有効性を確かめ直す（第7.4節）。
+  - **同時の回答。** `Promise.all` で送る。H1a の `concurrent-answers` と同じく、どちらの順序でも結果が集約表を満たすことを確かめる。ALL の承認と却下は `rejected`、ANY の承認と却下は `approved` になる。
+  - **欠陥のあるホスト。** kit の試験に4件を足した。ALL を最初の承認で終える（ANY と同じ集約）、途中の回答で決定イベントを出す、失効者を人数から外す、作成済みの申請が承認者の元の変更に従う。それぞれ該当する case が失敗する。kit の網羅の試験に H-B01 を加えた。
 - **H1b-03**
   - NodeHost の変更は想定しない。決定イベントの形、照会の結果、取消の結果は H1a と同じだからである。試験が落ちた場合は、その原因をこの issue で直す。
 
