@@ -1,7 +1,8 @@
-// H1a-05: Draflow's approval binding against the conformance kit's test host, end to end.
-// The test host owns the approval records and business updates; NodeHost only binds the
-// wait to the host's request and follows its committed decisions (ADR 0003). Covers the
-// Draflow side of H-A05, H-A08, H-A10 and H-A13 with a host that keeps its own contract.
+// H1a-05 and H1b-03: Draflow's approval binding against the conformance kit's test host,
+// end to end. The test host owns the approval records and business updates; NodeHost only
+// binds the wait to the host's request and follows its committed decisions (ADR 0003).
+// Covers the Draflow side of H-A05, H-A08, H-A10 and H-A13 with a host that keeps its own
+// contract, for one approver and for several under ALL or ANY (H-B01 is the host's).
 // Runs on SQLite, and on PostgreSQL when DRAFLOW_TEST_POSTGRES is set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,7 +29,7 @@ const branches = ['approved', 'rejected', 'expired', 'canceled'];
 const QUERY_MS = 60_000;
 
 /** The approval workflow for a scene: its policy and step come from the host's setup. */
-function flow(scene) {
+function flow(scene, policy = scene.policy) {
   return {
     schema: 'draflow/v1',
     id: 'approval',
@@ -44,8 +45,8 @@ function flow(scene) {
         parameters: {
           operationId: '={{ $json.operationId }}',
           approvalStepId: scene.approvalStepId,
-          policyId: scene.policy.id,
-          policyRevision: scene.policy.revision,
+          policyId: policy.id,
+          policyRevision: policy.revision,
         },
         position: { x: 200, y: 0 },
       },
@@ -96,7 +97,8 @@ function manualClock() {
   };
 }
 
-async function setup(t) {
+/** `pick` chooses the workflow's policy from the scene: one approver unless it says otherwise. */
+async function setup(t, pick = (scene) => scene.policy) {
   const remote = createTestHost({ idPrefix: randomUUID().slice(0, 8) + '-' });
   const scene = await remote.setup();
   const calls = [];
@@ -129,7 +131,7 @@ async function setup(t) {
       }),
     });
     hosts.push(host);
-    host.activate('approval', host.publish(flow(scene)));
+    host.activate('approval', host.publish(flow(scene, pick(scene))));
     return host;
   };
   /** Opens a business request at the host and starts a run that waits on its approval. */
@@ -140,13 +142,13 @@ async function setup(t) {
     await until(() => host.approvalBinding(id)?.createState === 'confirmed');
     return { id, operationId, requestId: String(host.approvalBinding(id).requestId) };
   };
-  const answer = (requestId, kind = 'approve') =>
+  const answer = (requestId, kind = 'approve', actor = scene.approver) =>
     remote.answer({
       tenantId: scene.tenantId,
-      actor: scene.approver,
+      actor,
       requestId,
       answer: kind,
-      requestKey: 'answer-' + requestId,
+      requestKey: `answer-${requestId}-${actor}`,
     });
   /** Hands every decision event in the host's outbox to Draflow, as its delivery loop would. */
   const deliver = async (host) => {
@@ -295,4 +297,95 @@ test('a redrive after an approval reuses the host request, and the business upda
   assert.deepEqual(calls, ['create'], 'neither a new request nor a query: the binding holds the decision');
   assert.equal(String(host.approvalBinding(redrive).requestId), first.requestId);
   assert.equal((await remote.execute(command)).status, 'committed', 'the same command, retried');
+});
+
+// H1b-03: several approvers. The host aggregates; Draflow sees one decision, as with one.
+
+test('under ALL a partial answer leaves the run waiting through its query, and the last answer resumes it once', async (t) => {
+  const { remote, scene, calls, clock, open, start, answer, deliver } = await setup(t, (scene) => scene.allPolicy);
+  const host = open();
+  const { id, requestId } = await start(host);
+  assert.deepEqual(await answer(requestId), { status: 'recorded', replayed: false });
+  assert.deepEqual(await deliver(host), [], 'no decision event for a partial answer');
+  // The query deadline comes while the second approver has not answered: the host says
+  // pending, and the run waits another interval.
+  const queryAt = Number(host.approvalBinding(id).queryAt);
+  clock.advance(QUERY_MS);
+  await until(() => Number(host.approvalBinding(id).queryAt) > queryAt);
+  assert.deepEqual(calls, ['create', 'query']);
+  assert.equal(host.receipt(id).state, 'waiting', 'a partial answer takes no branch');
+  assert.deepEqual(await branchesRun(host, id), []);
+
+  assert.deepEqual(await answer(requestId, 'approve', scene.secondApprover), {
+    status: 'accepted',
+    result: 'approved',
+    replayed: false,
+  });
+  const [resumed] = await deliver(host);
+  assert.equal(resumed.status, 'resumed');
+  await until(() => host.receipt(id).state === 'finished');
+  assert.deepEqual(await branchesRun(host, id), ['approved']);
+  assert.deepEqual((await deliver(host)).map((outcome) => outcome.duplicate), [true], 'a redelivery resumes nothing more');
+  assert.deepEqual(await branchesRun(host, id), ['approved']);
+  assert.equal((await remote.receipt(scene.tenantId, requestId)).decisions.length, 2);
+});
+
+test('the aggregated result at the host decides the branch, under ALL and ANY', async (t) => {
+  for (const [pick, answers, branch] of [
+    [(scene) => scene.allPolicy, [['approve', 'approver'], ['reject', 'secondApprover']], 'rejected'],
+    [(scene) => scene.anyPolicy, [['reject', 'approver'], ['approve', 'secondApprover']], 'approved'],
+    [(scene) => scene.anyPolicy, [['reject', 'approver'], ['reject', 'secondApprover']], 'rejected'],
+  ]) {
+    const { scene, open, start, answer, deliver } = await setup(t, pick);
+    const host = open();
+    const { id, requestId } = await start(host);
+    for (const [kind, who] of answers) await answer(requestId, kind, scene[who]);
+    await deliver(host);
+    await until(() => host.receipt(id).state === 'finished');
+    assert.deepEqual(await branchesRun(host, id), [branch], answers.map(([kind]) => kind).join(' then '));
+  }
+});
+
+test('a lapsed assignee under ALL leaves the run waiting until the host expires the request', async (t) => {
+  const { remote, scene, open, start, answer, deliver } = await setup(t, (scene) => scene.allPolicy);
+  const host = open();
+  const { id, requestId } = await start(host);
+  await remote.revoke(scene.tenantId, scene.secondApprover);
+  assert.deepEqual(await answer(requestId), { status: 'recorded', replayed: false });
+  assert.deepEqual(await deliver(host), []);
+  assert.equal(host.receipt(id).state, 'waiting');
+  await remote.clock.advance(scene.approvalMs);
+  await remote.runExpiry();
+  await deliver(host);
+  await until(() => host.receipt(id).state === 'finished');
+  assert.deepEqual(await branchesRun(host, id), ['expired']);
+});
+
+test("a run's cancel between answers withdraws the request, keeps the answer given, and takes no branch", async (t) => {
+  const { remote, scene, open, start, answer } = await setup(t, (scene) => scene.allPolicy);
+  const host = open();
+  const { id, requestId } = await start(host);
+  await answer(requestId);
+  host.cancel(id);
+  await until(() => host.receipt(id).state === 'finished');
+  await untilHost(async () => (await remote.decisionEvents(scene.tenantId)).length === 1);
+  const receipt = await remote.receipt(scene.tenantId, requestId);
+  assert.equal(receipt.result, 'canceled');
+  assert.deepEqual(receipt.decisions, [{ actor: scene.approver, answer: 'approve' }]);
+  assert.deepEqual(await branchesRun(host, id), []);
+  assert.deepEqual(await answer(requestId, 'approve', scene.secondApprover), { status: 'closed', result: 'canceled' });
+});
+
+test('a redrive after an ANY approval reuses the host request without a create or query', async (t) => {
+  const { scene, calls, open, start, answer, deliver } = await setup(t, (scene) => scene.anyPolicy);
+  const host = open();
+  const first = await start(host);
+  await answer(first.requestId, 'approve', scene.secondApprover);
+  await deliver(host);
+  await until(() => host.receipt(first.id).state === 'finished');
+  const redrive = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId: first.operationId } }] });
+  await until(() => host.receipt(redrive).state === 'finished');
+  assert.deepEqual(await branchesRun(host, redrive), ['approved']);
+  assert.deepEqual(calls, ['create']);
+  assert.equal(String(host.approvalBinding(redrive).requestId), first.requestId);
 });
