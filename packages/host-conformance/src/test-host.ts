@@ -2,6 +2,7 @@ import type { ApprovalCreateRequest, ApprovalDecision, ApprovalPort, ApprovalRes
 import type {
   AnswerInput,
   AnswerOutcome,
+  ApprovalMode,
   BusinessEvent,
   CancelOperationCommand,
   CancelOperationOutcome,
@@ -34,7 +35,11 @@ interface Task {
   approvalStepId: string;
   occurrence: number;
   policy: PolicyRef;
-  approver: string;
+  mode: ApprovalMode;
+  /** Fixed at creation, normalized. Never re-resolved. */
+  assignees: string[];
+  /** Answers accepted so far, one per assignee, in order. */
+  answers: Receipt['decisions'];
   dueAt: number;
   subjectContentVersion: number;
   state: 'pending' | ApprovalResult;
@@ -52,15 +57,36 @@ interface Operation {
   state: 'open' | 'committed' | 'canceled';
 }
 
+interface Policy {
+  revision: number;
+  mode: ApprovalMode;
+  /** The approver source as it stands now, before normalization. */
+  approvers: string[];
+}
+
+/** The task's result once its answers settle it under its mode, or undefined while pending. */
+function aggregate(task: Task): ApprovalResult | undefined {
+  const approvals = task.answers.filter((entry) => entry.answer === 'approve').length;
+  const rejections = task.answers.length - approvals;
+  const everyone = task.assignees.length;
+  if (task.mode === 'any') {
+    if (approvals > 0) return 'approved';
+    return rejections === everyone ? 'rejected' : undefined;
+  }
+  if (rejections > 0) return 'rejected';
+  return approvals === everyone ? 'approved' : undefined;
+}
+
 interface Tenant {
   id: string;
   users: Map<string, { active: boolean }>;
-  policies: Map<string, { revision: number; approvers: string[] }>;
+  policies: Map<string, Policy>;
   resource: ResourceState;
   operations: Map<string, Operation>;
   tasks: Map<string, Task>;
   keys: Map<string, string>;
-  answers: Map<string, { requestId: string; actor: string; answer: string; result: ApprovalResult }>;
+  /** By request key. `result` is the task's result when the answer decided it. */
+  answers: Map<string, { requestId: string; actor: string; answer: string; result?: ApprovalResult }>;
   commands: Map<string, { fingerprint: string; outcome: CommandOutcome | CancelOperationOutcome }>;
   decisionEvents: DecisionEvent[];
   businessEvents: BusinessEvent[];
@@ -71,9 +97,13 @@ interface Tenant {
  * It is not a reference implementation for business use. Every call checks first and
  * then changes state in one synchronous step, so each call is atomic, as one database
  * transaction would be in a real host. `idPrefix` keeps IDs apart when several test hosts
- * share one Draflow ledger.
+ * share one Draflow ledger. `multiApproval: false` makes it an H1a-level host, which
+ * refuses policies that resolve to two or more approvers.
  */
-export function createTestHost(options: { start?: number; idPrefix?: string } = {}): ConformanceHost {
+export function createTestHost(
+  options: { start?: number; idPrefix?: string; multiApproval?: boolean } = {},
+): ConformanceHost {
+  const multi = options.multiApproval ?? true;
   let now = options.start ?? Date.UTC(2027, 0, 4, 9);
   let sequence = 0;
   const next = (prefix: string) => `${options.idPrefix ?? ''}${prefix}-${++sequence}`;
@@ -102,7 +132,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
     recordRef: task.receipt!.receiptId,
   });
   /** Ends a task: the result, its receipt and its decision event, together. */
-  const decide = (t: Tenant, task: Task, result: ApprovalResult, decisions: Receipt['decisions']) => {
+  const decide = (t: Tenant, task: Task, result: ApprovalResult) => {
     task.state = result;
     task.receipt = {
       receiptId: next('receipt'),
@@ -119,7 +149,9 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       definitionRevision: task.policy.revision,
       result,
       decidedAt: now,
-      decisions: decisions.map((entry) => ({ ...entry })),
+      mode: task.mode,
+      assignees: [...task.assignees],
+      decisions: task.answers.map((entry) => ({ ...entry })),
     };
     t.decisionEvents.push({ organization: t.id, eventId: next('decision'), decision: decision(task) });
   };
@@ -142,7 +174,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
     [...t.tasks.values()].find((task) => task.operationId === operationId && task.approvalStepId === APPROVAL_STEP);
   /** Expires an overdue task. Only for a call whose sole write this is. */
   const expireIfDue = (t: Tenant, task: Task) => {
-    if (task.state === 'pending' && now >= task.dueAt) commit(() => decide(t, task, 'expired', []));
+    if (task.state === 'pending' && now >= task.dueAt) commit(() => decide(t, task, 'expired'));
   };
 
   const port = (tenantId: string): ApprovalPort => ({
@@ -177,12 +209,13 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
         return { status: 'rejected', reason: 'unknown_step' };
       const policy = t.policies.get(request.policyId);
       if (!policy || policy.revision !== request.policyRevision) return { status: 'rejected', reason: 'unknown_policy' };
-      const approvers = [...new Set(policy.approvers)];
-      if (approvers.length === 0) return { status: 'rejected', reason: 'no_approver' };
-      if (approvers.length > 1) return { status: 'rejected', reason: 'multiple_approvers' };
-      const approver = approvers[0]!;
-      if (approver === operation.requester) return { status: 'rejected', reason: 'self_approval' };
-      if (!active(t, approver)) return { status: 'rejected', reason: 'no_valid_approver' };
+      // Resolved once, here: the request keeps this set however the source changes later.
+      const assignees = [...new Set(policy.approvers)];
+      if (assignees.length === 0) return { status: 'rejected', reason: 'no_approver' };
+      if (assignees.length > 1 && (policy.mode === 'single' || !multi))
+        return { status: 'rejected', reason: 'multiple_approvers' };
+      if (assignees.includes(operation.requester)) return { status: 'rejected', reason: 'self_approval' };
+      if (!assignees.every((user) => active(t, user))) return { status: 'rejected', reason: 'no_valid_approver' };
       return commit(() => {
         const requestId = next('request');
         t.tasks.set(requestId, {
@@ -194,7 +227,9 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
           approvalStepId: request.approvalStepId,
           occurrence: request.occurrence,
           policy: { id: request.policyId, revision: request.policyRevision },
-          approver,
+          mode: policy.mode,
+          assignees,
+          answers: [],
           dueAt: now + TEST_HOST_APPROVAL_MS,
           subjectContentVersion: operation.subjectContentVersion,
           state: 'pending',
@@ -214,7 +249,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       if (!t || !task) throw new Error('Unknown approval request');
       if (task.state === 'pending') {
         return commit(() => {
-          decide(t, task, 'canceled', []);
+          decide(t, task, 'canceled');
           task.cancelKey = key;
           return { status: 'canceled' as const };
         });
@@ -250,11 +285,14 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       const [requester, approver, member, second] = ['requester', 'approver', 'member', 'second'].map(
         (role) => `${id}-${role}`,
       ) as [string, string, string, string];
-      const policies = new Map([
-        ['single', { revision: 3, approvers: [approver, approver] }],
-        ['empty', { revision: 1, approvers: [] }],
-        ['pair', { revision: 1, approvers: [approver, second] }],
-        ['self', { revision: 1, approvers: [requester] }],
+      const policies = new Map<string, Policy>([
+        ['single', { revision: 3, mode: 'single', approvers: [approver, approver] }],
+        ['empty', { revision: 1, mode: 'single', approvers: [] }],
+        ['self', { revision: 1, mode: 'single', approvers: [requester] }],
+        ['all', { revision: 1, mode: 'all', approvers: [approver, second] }],
+        ['any', { revision: 1, mode: 'any', approvers: [approver, second] }],
+        ['duplicate', { revision: 1, mode: 'all', approvers: [approver, second, approver] }],
+        ['group-self', { revision: 1, mode: 'any', approvers: [approver, requester] }],
       ]);
       const blank = (tenantId: string, users: string[]): Tenant => ({
         id: tenantId,
@@ -283,14 +321,18 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
         tenantId: id,
         requester,
         approver,
+        secondApprover: second,
         member,
         foreign: { tenantId: foreignId, user: foreignId + '-user' },
         approvalStepId: APPROVAL_STEP,
         approvalMs: TEST_HOST_APPROVAL_MS,
         policy: ref('single'),
         emptyPolicy: ref('empty'),
-        pairPolicy: ref('pair'),
         selfPolicy: ref('self'),
+        allPolicy: ref('all'),
+        anyPolicy: ref('any'),
+        duplicatePolicy: ref('duplicate'),
+        groupSelfPolicy: ref('group-self'),
       };
     },
 
@@ -301,20 +343,31 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       if (!active(t, input.actor)) return { status: 'denied', reason: 'forbidden' };
       const previous = t.answers.get(input.requestKey);
       if (previous) {
-        return previous.requestId === input.requestId && previous.actor === input.actor && previous.answer === input.answer
+        if (previous.requestId !== input.requestId || previous.actor !== input.actor || previous.answer !== input.answer)
+          return { status: 'conflict' };
+        return previous.result
           ? { status: 'accepted', result: previous.result, replayed: true }
-          : { status: 'conflict' };
+          : { status: 'recorded', replayed: true };
       }
-      if (input.actor !== task.approver) return { status: 'denied', reason: 'not_assigned' };
+      if (!task.assignees.includes(input.actor)) return { status: 'denied', reason: 'not_assigned' };
       expireIfDue(t, task);
-      if (task.state !== 'pending') {
-        return task.receipt!.decisions.length > 0 ? { status: 'conflict' } : { status: 'closed', result: task.state };
-      }
-      const result: ApprovalResult = input.answer === 'approve' ? 'approved' : 'rejected';
+      const answered = task.answers.some((entry) => entry.actor === input.actor);
+      if (answered) return { status: 'conflict' };
+      if (task.state !== 'pending') return { status: 'closed', result: task.state };
+      // The answer, the aggregation and the end of the task are one commit.
       return commit(() => {
-        decide(t, task, result, [{ actor: input.actor, answer: input.answer }]);
-        t.answers.set(input.requestKey, { requestId: task.requestId, actor: input.actor, answer: input.answer, result });
-        return { status: 'accepted' as const, result, replayed: false };
+        task.answers.push({ actor: input.actor, answer: input.answer });
+        const result = aggregate(task);
+        if (result) decide(t, task, result);
+        t.answers.set(input.requestKey, {
+          requestId: task.requestId,
+          actor: input.actor,
+          answer: input.answer,
+          ...(result && { result }),
+        });
+        return result
+          ? { status: 'accepted' as const, result, replayed: false }
+          : { status: 'recorded' as const, replayed: false };
       });
     },
     async cancelTask(input): Promise<CancelTaskOutcome> {
@@ -326,7 +379,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       expireIfDue(t, task);
       if (task.state !== 'pending') return { status: 'alreadyTerminal', result: task.state };
       return commit(() => {
-        decide(t, task, 'canceled', []);
+        decide(t, task, 'canceled');
         return { status: 'canceled' as const };
       });
     },
@@ -337,7 +390,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       if (due.length === 0) return;
       // One sweep is one transaction: a stop saves all of it or none of it.
       commit(() => {
-        for (const { t, task } of due) decide(t, task, 'expired', []);
+        for (const { t, task } of due) decide(t, task, 'expired');
       });
     },
     async receipt(tenantId: string, requestId: string) {
@@ -437,7 +490,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
       // An overdue request expires in the same commit as whatever this command saves.
       const overdue = task?.state === 'pending' && now >= task.dueAt;
       const expire = () => {
-        if (overdue) decide(t, task!, 'expired', []);
+        if (overdue) decide(t, task!, 'expired');
       };
       if (command.reason !== 'withdrawn' && (overdue ? 'expired' : task?.state) !== command.reason)
         return commit(() => {
@@ -448,7 +501,7 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
         expire();
         operation.state = 'canceled';
         // Withdrawing ends the pending request too; its decision event tells Draflow.
-        if (task?.state === 'pending') decide(t, task, 'canceled', []);
+        if (task?.state === 'pending') decide(t, task, 'canceled');
         businessEvent(t, 'operation.canceled', operation.operationId, command.commandId);
         return remember(t, key, fingerprint, { status: 'canceled' as const, replayed: false });
       });
@@ -485,5 +538,14 @@ export function createTestHost(options: { start?: number; idPrefix?: string } = 
         fault = boundary;
       },
     },
+    ...(multi && {
+      multiApproval: {
+        async setApprovers(tenantId: string, policyId: string, users: readonly string[]) {
+          const policy = tenant(tenantId)?.policies.get(policyId);
+          if (!policy) throw new Error('Unknown policy');
+          policy.approvers = [...users];
+        },
+      },
+    }),
   };
 }
