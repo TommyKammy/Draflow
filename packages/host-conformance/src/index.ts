@@ -2,10 +2,30 @@
  * @draflow/host-conformance — conformance kit and minimal test host (H1a-05).
  *
  * Checks a host against the approval record contract (proposal v0.3, chapter 7) and
- * the business update contract (chapter 9), using synthetic data only. Private: it
- * is not published, and the test host is not a reference implementation for
- * business use. See docs/adr/0003-approval-binding.md.
+ * the business update contract (chapter 9), including the Phase 8.3 receipt contract,
+ * using synthetic data only. A host implements `ConformanceHost` over its own
+ * application layer and runs `conformanceCases` against it. Private: it is not
+ * published, and the test host is not a reference implementation for business use.
+ * See docs/adr/0003-approval-binding.md and docs/h1a-plan.md.
  */
 
-/** Contracts the kit will check, in the order H1a-05 adds them. */
-export const CONFORMANCE_CONTRACTS = ['approval-record', 'business-update'] as const;
+import { approvalCases } from './approval-cases.js';
+import { businessCases } from './business-cases.js';
+import type { ConformanceCase } from './kit.js';
+
+/** Every case, approval records first. */
+export const conformanceCases: readonly ConformanceCase[] = [...approvalCases, ...businessCases];
+
+export { approvalCases, businessCases };
+export {
+  CONFORMANCE_CONTRACTS,
+  approvedRequest,
+  createRequest,
+  keyFor,
+  pendingRequest,
+  runConformance,
+  unsupported,
+} from './kit.js';
+export type { ConformanceCase, ConformanceContract, ConformanceResult } from './kit.js';
+export { createTestHost, TEST_HOST_APPROVAL_MS } from './test-host.js';
+export type * from './contract.js';
