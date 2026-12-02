@@ -109,11 +109,13 @@ interface Receipt {
 
 ### 各 Issue の補足
 
-- **H1b-01**
-  - テスト用ホストの `Task` は、単数の `approver` を固定した `assignees` と集約方式に置き換える。回答は `requestId + actor` で一意にする。
-  - 集約の判定と終端の確定は、回答の保存と同じ `commit` の中で行う（第7.4節「回答記録・集約・task 終端更新を同じ原子的処理で直列化する」）。
-  - 方式はポリシーに持たせる。既存の `single` ポリシー（`[approver, approver]`）は正規化で1人になり、`mode: 'single'` のまま H1a と同じ結果になる。
-  - `answer` の `conflict` と `closed` の意味を整理する。同じ割当の2回目の回答は `conflict`、他の割当の回答が既に終端を決めていれば `closed` とする。
+- **H1b-01**　次の内容で実施した。
+  - **契約の名前。** 案のとおり、`multiApproval.setApprovers`、`Scene` の `secondApprover`・`allPolicy`・`anyPolicy`・`duplicatePolicy`・`groupSelfPolicy`、`AnswerOutcome` の `recorded`、`Receipt` の `mode`（`single`・`all`・`any`）と `assignees` とした。H1a の `pairPolicy` は `allPolicy` と同じ役割になるので外した。`ConformanceCase.needs` に `multiApproval` を足し、無いホストでは case を `skipped` にする。
+  - **テスト用ホスト。** `Task` は単数の承認者に代えて、作成時に正規化した `assignees`、ポリシーの `mode`、受理した回答の列を持つ。回答の保存・集約・終端の確定は1つの `commit` で行う。期限切れと取消でも、それまでの回答を receipt の `decisions` に残す。`createTestHost({ multiApproval: false })` は H1a 水準のホストで、承認者が2人以上のポリシーを `multiple_approvers` で拒否し、`multiApproval` を持たない。
+  - **作成の拒否。** 正規化した集合に申請者が含まれれば `self_approval`、失効した利用者が含まれれば `no_valid_approver` で拒否する。
+  - **回答の結果。** 同じ割当の2回目の回答は、task が終端でも `pending` でも `conflict` とする。他の割当の回答が既に終端を決めていれば `closed` とする。同じ request key の再送は、保存した結果（`accepted` または `recorded`）を `replayed: true` で返す。
+  - **既存の case。** `create-refusals` は、申請者を含む集合の拒否をどちらの水準でも確かめ（H-A03 を加えた）、承認者2人の拒否は `multiApproval` の無いホストでだけ確かめる。`approve` の receipt の比較に `mode` と `assignees` を加えた。
+  - **試験。** kit の試験に、H1a 水準のテスト用ホストで全 case が通ること（複数人承認の case は `skipped`）と、テスト用ホストの集約（ALL・ANY の承認と却下、重複の正規化、割当の固定、期限切れで途中の回答が残ること、申請者を含む集合の拒否）を足した。H-B01 の case そのものは H1b-02 で足す。
 - **H1b-02**
   - 失効は既存の `revoke` で表す。`answer` は回答時に本人のアカウント有効性を確かめ直す（第7.4節）。
   - 同時の回答は `Promise.all` で送る。H1a の `concurrent-answers` と同じく、テスト用ホストでは各呼び出しが原子的なので、どちらの順序でも結果が契約を満たすことを確かめる形にする。

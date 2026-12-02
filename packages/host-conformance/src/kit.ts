@@ -17,7 +17,7 @@ export interface ConformanceCase {
   covers: readonly string[];
   title: string;
   /** Host capabilities it needs. Without them the case is skipped, not failed. */
-  needs?: readonly 'faults'[];
+  needs?: readonly ('faults' | 'multiApproval')[];
   run(host: ConformanceHost): Promise<void>;
 }
 
@@ -36,6 +36,7 @@ export interface ConformanceResult {
 /** Whether a host can run a case, and why not. */
 export function unsupported(host: ConformanceHost, check: ConformanceCase): string | undefined {
   if (check.needs?.includes('faults') && !host.faults) return 'the host has no fault injection';
+  if (check.needs?.includes('multiApproval') && !host.multiApproval) return 'the host approves with one approver only';
   return undefined;
 }
 

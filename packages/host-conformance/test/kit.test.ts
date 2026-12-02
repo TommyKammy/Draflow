@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   CONFORMANCE_CONTRACTS,
   conformanceCases,
+  createRequest,
   createTestHost,
+  keyFor,
   runConformance,
   type ConformanceHost,
+  type PolicyRef,
+  type Scene,
 } from '../src/index.js';
+import { signal } from '../src/kit.js';
 
 const failed = async (host: () => ConformanceHost) =>
   (await runConformance(host, conformanceCases)).filter((result) => result.status === 'failed').map((result) => result.id);
@@ -50,6 +55,118 @@ describe('the conformance kit against the test host', () => {
       conformanceCases.filter((check) => check.needs?.includes('faults')).map((check) => check.id).sort(),
     );
     expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+  });
+});
+
+describe('the test host at the H1a level', () => {
+  it('passes every case it can run and skips those that need several approvers', async () => {
+    const results = await runConformance(() => createTestHost({ multiApproval: false }), conformanceCases);
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+    expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(
+      conformanceCases.filter((check) => check.needs?.includes('multiApproval')).map((check) => check.id).sort(),
+    );
+  });
+
+  it('refuses a policy with two approvers', async () => {
+    const host = createTestHost({ multiApproval: false });
+    expect(host.multiApproval).toBeUndefined();
+    const scene = await host.setup();
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+    const request = createRequest(scene, operationId, { policy: scene.allPolicy });
+    expect(await host.approvals(scene.tenantId).create(request, keyFor(request), signal())).toEqual({
+      status: 'rejected',
+      reason: 'multiple_approvers',
+    });
+  });
+});
+
+describe('the test host aggregates several approvers', () => {
+  /** A pending request under `policy`, and a way to answer it as each assignee. */
+  const multi = async (pick: (scene: Scene) => PolicyRef) => {
+    const host = createTestHost();
+    const scene = await host.setup();
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+    const request = createRequest(scene, operationId, { policy: pick(scene) });
+    const created = await host.approvals(scene.tenantId).create(request, keyFor(request), signal());
+    if (created.status !== 'created') throw new Error(JSON.stringify(created));
+    const { requestId } = created;
+    const answer = (actor: string, value: 'approve' | 'reject', requestKey = `${actor}-${value}`) =>
+      host.answer({ tenantId: scene.tenantId, actor, requestId, answer: value, requestKey });
+    const results = async () => (await host.decisionEvents(scene.tenantId)).map((event) => event.decision.result);
+    return { host, scene, requestId, answer, results };
+  };
+
+  it('ALL approves once everyone has approved, and records the answers before', async () => {
+    const { host, scene, requestId, answer, results } = await multi((scene) => scene.allPolicy);
+    expect(await answer(scene.approver, 'approve')).toEqual({ status: 'recorded', replayed: false });
+    expect(await answer(scene.approver, 'approve')).toEqual({ status: 'recorded', replayed: true });
+    expect(await answer(scene.approver, 'reject', 'again')).toEqual({ status: 'conflict' });
+    expect(await results()).toEqual([]);
+    expect(await host.approvals(scene.tenantId).query(requestId, signal())).toEqual({ status: 'pending' });
+    expect(await answer(scene.secondApprover, 'approve')).toEqual({ status: 'accepted', result: 'approved', replayed: false });
+    expect(await results()).toEqual(['approved']);
+    const receipt = await host.receipt(scene.tenantId, requestId);
+    expect(receipt).toMatchObject({
+      mode: 'all',
+      assignees: [scene.approver, scene.secondApprover],
+      decisions: [
+        { actor: scene.approver, answer: 'approve' },
+        { actor: scene.secondApprover, answer: 'approve' },
+      ],
+    });
+  });
+
+  it('ALL rejects on the first rejection', async () => {
+    const { scene, answer, results } = await multi((scene) => scene.allPolicy);
+    expect(await answer(scene.secondApprover, 'reject')).toEqual({ status: 'accepted', result: 'rejected', replayed: false });
+    expect(await answer(scene.approver, 'approve')).toEqual({ status: 'closed', result: 'rejected' });
+    expect(await results()).toEqual(['rejected']);
+  });
+
+  it('ANY approves on the first approval and rejects only once everyone has rejected', async () => {
+    const approving = await multi((scene) => scene.anyPolicy);
+    expect(await approving.answer(approving.scene.approver, 'reject')).toEqual({ status: 'recorded', replayed: false });
+    expect(await approving.answer(approving.scene.secondApprover, 'approve')).toMatchObject({ result: 'approved' });
+    expect(await approving.results()).toEqual(['approved']);
+
+    const rejecting = await multi((scene) => scene.anyPolicy);
+    await rejecting.answer(rejecting.scene.approver, 'reject');
+    expect(await rejecting.answer(rejecting.scene.secondApprover, 'reject')).toMatchObject({ result: 'rejected' });
+    expect(await rejecting.results()).toEqual(['rejected']);
+  });
+
+  it('normalizes a listed approver to one assignee', async () => {
+    const { host, scene, requestId, answer } = await multi((scene) => scene.duplicatePolicy);
+    await answer(scene.approver, 'approve');
+    expect(await answer(scene.approver, 'approve', 'twice')).toEqual({ status: 'conflict' });
+    await answer(scene.secondApprover, 'approve');
+    expect((await host.receipt(scene.tenantId, requestId))?.assignees).toEqual([scene.approver, scene.secondApprover]);
+  });
+
+  it('keeps the assignees it was created with, and the answers given before an expiry', async () => {
+    const { host, scene, requestId, answer, results } = await multi((scene) => scene.allPolicy);
+    await host.multiApproval!.setApprovers(scene.tenantId, scene.allPolicy.id, [scene.approver, scene.member]);
+    expect(await answer(scene.member, 'approve')).toEqual({ status: 'denied', reason: 'not_assigned' });
+    expect(await answer(scene.secondApprover, 'approve')).toEqual({ status: 'recorded', replayed: false });
+    await host.revoke(scene.tenantId, scene.approver);
+    await host.clock.advance(scene.approvalMs);
+    await host.runExpiry();
+    expect(await results()).toEqual(['expired']);
+    expect(await host.receipt(scene.tenantId, requestId)).toMatchObject({
+      assignees: [scene.approver, scene.secondApprover],
+      decisions: [{ actor: scene.secondApprover, answer: 'approve' }],
+    });
+  });
+
+  it('refuses a set that includes the requester', async () => {
+    const host = createTestHost();
+    const scene = await host.setup();
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+    const request = createRequest(scene, operationId, { policy: scene.groupSelfPolicy });
+    expect(await host.approvals(scene.tenantId).create(request, keyFor(request), signal())).toEqual({
+      status: 'rejected',
+      reason: 'self_approval',
+    });
   });
 });
 

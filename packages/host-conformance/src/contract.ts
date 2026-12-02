@@ -62,6 +62,20 @@ export interface ConformanceHost {
    * were lost, and `receiptLookup` fails the next approval record lookup temporarily.
    */
   readonly faults?: { arm(boundary: FaultBoundary): void };
+  /**
+   * Present on a host that aggregates several approvers in one request under ALL or ANY
+   * (H1b, proposal 7.4). Cases that need it are skipped without it. A host without it is
+   * checked at the H1a level, where a policy that resolves to two or more approvers is
+   * refused.
+   */
+  readonly multiApproval?: {
+    /**
+     * Changes whom a policy's approver source (a role or group) holds now, as an
+     * administrator would, without a new policy revision. Requests already created keep
+     * the assignees they were created with.
+     */
+    setApprovers(tenantId: string, policyId: string, users: readonly string[]): Promise<void>;
+  };
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -69,14 +83,16 @@ export interface ConformanceHost {
 export type FaultBoundary = 'beforeCommit' | 'afterCommit' | 'receiptLookup';
 
 /**
- * One tenant with synthetic records: a requester, the one approver the default policy
- * resolves to, a member with no assignment, and a resource whose subject an operation
- * asks to change (in the reference flow, a task's due date).
+ * One tenant with synthetic records: a requester, the approvers the policies resolve to,
+ * a member with no assignment, and a resource whose subject an operation asks to change
+ * (in the reference flow, a task's due date).
  */
 export interface Scene {
   tenantId: string;
   requester: string;
   approver: string;
+  /** The other approver of the multi-approver policies. */
+  secondApprover: string;
   /** A member of the tenant who is not assigned to approve. */
   member: string;
   /** A tenant and user that exist alongside, to check tenant boundaries. */
@@ -89,10 +105,16 @@ export interface Scene {
   policy: PolicyRef;
   /** Resolves to nobody. */
   emptyPolicy: PolicyRef;
-  /** Resolves to two approvers (H1b; refused in H1a). */
-  pairPolicy: PolicyRef;
   /** Resolves to the requester. */
   selfPolicy: PolicyRef;
+  /** `approver` and `secondApprover` under ALL. Refused at the H1a level. */
+  allPolicy: PolicyRef;
+  /** `approver` and `secondApprover` under ANY. Refused at the H1a level. */
+  anyPolicy: PolicyRef;
+  /** Lists `approver` twice and `secondApprover` once, under ALL: two assignees once normalized. */
+  duplicatePolicy: PolicyRef;
+  /** `approver` and the requester under ANY. Refused: the set includes the requester. */
+  groupSelfPolicy: PolicyRef;
 }
 
 export interface PolicyRef {
@@ -112,9 +134,11 @@ export interface AnswerInput {
 export type AnswerOutcome =
   /** The answer decided the task. `replayed` is true for a resend of the same request. */
   | { status: 'accepted'; result: ApprovalResult; replayed: boolean }
-  /** Another answer, or a different answer under the same request key. */
+  /** The answer was saved, and the task waits for other assignees. */
+  | { status: 'recorded'; replayed: boolean }
+  /** The assignee had already answered, or a different answer under the same request key. */
   | { status: 'conflict' }
-  /** The task had already ended, or its due time had come. */
+  /** The task had already ended without this assignee's answer, or its due time had come. */
   | { status: 'closed'; result: ApprovalResult }
   | { status: 'denied'; reason: string };
 
@@ -139,9 +163,19 @@ export interface Receipt {
   definitionRevision: number;
   result: ApprovalResult;
   decidedAt: number;
-  /** Who answered, if anyone; expiry and cancel leave it empty. */
+  /** How the answers were aggregated, fixed by the policy. */
+  mode: ApprovalMode;
+  /** The assignees fixed when the request was created, normalized (no duplicates). */
+  assignees: string[];
+  /**
+   * Every answer accepted before the task ended, in order. An expiry or cancel keeps the
+   * answers given until then.
+   */
   decisions: { actor: string; answer: 'approve' | 'reject' }[];
 }
+
+/** `single` is one assignee (H1a). `all` and `any` follow the table in proposal 7.4. */
+export type ApprovalMode = 'single' | 'all' | 'any';
 
 /** A decision event as the host's outbox delivers it to Draflow. */
 export interface DecisionEvent {

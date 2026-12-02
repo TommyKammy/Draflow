@@ -41,8 +41,9 @@ export const approvalCases: readonly ConformanceCase[] = [
   }),
   approval({
     id: 'approval.create-refusals',
-    covers: ['H-A02'],
-    title: 'create refuses no approver, two approvers in H1a, an unknown policy, operation or step, and another tenant',
+    covers: ['H-A02', 'H-A03'],
+    title:
+      'create refuses no approver, a set with the requester, two approvers at the H1a level, an unknown policy, operation or step, and another tenant',
     async run(host) {
       const scene = await host.setup();
       const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
@@ -53,7 +54,11 @@ export const approvalCases: readonly ConformanceCase[] = [
         assert.equal(outcome.status, 'rejected', `${label}: ${JSON.stringify(outcome)}`);
       };
       await refused('empty resolver', { policy: scene.emptyPolicy });
-      await refused('two approvers', { policy: scene.pairPolicy });
+      await refused('requester among the approvers', { policy: scene.groupSelfPolicy });
+      if (!host.multiApproval) {
+        await refused('two approvers under ALL', { policy: scene.allPolicy });
+        await refused('two approvers under ANY', { policy: scene.anyPolicy });
+      }
       await refused('unknown policy', { policy: { id: 'no-such-policy', revision: 1 } });
       await refused('old policy revision', { policy: { ...scene.policy, revision: scene.policy.revision + 1 } });
       await refused('unknown operation', { operationId: 'no-such-operation' });
@@ -99,6 +104,8 @@ export const approvalCases: readonly ConformanceCase[] = [
           definitionRevision: scene.policy.revision,
           result: 'approved',
           decidedAt: undefined,
+          mode: 'single',
+          assignees: [scene.approver],
           decisions: [{ actor: scene.approver, answer: 'approve' }],
         },
       );
