@@ -130,7 +130,8 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
 1. ノードの `wait` は `{ mode: 'host', kind: 'command', dueAt: 0, request: { type, step, operationId, input } }` を返す。
 2. 台帳は、1つのトランザクションで次のものを保存する。
    - checkpoint
-   - 新しい表 `host_commands` の行（`state: unsent`）
+   - 新しい表 `host_commands` の行（`state: unsent`）。評価済みの `input` をそのまま保存する。
+   - 送信・照会・再送は、この行の `operationId` と `input` だけから要求を組み立てる。式を評価し直さず、run の checkpoint も読まない。checkpoint は wait の要求そのものを持たないうえ、取消で run が終わると `finish` が消すが、§4 のとおり `sent` のコマンドはその後も確定させる必要がある。
 3. 同じ `commandId` の行が既にあり、`input` が同じなら、次のように扱う（別の run、redrive）。
    - 行が確定済み（`settled`）なら、ホストを呼ばずに、保存した結果ですぐに再開する。待つ run を記録する必要はない。
    - 未確定で、行の `runId` が別の run で、その run がまだ終わっていない（`finished`・`interrupted` でない）なら、接続せずに `host_command_conflict` で失敗する。承認 binding の「another run is waiting on this request」と同じ規則である。確定したときに再開する run は、常に1つになる。
@@ -144,7 +145,8 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
 | --- | --- |
 | `commandType`、`commandId` | 主キー。組織は台帳で束縛される |
 | `operationId`、`step` | 照会と表示のため |
-| `fingerprint` | `sha256(JSON.stringify(input))` |
+| `input` | 評価済みの入力（JSON、4 KiB まで）。送信と再送はこれを使う |
+| `fingerprint` | `sha256(JSON.stringify(input))`。別の run が接続するときの比較に使う |
 | `runId` | 待っている run（未確定の間は1つだけ） |
 | `state` | `unsent`、`sent`、`settled`、`abandoned` |
 | `outcome` | 確定した結果（JSON）。一度入ったら変えない |
@@ -276,6 +278,7 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 | エディターの実行・ピン・部分実行から、`Succeeded`・`Refused` に進めない | I1a-01b |
 | 同じ operation の別の run が、確定済みのコマンドの結果をホストに送らずに受け取る | I1a-01b |
 | 結果不明のコマンドを、照会と同じ `commandId` での再送で確定させる。新しい ID を作らない | I1a-01b |
+| `unsent`・`sent` のコマンドを持つホストを止めて起動し直すと、保存した `input` で同じ要求を送る。run が取消で終わり checkpoint が消えた後も、`sent` のコマンドを照会と再送で確定させる | I1a-01b |
 | `stale_subject`・`forbidden` が `Refused` に流れ、再送されない | I1a-01b |
 | `unsent` のコマンドを持つ run を取り消すと、ホストに送られない。`sent` のコマンドは照会で確定し、分岐に進まない | I1a-01b |
 | 決定（承認・却下・期限切れ）の後で、`apply`・`close` が `unsent` のまま run を取り消すと、open の operation が決定に応じた理由で閉じる。適用が先に確定していれば何も変わらない | I1a-01b（キット）、I1a-01d（Prood） |
