@@ -1,0 +1,290 @@
+# ADR 0004　実行モード、ホスト業務コマンド、台帳の更新と復元（ADR-C）
+
+- **状態**　提案（2026-12-03）。採用後、I1a-01b・I1a-01c・I1a-03 で実装する。
+- **対象**　`apps/server` の台帳（SQLite・PostgreSQL）とホスト、新しい `packages/host-command`（`@draflow/host-command`）、`packages/nodes` の記録付き HTTP、`packages/host-conformance`
+- **関連**　機能拡張企画書 v0.3 第7.6節・第7.7節・第9章・第10章・第12章・第15.1節、[I1a 計画](../i1a-plan.md)の D-I3 と第6節、[ADR 0003](0003-approval-binding.md)
+
+## 背景
+
+企画書第15.1節は、ADR-C で次のことを I1a 着手前に決めるとしている。
+
+- 実行モードと取消（推奨は「simulation と本番の復旧を分け、commit と取消はホストで直列化する」）
+- スキーマの更新・保持・復元（推奨は「旧参照を保持し、混在の可否と回復方法を明示する」）
+
+I1a 計画で、ここに次の2つを加えた。
+
+- ホストの業務コマンドを Workflow から呼ぶ port（D-I3）
+- run を越えて同じ値になる副作用キー
+
+Draflow `main`（`8398745`）のコードを調べて、次のことが分かった。
+
+- **simulation がない。** `ExecutionEngineOptions.preview` は、エディター向けに式の文脈を残すだけである（`packages/core/src/engine.ts`）。`previewPublication` は、グラフをたどって副作用を分類するだけで、何も実行しない（`apps/server/src/preview.ts`）。副作用を隔離するフラグはない。
+- **手動実行の扱い。**
+  - エディターの実行はメモリ上で動く。`host` の wait と記録付き HTTP は、「durable host が必要」というエラーになる。
+  - テスト Webhook（`listenTest`）は durable な run で、副作用は本物である。
+- **redrive は同じ run で行う。** `host.redrive` は同じ run ID を開き直し、`effects` の行とキーをそのまま使う。
+- **run が替わる場合がある。** 次の場合は、同じ論理操作に新しい run ID が付く。
+  - 配送の重複排除期間（`dedupMs`、既定 24 時間）を過ぎて、同じイベントが届いた場合。
+  - 運用者が `start` で起動し直した場合。
+- **副作用のキーは run ごとである。** `effects` は `(runId, nodeId, visit, item)` が主キーで、`key` は予約時の `randomUUID()` である。
+- **業務コマンドの手段がない。** Workflow から呼ぶ手段はない。Phase 8 の `executeBusiness` は業務 run 専用である。
+- **台帳の版の扱い。**
+  - PostgreSQL は `ledger_version` を開くときに1段ずつ上げる（現在 7）。知らない版は拒否する。
+  - SQLite には版の番号がない。
+- **削除の仕組みがない。** `runs`、`effects`、`approval_bindings`、`business_receipts`、`operator_audit` を消す処理はない。
+- **未知のノードは止まる。** 起動時と claim 時の `restore` が失敗し、ワーカーが止まる。
+
+ホストの側では、Prood と適合試験キットのテスト用ホストが次のように答える。
+
+- 既に閉じた operation への `cancelOperation` には、`{ status: 'canceled', replayed: true }` を返す。
+- 適用済みの operation には `alreadyCommitted` を返す。
+
+## 決定
+
+### 1. 実行モードの対応
+
+企画書第10章の各行に、Draflow の経路を次のように対応させる。
+
+| 企画書の操作 | Draflow の経路 | 決定 |
+| --- | --- | --- |
+| 履歴参照・リプレイ | 実行一覧と `execution-replay` は、記録した結果を再生するだけ | 変更しない |
+| 明示的 simulation | ない | I1a では作らない（下記） |
+| 手動・部分実行 | エディターのメモリ実行 | 承認とホスト業務コマンドは `host` の wait なので、durable host でないとエラーになる。両ノードは `pinnable: false` とし、部分実行では以前の出力を使わない（ADR 0003 §2b） |
+| 手動・部分実行 | テスト Webhook（durable、副作用は本物） | `host` の wait（`approval`・`command`）を拒否する。試験の run で、本番の承認申請や業務更新を作らない |
+| ピン利用 | `pinData` | 上と同じ。承認の結果にも、業務コマンドの結果にもならない |
+| 本番 redrive | 同じ run ID と同じ `effects` 行 | 変更しない。§3 のキーで、別の run でも同じ結果を得る |
+| 別の run による再処理 | 重複排除期間後の再配送、運用者の `start` | 承認 binding（ADR 0003）、業務コマンド（§2）、operation 単位の副作用（§3）は operation から決まるキーで同じ記録に接続する。承認を作り直さず、適用を二重に送らない |
+| 結果不明の外部処理 | `effects` の `unknown` と `review`・`reconcile` | 業務コマンドは、同じ `commandId` で照会と再送を行う（§2）。副作用は既存の照合に従う |
+| 未 commit の業務取消 | run の取消 | §4 |
+| commit 後の補償 | Phase 4 の compensation | 新しい業務操作として扱う。I1a では作らない |
+
+**simulation を作らない理由。** I1a の受入（I-01〜I-03）は、本番の経路と mock のカレンダーで確かめる。simulation が要るのは、定義の作成者が本番に書かずに試したいときである。その場合は、承認 port・業務コマンド port・HTTP を mock に差し替えるモードを、別の ADR で定義する。それまでは、`preview` という名前のオプションを simulation と呼ばない（企画書第10章）。
+
+### 2. ホスト業務コマンド
+
+#### パッケージ
+
+`@draflow/host-command` に、port の型、コマンドの検証、ノードを置く。依存は `@draflow/core` の型だけとし、`human-task` とは独立させる。core、nodes、runtime、storage、element、rules、rule-node、human-task は、このパッケージを import しない。apps/server は依存してよい。境界は、ADR 0003 §1 と同じ試験で検査する。
+
+#### port
+
+```ts
+interface HostCommandPort {
+  execute(command: HostCommand, signal: AbortSignal): Promise<HostCommandOutcome>;
+  result(ref: { type: string; commandId: string }, signal: AbortSignal):
+    Promise<HostCommandOutcome | { status: 'unknown' }>;
+}
+
+interface HostCommand {
+  type: string;        // ホストが登録したコマンドの種類
+  commandId: string;   // 下記の規則で Draflow が導く
+  operationId: string;
+  input: JsonObject;   // 種類ごとの入力。4 KiB まで
+}
+
+type HostCommandOutcome =
+  | { status: 'succeeded'; data: JsonObject; replayed: boolean }
+  | { status: 'refused'; reason: string }
+  | { status: 'retryable' };
+```
+
+- **組織と主体。** port は組織ごとに作る（`ApprovalPort` と同じ）。`actor` は渡さない。コマンドを実行する主体は、ホストが申請記録から解決する（I1a 計画 D-I4）。
+- **Prood での対応。** adapter が次のように対応させる。
+  - `apply` は `executeOperation` に渡す。`committed` は `succeeded` になり、`data` に `recordVersion` が入る。
+  - `close` は `cancelOperation` に渡し、`input.reason` を理由にする。`canceled` は、`replayed` の値によらず `succeeded` になる。`alreadyCommitted` は `refused`（`already_committed`）になる。
+  - `record` は、反映済みを記録するコマンド（I1a 計画 第6節の5）に渡す。
+  - `result` は `getCommandResult` に渡す。
+- **拒否と一時障害。**
+  - `refused` は終端で、再送しない。`stale_subject`、`forbidden`、`operation_canceled` などの理由は、そのまま分岐の item に入れる。
+  - port の例外と `retryable` は一時障害として、同じ `commandId` で再送する。
+  - `stale_version` は、版を求めない入口（I1a 計画 第6節の4）では起きない。届いた場合も `refused` とし、`commandId` を変えない。
+
+#### ノード
+
+| 項目 | 決定 |
+| --- | --- |
+| type | `draflow.hostCommand`、version 1、category `network`（core の型を増やさない）、`externalEffect: 'write'`、`pinnable: false` |
+| 出力 | `Succeeded`、`Refused` の2つ。一時障害は出力に流さず、待ち続ける |
+| 入力 | 1 item だけ。0件または2件以上は明示エラー |
+| `commandType` | `literal`。ホストが登録した種類 |
+| `step` | `literal`。Workflow の中でこのコマンドを区別する名前（例：`apply`、`close`、`calendar-recorded`）。ノード ID を名前替えしても、`commandId` は変わらない |
+| `operationId` | 式で item から読む |
+| `input` | 式を使える JSON object。評価後に 4 KiB まで |
+| `errorModes` | `['errorOutput']`。`continue` で失敗が `Succeeded` に流れるのを防ぐ |
+| 出力する item | 入力 item に `json.hostCommand = { type, step, commandId, status, data?, reason?, replayed }` を加える |
+
+#### `commandId`
+
+```text
+commandId = sha256(JSON.stringify(['command', organization, operationId, commandType, step]))（16進）
+```
+
+- run ID、workflow の revision、`input` は含めない。同じ論理操作の同じ step は、どの run から呼んでも同じ `commandId` になる（企画書第7.6節）。
+- 同じ `commandId` に違う `input` が来た場合、台帳は送らずに `idempotency_conflict` で失敗する。ホストに届いても `conflict` で拒否される。
+- 長さは 64 文字で、Prood とキットの ID の上限（256）に収まる。
+
+#### 保存と送信
+
+業務コマンドは、既存の `host` の wait（ADR 0003 §2）を `kind: 'command'` で使う。core と engine は変えない。
+
+1. ノードの `wait` は `{ mode: 'host', kind: 'command', dueAt: 0, request: { type, step, operationId, input } }` を返す。
+2. 台帳は、1つのトランザクションで次のものを保存する。
+   - checkpoint
+   - 新しい表 `host_commands` の行（`state: unsent`）
+3. 同じ `commandId` の行が既にあり、`input` が同じなら、その行に接続する（別の run、redrive）。
+   - 行が確定済み（`settled`）なら、ホストを呼ばずに、保存した結果ですぐに再開する。
+   - 未確定なら、その行の送信を続ける。
+4. 送る直前に `sent` を記録してから、`execute` を呼ぶ。
+   - 結果が返れば、`settled` と結果を保存する。そのうえで run を `reason: 'result'` で再開する。
+   - 結果が分からなければ（例外、`retryable`、応答の喪失）、`sent` のまま残す。巡回は、まず `result` で照会する。`unknown` なら、間隔を空けて同じ `commandId` で `execute` を送り直す。新しい `commandId` は作らない。
+5. 巡回は承認と同じタイマーで動かす。次の機会にも動く：保存の後、起動時、共有台帳の巡回。
+
+| `host_commands` の列 | 内容 |
+| --- | --- |
+| `commandType`、`commandId` | 主キー。組織は台帳で束縛される |
+| `operationId`、`step` | 照会と表示のため |
+| `fingerprint` | `sha256(JSON.stringify(input))` |
+| `runId` | 最後に接続した run |
+| `state` | `unsent`、`sent`、`settled`、`abandoned` |
+| `outcome` | 確定した結果（JSON）。一度入ったら変えない |
+| `attempts`、`nextAt` | 再送の回数と、次の照会時刻 |
+
+### 3. run を越える副作用キー
+
+記録付き HTTP（Phase 4.3）に、operation 単位のキーを選べるようにする。
+
+- **ノードのパラメータ。**
+  - `operationKey`：式で item から読む文字列。1〜256 文字。省略すれば、今までどおり run 単位のキーを使う。
+  - `effectStep`：`literal`。省略時はノード ID。
+- **キー。** 次の式で導く。
+
+  ```text
+  key = sha256(JSON.stringify(['effect', organization, workflowId, operationKey, effectStep]))
+  ```
+
+  workflow の ID を含めるのは、`effectStep` の既定値のノード ID が workflow の間で重なりうるためである。revision は含めない。`keyed` の配信では、これが `Idempotency-Key` になる。
+- **保存。** operation 単位の副作用は、新しい表 `operation_effects` に置く。主キーは `key` で、ほかに `fingerprint`、`state`、`result`、`runId`、`nodeId`、`visit`、`item` を持つ。run 単位の `effects` 表と、その主キー・一意制約は変えない。
+- **`beginJournal` の規則。**
+  - **行がない。** `unsent` で作り、この run を持ち主にする。
+  - **`success` で `fingerprint` が同じ。** 送らずに、保存した結果を出力にする。
+  - **`success` で `fingerprint` が違う。** 同じ論理 step に違う要求が来たので、送らずに `idempotency_conflict` で失敗する。
+  - **`unknown`。** この run を `review` にする。`reconcile` は、その行を対象に既存の3つの操作（`applied`、`notApplied`、`retryKeyed`）を行う。
+  - **`unsent` で、持ち主の run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
+  - **`unsent` で、持ち主の run がまだ動いている。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
+- **結果の保持。** `finish` は `effects.result` を消すが、`operation_effects.result` は残す。後の run が出力として使うためである。大きさの上限は、run 単位の記録と同じにする。
+
+I1a の参照 workflow は、通知 mock とカレンダー mock の両方で `operationKey` に `operationId` を指定する。
+
+### 4. 取消
+
+commit と取消の勝者は、ホストの operation 行で決める（企画書第7.7節）。Draflow は、run の取消を業務の取消として報告しない。
+
+- **承認を待っている run の取消。** ADR 0003 §7 のとおり `ApprovalPort.cancel` を呼ぶ。Prood は同じトランザクションで operation も閉じる（I1a 計画 第6節の7）。
+- **承認の後の run の取消。** run に `approved` の決定を持つ binding があれば、`cancelTree` はその binding にも `cancelState: requested` を記録する。巡回は同じキーで `ApprovalPort.cancel` を呼ぶ。
+  - operation がまだ open なら、Prood は operation を `canceled` で閉じる。承認の記録は変えず、`alreadyTerminal`（`approved`）を返す。
+  - 適用が先に確定していれば、何も変えずに `alreadyTerminal` を返す。
+  - 第6節の7をこの範囲に広げることを、Prood に依頼する。
+- **業務コマンドを待っている run の取消。**
+  - `unsent` の行は、`cancelTree` と同じトランザクションで `abandoned` にし、送らない。送信の直前に `sent` を記録する処理と同じ台帳で直列化するので、両方が起きることはない。
+  - `sent` の行は、送ったコマンドを取り消せないので、巡回が照会を続けて結果を確定させる。run は取消として終わり、`Succeeded`・`Refused` のどちらにも進まない。確定した結果は、run の transition に `command:settled-after-cancel:<status>` として残す。
+- **Prood からの取下げ。** 変更しない。取下げの決定イベントで `Canceled` の分岐に進み、`close` コマンドは `canceled`（`replayed: true`）を受け取って成功とする。
+- **表示。** run の取消後、operation が閉じたか適用が先に確定したかは、ホストの答えで初めて分かる。それまでの運用 UI では、取消を「処理中」と表示する。
+
+### 5. スキーマの更新
+
+- **PostgreSQL。** `ledger_version` 8 で `host_commands` と `operation_effects` を足す。開くときの自動の段階更新は、今までどおりとする。
+- **SQLite。**
+  - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。
+  - 自分より新しい版を見たら、開くのを拒否する。
+  - 7 以前のバイナリは版を確かめないので、新しいファイルを古いバイナリで開くことは保証しない（下記の手順で防ぐ）。
+- **移行。** `migrate.ts` の `optionalTables` に2つの表を足す。
+- **版の混在。** 版の違うワーカーを同じ台帳で同時に動かすことは保証しない。
+  - 7 のバイナリは、8 の PostgreSQL 台帳を開くときに拒否する。
+  - ただし、既に開いているプロセスは確かめ直さない。
+- **更新の手順。** README に次の順序を書く。
+  1. 台帳を使うすべてのホストを `close` で止める。
+  2. 台帳をバックアップする。
+  3. 新しいバイナリを1つ起動して、台帳を更新させる。
+  4. 起動時の検査が通ったことを確かめる。
+  5. 残りのホストを起動する。
+- **長く待つ run は終わらせない。** 承認待ちの run を終わらせることを、更新の前提にしない。checkpoint、binding、`host_commands` は版をまたいでそのまま読める。
+- **戻せないこと。** downgrade は行わない。戻すときは、更新前のバックアップから復元する（§7）。
+- **未知のノードと wait。** 既存の検査に頼る。
+  - 未知のノード型を持つ revision を待つ run があれば、起動時と claim 時の検査でホストが止まる。
+  - 扱えない `host` の wait の種類は、`suspend` で失敗する。
+
+### 6. 保持
+
+I1a では削除の仕組みを足さない。次の行は、run の終了後も残す。
+
+| 表 | 残す理由 |
+| --- | --- |
+| `publications` | 待っている run と、redrive・再配送の対象の revision を解決するため（既存の起動検査） |
+| `approval_bindings` | 別の run が同じ operation の承認に接続するため |
+| `host_commands` | 別の run が同じコマンドの結果を受け取るため |
+| `operation_effects` | 別の run が同じ副作用を二重に送らないため |
+| `business_receipts`、`deliveries` | 配送の重複排除 |
+
+将来、削除を足す場合は、次の条件をすべて満たす行だけを対象にする。
+
+- run が終端にある。
+- ホストが operation の終了（committed または canceled）を返している。
+- ホストの再配送期間を過ぎている。
+
+消したキーに後から届いた要求を、新しい操作として実行しない（企画書第12.1節）。そのため、operation 単位の表では、行を消しても、キーと終端の状態だけは残す。
+
+### 7. 復元
+
+台帳をバックアップから戻すと、外部で既に行った処理を台帳が知らない状態になりうる。
+
+- **承認と業務コマンドは、そのまま再送してよい。** キーは決定的に導くので、同じキーで送ればホストが保存した結果を返す。
+- **副作用は再送しない。** `effects` と `operation_effects` で `success` でない行は、バックアップの後に送られたかもしれない。
+- **CLI。** 復元の後、ホストを起動する前に、CLI の `markRestored` を実行する。
+  - このコマンドは、`success` でない副作用の行をすべて `unknown` にし、その run を `review` にする。
+  - 運用者は、相手側の記録と照らして `reconcile` する。
+- **README の手順。** 「停止 → 復元 → `markRestored` → 起動 → review の照合」の順に書く。
+
+## 検討した代替案
+
+| 案 | 採らなかった理由 |
+| --- | --- |
+| 業務コマンドを記録付き HTTP（`effects`）で送る | Prood はインプロセスで接続する。`commandId` を HTTP のキーにするだけでは、結果の照会（`result`）と終端の拒否を扱えない |
+| core の `SuspensionRequest` に `command` を足す | 既存の `host` で足りる。core が業務コマンドを知る必要はない |
+| `commandId` に run ID を含め、run が替わったら新しい ID にする | 再配送や再起動の後で、同じ適用を別のコマンドとして送ることになる。ホストは operation で二重の確定を防ぐが、2回目は `already_committed` で拒否される。成功した適用が `Refused` に流れる |
+| `effects` の主キーを `key` に替える | 既存の redrive、`reconcile`、運用 UI が `(runId, nodeId, visit, item)` に依存している。operation 単位の副作用だけを別の表に分けるほうが影響が小さい |
+| `previewPublication` を simulation として扱う | 静的な分類で、実行しない。企画書第10章は「名前だけで安全な simulation と判断しない」としている |
+| 版の混在を保証する | 試験の費用に見合う運用上の必要がまだない。止めてから更新する手順で足りる |
+| 復元後に副作用を自動で再送する | 企画書第12.2節に反する。キーを受け付けない宛先では二重送信になる |
+
+## 受入試験
+
+| 試験 | Issue |
+| --- | --- |
+| テスト Webhook の run で、承認と業務コマンドの wait が拒否され、ホストに何も届かない | I1a-01b |
+| エディターの実行・ピン・部分実行から、`Succeeded`・`Refused` に進めない | I1a-01b |
+| 同じ operation の別の run が、確定済みのコマンドの結果をホストに送らずに受け取る | I1a-01b |
+| 結果不明のコマンドを、照会と同じ `commandId` での再送で確定させる。新しい ID を作らない | I1a-01b |
+| `stale_subject`・`forbidden` が `Refused` に流れ、再送されない | I1a-01b |
+| `unsent` のコマンドを持つ run を取り消すと、ホストに送られない。`sent` のコマンドは照会で確定し、分岐に進まない | I1a-01b |
+| 承認の後で run を取り消すと、open の operation が閉じる。適用が先に確定していれば何も変わらない | I1a-01b（キット）、I1a-01d（Prood） |
+| operation 単位の副作用は、別の run から同じキーで送られ、成功済みなら送られない。結果不明なら `review` になる | I1a-01b、I1a-03（I-03） |
+| PostgreSQL 7 から 8 への更新で、承認待ちの run がそのまま再開する。7 のバイナリは 8 の台帳を拒否する | I1a-01b |
+| SQLite で自分より新しい `user_version` を拒否する | I1a-01b |
+| `markRestored` の後、`success` でない副作用が送られず、`review` になる | I1a-03 |
+
+## 結果
+
+- **得られること。**
+  - 同じ論理操作は、run が替わっても同じ承認、同じコマンド、同じ副作用のキーに結び付く。
+  - 承認と業務の取消の勝者は、常にホストが決める。
+- **core の変更。** ない。`host` の wait に `kind: 'command'` が加わるだけである。
+- **台帳の変更。**
+  - 表が2つ増える（PostgreSQL は版 8）。
+  - SQLite は版の番号を持ち始める。
+- **記録付き HTTP の変更。** 任意のパラメータが2つ増える。指定しない既存の Workflow の動作は変わらない。
+- **Prood への依頼の変更。** I1a 計画 第6節の7を、承認の後の取消にも広げる。業務コマンドの port は、第6節の3〜5のコマンドを1つの adapter で受ける。
+- **残ること。**
+  - simulation のモード。
+  - 削除の仕組み。
+  - 版の混在の保証。
+  - いずれも、必要になった時点で別の ADR で扱う。
