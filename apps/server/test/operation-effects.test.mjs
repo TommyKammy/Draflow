@@ -376,3 +376,31 @@ test('a run that reaches an effect still being sent goes to review instead of se
   assert.deepEqual(await journal(b)(0, 'request', async (k) => (sends.push(k), { sent: 'again' }), scope), { sent: true });
   assert.equal(sends.length, 1);
 });
+
+test('reconciling a run that asked for a different request never hands it another request\'s result', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { ledger, accept, journal, scope } = ledgerSetup(t);
+  const a = accept();
+  const b = accept();
+  ledger.claim();
+  ledger.claim();
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const sends = [];
+  const sending = journal(a)(0, 'request-a', async (k) => (sends.push(k), held.then(() => ({ from: 'a' }))), scope);
+  await until(() => sends.length === 1);
+  await assert.rejects(journal(b)(0, 'request-b', async () => ({ from: 'b' }), scope), /requires reconciliation/);
+  assert.equal(ledger.endJournal(b), 'review');
+  const [pending] = ledger.effects(b);
+
+  // While the effect is unknown, nothing about run b's different request can settle it.
+  for (const decision of ['applied', 'notApplied', 'retryKeyed'])
+    assert.equal(ledger.reconcile(b, pending.key, decision, { from: 'b' }), false, decision);
+  release();
+  assert.deepEqual(await sending, { from: 'a' });
+
+  // Once it has succeeded, applied does not copy run a's result: run b resumes and conflicts.
+  assert.ok(ledger.reconcile(b, pending.key, 'applied', { from: 'b' }));
+  assert.equal(ledger.claim().receipt.runId, b);
+  await assert.rejects(journal(b)(0, 'request-b', async () => ({ from: 'b' }), scope), /idempotency_conflict/);
+  assert.equal(sends.length, 1);
+});

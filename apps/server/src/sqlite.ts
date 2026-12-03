@@ -1626,7 +1626,7 @@ export class ExecutionLedger {
         return true;
       }
       const op = this.#prepare(
-        "SELECT mode,nodeId,visit,item,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
+        "SELECT mode,nodeId,visit,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
       ).get(id, key);
       if (!op) return false;
       if (decision === 'retryKeyed' &&
@@ -1666,8 +1666,16 @@ export class ExecutionLedger {
     json: string,
   ): boolean {
     const key = String(view.operationKey);
-    const shared = this.#prepare('SELECT state,mode,result FROM operation_effects WHERE key=?').get(key);
+    const shared = this.#prepare('SELECT state,mode,result,fingerprint FROM operation_effects WHERE key=?').get(key);
     if (!shared) return false;
+    if (shared.fingerprint !== view.fingerprint) {
+      // This run asked for a different request (or account) than the one the effect holds, so
+      // no decision about it settles the effect. Once the effect is settled, the run resumes
+      // and meets it again: a success is reported as idempotency_conflict.
+      if (shared.state === 'unknown' || decision === 'retryKeyed') return false;
+      this.#prepare("UPDATE effects SET state='unsent',result=NULL WHERE key=?").run(viewKey);
+      return true;
+    }
     if (decision === 'retryKeyed') {
       // Only an effect still unknown can be resent; a settled one is reconciled as applied.
       if (shared.state !== 'unknown' || shared.mode !== 'keyed') return false;
