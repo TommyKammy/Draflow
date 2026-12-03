@@ -1093,7 +1093,9 @@ export class NodeHost {
           const operationScoped = hasOperationKey(node);
           // A later run reuses an operation-scoped result, so compensating it would undo another run's send.
           if (spec && operationScoped) throw new Error('An operation-scoped recorded send cannot have compensation');
-          return this.#ledger.beginJournal(state, mode, spec, operationScoped);
+          // The credential header is added after the request is fingerprinted, so name the binding.
+          const binding = JSON.stringify([node.parameters.authentication ?? 'none', node.credentials?.httpAuth ?? null]);
+          return this.#ledger.beginJournal(state, mode, spec, operationScoped, binding);
         },
         leaveCheckpoint: () => this.#ledger.leaveCheckpoint(r.runId),
         endJournal: () => this.#ledger.endJournal(r.runId),

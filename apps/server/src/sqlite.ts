@@ -1364,13 +1364,16 @@ export class ExecutionLedger {
    * Reserves the recorded items of the node at the top of `state` and returns the
    * function that sends each one. `operationScoped` says whether the node sets an
    * operation key (ADR 0004 §3); when given, an item's scope must match it, so a key
-   * that evaluates empty fails instead of falling back to a run-scoped send.
+   * that evaluates empty fails instead of falling back to a run-scoped send. `binding`
+   * names the node's authentication and credential binding, which the request does not
+   * carry: an operation-scoped effect is shared only by requests to the same account.
    */
   beginJournal(
     state: Checkpoint,
     mode: 'keyed' | 'manual',
     spec?: CompensationSpec,
     operationScoped?: boolean,
+    binding = '',
   ): JournalItem {
     const json = encodeCheckpoint(state);
     const { runId } = state;
@@ -1409,10 +1412,21 @@ export class ExecutionLedger {
       if (!operation) throw new Error('Unknown recorded item');
       if (operationScoped === true && !scope) throw new Error('Operation key must be a string of 1 to 256 characters');
       if (operationScoped === false && scope) throw new Error('Unexpected operation key');
-      const fingerprint = createHash('sha256').update(request).digest('hex');
+      if (scope) {
+        // An unbound ledger may later be bound to an organization, which would change every key.
+        if (this.#organization === undefined)
+          throw new Error('Operation-scoped recorded sends require an organization');
+        // An import's receiver key lifetime belongs to its own scope, so a shared effect could
+        // be retried after another import's key expired.
+        if (this.#prepare('SELECT 1 FROM syncWork WHERE child=?').get(runId))
+          throw new Error('An incremental import cannot use an operation-scoped recorded send');
+      }
+      const fingerprint = createHash('sha256')
+        .update(scope ? JSON.stringify([request, binding]) : request)
+        .digest('hex');
       const operationKey =
         scope &&
-        operationEffectKey(this.#organization ?? '', this.get(runId)!.workflowId, scope.operationKey, scope.step ?? nodeId);
+        operationEffectKey(this.#organization!, this.get(runId)!.workflowId, scope.operationKey, scope.step ?? nodeId);
       if ((operation.operationKey ?? undefined) !== undefined && operation.operationKey !== operationKey)
         throw new Error('The recorded item is for another operation');
       if (operation.state === 'success') return JSON.parse(String(operation.result)) as JsonObject;

@@ -73,13 +73,15 @@ function receiver({ lose = 0 } = {}) {
   return { fetch, sent };
 }
 
-function setup(t, fetch) {
+function setup(t, fetch, options = {}) {
   const organization = randomUUID();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-operation-effect-'));
   const host = new NodeHost(join(dir, 'host.db'), {
     organization,
     registry,
     fetch,
+    ...options,
+    ...(options.httpAuth && { httpAuth: { ...options.httpAuth, organization } }),
     ...(process.env.DRAFLOW_TEST_POSTGRES && {
       shared: { organization, connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 },
     }),
@@ -223,6 +225,46 @@ test('an operation key requires recorded delivery', async (t) => {
   const id = start(host, { operationId: 'op-1', note: 'a' });
   await until(() => finished(host, id));
   assert.match(await errorOf(host, id), /requires recorded delivery/);
+  assert.equal(remote.sent.length, 0);
+});
+
+test('a request to another credential account is a different request, not a shared result', async (t) => {
+  const remote = receiver();
+  const grant = (id) => ({ id, workflowId: 'notify', nodeId: 'notify', origin: 'https://receiver.test', kind: 'bearer' });
+  const { host } = setup(t, remote.fetch, {
+    httpAuth: { grants: [grant('account-a'), grant('account-b')], resolve: async () => 'credential-12345' },
+  });
+  const bound = (account) => {
+    const doc = flow();
+    doc.nodes[1].parameters.authentication = 'credential';
+    doc.nodes[1].credentials = { httpAuth: account };
+    return doc;
+  };
+  host.activate('notify', host.publish(bound('account-a')));
+  const operationId = 'op-' + randomUUID();
+  const first = start(host, { operationId, note: 'a' });
+  await until(() => finished(host, first));
+  assert.equal(host.receipt(first).outcome, 'success');
+
+  host.activate('notify', host.publish(bound('account-b')));
+  const second = start(host, { operationId, note: 'a' });
+  await until(() => finished(host, second));
+  assert.match(await errorOf(host, second), /idempotency_conflict/);
+  assert.equal(remote.sent.length, 1);
+});
+
+test('operation-scoped sends require an organization, so binding a ledger later cannot change their keys', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const remote = receiver();
+  const dir = mkdtempSync(join(tmpdir(), 'draflow-operation-effect-'));
+  const host = new NodeHost(join(dir, 'host.db'), { registry, fetch: remote.fetch });
+  t.after(async () => {
+    await host.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  host.activate('notify', host.publish(flow()));
+  const id = start(host, { operationId: 'op-1', note: 'a' });
+  await until(() => finished(host, id));
+  assert.match(await errorOf(host, id), /require an organization/);
   assert.equal(remote.sent.length, 0);
 });
 
