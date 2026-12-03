@@ -48,7 +48,7 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
 | 通知と外部カレンダー mock（手順6） | 記録付き HTTP（Phase 4.3 の `effects`）で、キーと結果不明の照合がある。ただし `beginJournal` は effect を run ID・ノード・visit・item で予約し、キーは予約時の `randomUUID()` である | 同じ run の中の再送はそのまま使える。本番 redrive などで別の run に替わると、同じ反映が新しいキーで送られる（I-03 に反する）。副作用のキーを、論理操作と副作用 step（`operationId` とノード）から決まる値にし、run を越えて同じ予約を使う（企画書第9.2節）。設計は ADR-C で決める。mock サーバーは試験の中に置く。反映結果を Prood に伝えるかは [D-I5](#d-i5失敗時の表示) で決める | 設計判断 |
 | 表示（企画書第11.2節・第13.2節） | Prood の受信箱は Workflow 由来の承認を同じ受信箱に出す（D1）。申請・回答・適用の HTTP API と Web UI は未実装 | 「承認済みだが期限未更新」「期限更新済みだが外部カレンダー未反映」を示す必要がある（[D-I5](#d-i5失敗時の表示)） | Prood に依頼 |
 | 状態機械（S1a） | 未実装。企画書 v0.3 で S1a は I1a に統合され、純粋関数だけを作る | `planTransition` と定義検証を rules の subpath に置く（I1a-02） | 新規 |
-| ADR-C | 未作成。企画書第15.1節は「I1a 着手前」に確定するとしている | I1a-00 で作る | 新規 |
+| ADR-C | 企画書第15.1節は「I1a 着手前」に確定するとしている | [ADR 0004](adr/0004-modes-commands-lifecycle.md)（I1a-00）で提案した | 新規 |
 | CI の `prood-integration` | Prood を `af79a32` に固定している | `525804e` に上げ、I1a の縦断試験を足す | 小さな拡張 |
 
 ## 3. 決めること
@@ -125,7 +125,7 @@ Event(dueChange.requested)
 - 2つの承認ノードは同じ run の中で排他的に通るので、「1 run に未解決の wait は1つ」（ADR 0003）に反しない。
 - 承認の終端と operation の終了は別である。キットの `business.close-by-decision` のとおり、却下・期限切れの後も operation は open のまま残り、`cancelOperation`（`reason` は `rejected`・`expired`）で閉じる。通知の前にこれを呼び、申請・承認・operation の状態をそろえる（I-01）。
   - `commandId` は D-I3 と同じく `operationId` と結果から導くので、再送しても保存した結果が返る。
-  - `canceled` は、申請者の取下げ（`withdrawn`）で operation が既に閉じている場合がある。この呼出しでは、Prood が既に閉じていることを返し、それを成功として扱う。返し方は I1a-00 と Prood で合意する。
+  - `canceled` は、申請者の取下げ（`withdrawn`）で operation が既に閉じている場合がある。Prood とテスト用ホストは、既に閉じた operation に `{ status: 'canceled', replayed: true }` を返す。Draflow はこれを成功として扱う（[ADR 0004](adr/0004-modes-commands-lifecycle.md) §2）。
 - 方針の承認者は合成ユーザーとし、Prood の `upsertPolicy` で fixture として登録する。
 - 承認の各分岐の後で成功用の処理に進まないこと（手順7）を、各結果の試験で確かめる。
 
@@ -157,7 +157,7 @@ I1a-00 の確定後に、次の7項目を契約の差分として Prood に渡�
    - **退けた案：** `stale_version` を受けた Draflow が現在の版を取得して再送する。キットの業務更新契約では、`stale_version` の結果も保存され、版が command の fingerprint に入る（`test-host.ts`、`business.stale-version`）。D-I3 の固定した `commandId` で版を変えて再送すると `conflict` になり、通すには新しい `commandId` が要る。そうすると、結果不明の再送で同じ `commandId` を使うという D-I3 の前提と、確定した拒否の後だけ別の ID を許す規則を両立させなければならない。
 5. **反映済みの記録（D-I5）。** カレンダー反映の結果を、元の `operationId` を参照する別のコマンドで記録し、タスク画面に表示する。
 6. **画面と HTTP（D-I6）。** PO の判断に従う。
-7. **port による取消で operation を閉じる。** Draflow が `ApprovalPort.cancel` で Workflow 由来の承認申請を取り消したとき、同じトランザクションで operation も `canceled` で閉じる。取下げ（逆向き）と同じ扱いで、取消のキーによる再送では保存した結果を返す。適用が先に確定していれば、承認申請の取消と同じく確定済みを返す。
+7. **port による取消で operation を閉じる。** Draflow が `ApprovalPort.cancel` で Workflow 由来の承認申請を取り消したとき、同じトランザクションで operation も `canceled` で閉じる。取下げ（逆向き）と同じ扱いで、取消のキーによる再送では保存した結果を返す。適用が先に確定していれば、承認申請の取消と同じく確定済みを返す。承認が既に決定済み（`approved`・`rejected`・`expired`）で operation が open の場合も、承認の記録は変えずに operation を閉じ、`alreadyTerminal` を返す。閉じる理由は、`approved` なら `canceled`、それ以外は決定と同じとする（[ADR 0004](adr/0004-modes-commands-lifecycle.md) §4。決定の後で run を取り消した場合）。
 
 `ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。
 
