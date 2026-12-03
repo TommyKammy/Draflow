@@ -44,8 +44,8 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
 | 承認ノードと port（手順3） | `prood-worker.mjs` は承認ノードを登録せず、`approvals` も渡していない。Prood の `createApprovalPort(workspaceId)` は `ApprovalPort` と構造的に互換 | `approvalNode` を registry に足し、`approvals: createWorkflowApprovalUseCases(deps).createApprovalPort(organization)` を渡す。adapter は要らない | 既存で充足 |
 | 経路から承認者へ（手順2〜3） | Rule Evaluate は出力 0 が Matched、出力 1 が Not matched、invalid は error 出力（ADR 0002）。承認ノードの `policyId` はノードのパラメータ。Prood の `allowedStepIds` の既定は `["manager"]` | 2つの承認ノードを置き、Matched 側は管理者の方針、Not matched 側は依頼者の方針を指す。step は両方 `manager` のままにし、Prood の `allowedStepIds` は変えない | 既存で充足 |
 | 適用コマンドの呼出し（手順5） | Workflow からホストの業務コマンドを呼ぶ手段がない。Phase 8 の `executeBusiness` は業務 run 専用で、引数が自動化ルールの配送に結び付いている | ホスト業務コマンドの port とノードを足す（[D-I3](#d-i3適用コマンドの呼び方)）。設計は ADR-C で決める | 新規 |
-| 取消・取下げ | Prood の取下げは、待っている承認申請を同じトランザクションで取り消し、`canceled` の決定イベントを出す。Draflow の run の取消は ADR 0003 §7 で伝播する | そのまま使う。縦断試験で両方向を確かめる | 既存で充足 |
-| 通知と外部カレンダー mock（手順6） | 記録付き HTTP（Phase 4.3 の `effects`）で、キーと結果不明の照合がある | そのまま使う。mock サーバーは試験の中に置く。反映結果を Prood に伝えるかは [D-I5](#d-i5失敗時の表示) で決める | 既存で充足 |
+| 取消・取下げ | Prood の取下げは、待っている承認申請と operation を同じトランザクションで閉じ、`canceled` の決定イベントを出す。Draflow の run の取消は ADR 0003 §7 で `ApprovalPort.cancel` を呼ぶが、閉じるのは承認申請だけである。取り消した run は承認の分岐に進まないので、[参照 workflow](#4-参照-workflow) の close も通らない。キットのテスト用ホストも、承認申請の取消では operation を open のまま残す | Prood からの取下げはそのまま使う。Draflow からの取消では、Workflow 由来の承認申請を port で取り消したとき、Prood が同じトランザクションで operation も `canceled` で閉じるよう、ホストの契約を広げる（[第6節](#6-prood-への依頼)の7）。キットに case を足し、テスト用ホストで通す | 小さな拡張 |
+| 通知と外部カレンダー mock（手順6） | 記録付き HTTP（Phase 4.3 の `effects`）で、キーと結果不明の照合がある。ただし `beginJournal` は effect を run ID・ノード・visit・item で予約し、キーは予約時の `randomUUID()` である | 同じ run の中の再送はそのまま使える。本番 redrive などで別の run に替わると、同じ反映が新しいキーで送られる（I-03 に反する）。副作用のキーを、論理操作と副作用 step（`operationId` とノード）から決まる値にし、run を越えて同じ予約を使う（企画書第9.2節）。設計は ADR-C で決める。mock サーバーは試験の中に置く。反映結果を Prood に伝えるかは [D-I5](#d-i5失敗時の表示) で決める | 設計判断 |
 | 表示（企画書第11.2節・第13.2節） | Prood の受信箱は Workflow 由来の承認を同じ受信箱に出す（D1）。申請・回答・適用の HTTP API と Web UI は未実装 | 「承認済みだが期限未更新」「期限更新済みだが外部カレンダー未反映」を示す必要がある（[D-I5](#d-i5失敗時の表示)） | Prood に依頼 |
 | 状態機械（S1a） | 未実装。企画書 v0.3 で S1a は I1a に統合され、純粋関数だけを作る | `planTransition` と定義検証を rules の subpath に置く（I1a-02） | 新規 |
 | ADR-C | 未作成。企画書第15.1節は「I1a 着手前」に確定するとしている | I1a-00 で作る | 新規 |
@@ -135,9 +135,9 @@ Event(dueChange.requested)
 
 | Issue | 内容 | 担当 | 依存 | 完了条件 |
 | --- | --- | --- | --- | --- |
-| I1a-00 | ADR 0004（ADR-C）：実行モードと取消、ホスト業務コマンドの port（D-I3）、台帳のスキーマ更新・保持・復元 | Draflow | なし | ADR が確定し、port の型と `commandId` の導き方が決まる |
-| I1a-01a | Prood：Workflow 向け配送キュー（D-I1）、`delayDays`、適用の委任主体（D-I4）、反映済みの記録コマンド（D-I5） | Prood | I1a-00 の port の型 | Prood の CI で、配送の再送・lease 切れ・確認の試験が通る |
-| I1a-01b | Draflow：ホスト業務コマンドの port とノード、テスト用ホストと適合試験キットへの追加 | Draflow | I1a-00 | テスト用ホストに対して、冪等な再送・結果不明の照合・`stale_subject` の分岐が通る |
+| I1a-00 | ADR 0004（ADR-C）：実行モードと取消、ホスト業務コマンドの port（D-I3）、run を越えて同じ副作用キーを使う方法、台帳のスキーマ更新・保持・復元 | Draflow | なし | ADR が確定し、port の型、`commandId` の導き方、副作用キーの導き方が決まる |
+| I1a-01a | Prood：Workflow 向け配送キュー（D-I1）、`delayDays`、適用の委任主体（D-I4）、反映済みの記録コマンド（D-I5）、port による取消での operation の終了（第6節の7） | Prood | I1a-00 の port の型 | Prood の CI で、配送の再送・lease 切れ・確認の試験が通る |
+| I1a-01b | Draflow：ホスト業務コマンドの port とノード、run を越える副作用キー、テスト用ホストと適合試験キットへの追加（port による取消で operation が閉じる case を含む） | Draflow | I1a-00 | テスト用ホストに対して、冪等な再送・結果不明の照合・`stale_subject` の分岐・port による取消での operation の終了が通る |
 | I1a-01c | `prood-worker.mjs` の結線（D-I2、承認ノード・Rule Evaluate・業務コマンドノードの登録、`approvals` の接続、配送ループ）と参照 workflow | Draflow | I1a-01a・01b | 既存の Prood 業務試験が同じ結果。参照 workflow が Prood の上で起動から適用まで進む |
 | I1a-01d | `prood-integration` の縦断試験（I-01）と CI の Prood 固定コミットの更新 | Draflow | I1a-01c | 正常・却下・期限切れ・取消が、SQLite と PostgreSQL で通る。却下・期限切れ・取消の後で operation が閉じている |
 | I1a-02 | S1a：`planTransition` と定義検証を rules の subpath に置き、Rule guard を接続する | Draflow | なし | S-01・S-04 の純粋関数分。期限変更申請の6遷移を定義として検証できる |
@@ -148,7 +148,7 @@ I1a-02 はほかに依存しないので、I1a-00 と並行して進められる
 
 ## 6. Prood への依頼
 
-I1a-00 の確定後に、次を契約の差分として Prood に渡す。
+I1a-00 の確定後に、次の7項目を契約の差分として Prood に渡す。
 
 1. **配送キュー（D-I1）。** 対象は `dueChange.requested` と `approval.decision.committed`。outbox と同じトランザクションで積み、Phase 8 と同じ claim・lease・confirm で取り出せること。読み直しても `eventId` は変えない。
 2. **`delayDays`。** `dueChange.requested` の payload に、プロジェクトのタイムゾーンで換算した整数で入れる。
@@ -157,6 +157,7 @@ I1a-00 の確定後に、次を契約の差分として Prood に渡す。
    - **退けた案：** `stale_version` を受けた Draflow が現在の版を取得して再送する。キットの業務更新契約では、`stale_version` の結果も保存され、版が command の fingerprint に入る（`test-host.ts`、`business.stale-version`）。D-I3 の固定した `commandId` で版を変えて再送すると `conflict` になり、通すには新しい `commandId` が要る。そうすると、結果不明の再送で同じ `commandId` を使うという D-I3 の前提と、確定した拒否の後だけ別の ID を許す規則を両立させなければならない。
 5. **反映済みの記録（D-I5）。** カレンダー反映の結果を、元の `operationId` を参照する別のコマンドで記録し、タスク画面に表示する。
 6. **画面と HTTP（D-I6）。** PO の判断に従う。
+7. **port による取消で operation を閉じる。** Draflow が `ApprovalPort.cancel` で Workflow 由来の承認申請を取り消したとき、同じトランザクションで operation も `canceled` で閉じる。取下げ（逆向き）と同じ扱いで、取消のキーによる再送では保存した結果を返す。適用が先に確定していれば、承認申請の取消と同じく確定済みを返す。
 
 `ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。
 
@@ -166,7 +167,8 @@ I1a-00 の確定後に、次を契約の差分として Prood に渡す。
 | --- | --- | --- |
 | I-01 | 正常・却下・期限切れ・取消が一つの業務履歴として追跡でき、承認・申請状態・タスクの期限が対応する | I1a-01d |
 | I-02 | 申請後の手動の期限変更は `stale_subject` で拒否して Stale にする。応答喪失・停止・redrive から同じ操作を正しく完了する | I1a-03 |
-| I-03 | 期限の更新後のカレンダー mock への反映と再送で、期限を再 commit せず、反映を二重に送らない。未反映を表示できる | I1a-03 |
+| I-03 | 期限の更新後のカレンダー mock への反映と再送で、期限を再 commit せず、反映を二重に送らない。未反映を表示できる。カレンダーへの反映が成功し、反映済みの記録コマンドが失敗した後に、別の run で復旧しても、mock が受け取るキーは1つだけである | I1a-03 |
+| I-01（Draflow からの取消） | 承認待ちの run を運用者が取り消すと、承認申請と operation が両方閉じる。成功用・不成立用の分岐はどちらも通らない | I1a-01d |
 | H-A02・05・08・10・13 | 両方担当の項目を Prood で完了する | I1a-01d・03 |
 | X-04・X-05 | 業務更新直後の停止で outbox が残り後で配送される。イベントの重複・逆順・自己トリガーを consumer の規則で処理する | I1a-03 |
 | X-07 | 履歴・simulation・部分実行・redrive が企画書第10章のモード別契約を満たす | I1a-00（契約）、I1a-03（試験） |
