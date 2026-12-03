@@ -131,9 +131,10 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
 2. 台帳は、1つのトランザクションで次のものを保存する。
    - checkpoint
    - 新しい表 `host_commands` の行（`state: unsent`）
-3. 同じ `commandId` の行が既にあり、`input` が同じなら、その行に接続する（別の run、redrive）。
-   - 行が確定済み（`settled`）なら、ホストを呼ばずに、保存した結果ですぐに再開する。
-   - 未確定なら、その行の送信を続ける。
+3. 同じ `commandId` の行が既にあり、`input` が同じなら、次のように扱う（別の run、redrive）。
+   - 行が確定済み（`settled`）なら、ホストを呼ばずに、保存した結果ですぐに再開する。待つ run を記録する必要はない。
+   - 未確定で、行の `runId` が別の run で、その run がまだ終わっていない（`finished`・`interrupted` でない）なら、接続せずに `host_command_conflict` で失敗する。承認 binding の「another run is waiting on this request」と同じ規則である。確定したときに再開する run は、常に1つになる。
+   - 未確定で、行の `runId` がこの run か、終わった run なら、`runId` をこの run に替えて、その行の送信を続ける。
 4. 送る直前に `sent` を記録してから、`execute` を呼ぶ。
    - 結果が返れば、`settled` と結果を保存する。そのうえで run を `reason: 'result'` で再開する。
    - 結果が分からなければ（例外、`retryable`、応答の喪失）、`sent` のまま残す。巡回は、まず `result` で照会する。`unknown` なら、間隔を空けて同じ `commandId` で `execute` を送り直す。新しい `commandId` は作らない。
@@ -144,7 +145,7 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
 | `commandType`、`commandId` | 主キー。組織は台帳で束縛される |
 | `operationId`、`step` | 照会と表示のため |
 | `fingerprint` | `sha256(JSON.stringify(input))` |
-| `runId` | 最後に接続した run |
+| `runId` | 待っている run（未確定の間は1つだけ） |
 | `state` | `unsent`、`sent`、`settled`、`abandoned` |
 | `outcome` | 確定した結果（JSON）。一度入ったら変えない |
 | `attempts`、`nextAt` | 再送の回数と、次の照会時刻 |
@@ -169,8 +170,9 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
   - **`success` で `fingerprint` が同じ。** 送らずに、保存した結果を出力にする。
   - **`success` で `fingerprint` が違う。** 同じ論理 step に違う要求が来たので、送らずに `idempotency_conflict` で失敗する。
   - **`unknown`。** この run を `review` にする。`reconcile` は、その行を対象に既存の3つの操作（`applied`、`notApplied`、`retryKeyed`）を行う。
-  - **`unsent` で、持ち主の run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
-  - **`unsent` で、持ち主の run がまだ動いている。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
+  - **`unsent` で、持ち主がこの run。** 同じキーで送る。ワーカーが予約の後・送信の前に止まって同じ run が checkpoint から再開した場合や、`reconcile(notApplied)` で `unsent` に戻って持ち主の run が再び実行された場合である。run の実行は、既存の claim（lease）で1つのワーカーに限られる。
+  - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
+  - **`unsent` で、持ち主が別の run で、その run がまだ終わっていない。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
 - **結果の保持。** `finish` は `effects.result` を消すが、`operation_effects.result` は残す。後の run が出力として使うためである。大きさの上限は、run 単位の記録と同じにする。
 
 I1a の参照 workflow は、通知 mock とカレンダー mock の両方で `operationKey` に `operationId` を指定する。
@@ -192,7 +194,7 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
 
 ### 5. スキーマの更新
 
-- **PostgreSQL。** `ledger_version` 8 で `host_commands` と `operation_effects` を足す。開くときの自動の段階更新は、今までどおりとする。
+- **PostgreSQL。** `ledger_version` 8 で `host_commands` と `operation_effects` を足し、`runs` に `restoredAt`（§7）を足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
 - **SQLite。**
   - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。
   - 自分より新しい版を見たら、開くのを拒否する。
@@ -238,10 +240,16 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 台帳をバックアップから戻すと、外部で既に行った処理を台帳が知らない状態になりうる。
 
 - **承認と業務コマンドは、そのまま再送してよい。** キーは決定的に導くので、同じキーで送ればホストが保存した結果を返す。
-- **副作用は再送しない。** `effects` と `operation_effects` で `success` でない行は、バックアップの後に送られたかもしれない。
-- **CLI。** 復元の後、ホストを起動する前に、CLI の `markRestored` を実行する。
-  - このコマンドは、`success` でない副作用の行をすべて `unknown` にし、その run を `review` にする。
-  - 運用者は、相手側の記録と照らして `reconcile` する。
+- **副作用は再送しない。** 復元した台帳には、2種類の危うい副作用がある。
+  - `effects` と `operation_effects` で `success` でない行。バックアップの後に送られたかもしれない。
+  - 行がない副作用。バックアップの後に予約して送ったものは、復元した台帳に行がない。たとえば、承認を待っていた run が、バックアップの後で再開して HTTP を送った場合である。復元した承認から同じ run が再開すると、§3 の「行がない」規則では送ってしまう。
+- **CLI。** 復元の後、ホストを起動する前に、CLI の `markRestored` を実行する。このコマンドは、1つのトランザクションで次のことを行う。
+  - `success` でない副作用の行をすべて `unknown` にし、その run を `review` にする。
+  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。
+- **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。印は run が終わるまで残る。
+  - 運用者は、相手側の記録と照らして `reconcile` する（`applied` か `notApplied`）。`notApplied` の後は、今までどおり同じキーで送る。
+  - 例外は、`operation_effects` の `keyed` の配信だけである。キーは operation から決まり、バックアップの前後で同じなので、受信側が重複を除く。run 単位のキーは予約のたびに乱数で作るので、例外にしない。
+  - 承認の作成と業務コマンドも、キーが決定的なので、印があっても止めない。
 - **README の手順。** 「停止 → 復元 → `markRestored` → 起動 → review の照合」の順に書く。
 
 ## 検討した代替案
@@ -271,6 +279,9 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 | PostgreSQL 7 から 8 への更新で、承認待ちの run がそのまま再開する。7 のバイナリは 8 の台帳を拒否する | I1a-01b |
 | SQLite で自分より新しい `user_version` を拒否する | I1a-01b |
 | `markRestored` の後、`success` でない副作用が送られず、`review` になる | I1a-03 |
+| バックアップの後で送った副作用を持つ run を復元して再開すると、その副作用は行がなくても送られず、`review` になる。operation 単位の `keyed` の副作用は同じキーで送られる | I1a-03 |
+| 予約の後・送信の前に止まった run を回復すると、持ち主の run として同じキーで送る。`reconcile(notApplied)` の後も同じ | I1a-01b |
+| 未確定のコマンドに、待っている別の run が接続しようとすると `host_command_conflict` で失敗する。確定済みなら、どの run もすぐに再開する | I1a-01b |
 
 ## 結果
 
@@ -279,7 +290,7 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - 承認と業務の取消の勝者は、常にホストが決める。
 - **core の変更。** ない。`host` の wait に `kind: 'command'` が加わるだけである。
 - **台帳の変更。**
-  - 表が2つ増える（PostgreSQL は版 8）。
+  - 表が2つと、`runs` の列が1つ増える（PostgreSQL は版 8）。
   - SQLite は版の番号を持ち始める。
 - **記録付き HTTP の変更。** 任意のパラメータが2つ増える。指定しない既存の Workflow の動作は変わらない。
 - **Prood への依頼の変更。** I1a 計画 第6節の7を、承認の後の取消にも広げる。業務コマンドの port は、第6節の3〜5のコマンドを1つの adapter で受ける。
