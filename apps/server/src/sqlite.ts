@@ -11,6 +11,13 @@ import {
   type ApprovalCreateRequest,
   type ApprovalDecision,
 } from '@draflow/human-task';
+import {
+  HOST_COMMAND_WAIT_KIND,
+  parseHostCommandWaitRequest,
+  type HostCommandWaitRequest,
+  type SettledHostCommandOutcome,
+} from '@draflow/host-command';
+import { HOST_COMMAND_BATCH, hostCommandFingerprint, hostCommandId, hostCommandSchema } from './host-command.js';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
 import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
@@ -74,6 +81,13 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
     .map((task) => ({ nodeId: task.nodeId, runIndex: task.runIndex, reused: false, task }));
 }
 
+/**
+ * The ledger schema version (ADR 0004 §5). PostgreSQL keeps it in `ledger_version`;
+ * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
+ * binary is refused.
+ */
+export const LEDGER_VERSION = 8;
+
 function encodeCheckpoint(state: Checkpoint) {
   const json = JSON.stringify(state);
   if (Buffer.byteLength(json) > 8 * 1024 * 1024) throw new Error('Checkpoint exceeds 8 MiB');
@@ -88,6 +102,8 @@ export class ExecutionLedger {
   readonly #organization: string | undefined;
   /** How long after an approval wait starts the host queries it. Undefined: no approvals. */
   readonly #approvalQueryMs: number | undefined;
+  /** Whether host command nodes may wait on this ledger (ADR 0004 §2). */
+  readonly #hostCommands: boolean;
   #inTransaction = false;
   readonly history: ExecutionStore;
 
@@ -102,12 +118,15 @@ export class ExecutionLedger {
     shared?: SharedOptions,
     organization?: string,
     approvalQueryMs?: number,
+    hostCommands = false,
   ) {
     this.#businessEnabled = Boolean(organization || shared);
     this.#organization = shared?.organization ?? organization;
     if (approvalQueryMs !== undefined && this.#organization === undefined)
       throw Error('Approval waits require an organization');
+    if (hostCommands && this.#organization === undefined) throw Error('Host commands require an organization');
     this.#approvalQueryMs = approvalQueryMs;
+    this.#hostCommands = hostCommands;
     if (organization !== undefined) validateOrganization(organization);
     this.#db = shared ? (this.shared = new PostgresDatabase(shared)) : new DatabaseSync(path);
     if (!shared) {
@@ -116,14 +135,17 @@ export class ExecutionLedger {
         this.#db.exec(`PRAGMA locking_mode=EXCLUSIVE;
         PRAGMA foreign_keys=ON;
         PRAGMA synchronous=FULL;
-        BEGIN EXCLUSIVE;
+        BEGIN EXCLUSIVE;`);
+        const version = Number(this.#prepare('PRAGMA user_version').get()?.user_version ?? 0);
+        if (version > LEDGER_VERSION) throw Error('Unsupported SQLite ledger version ' + version);
+        this.#db.exec(`
         ${ledgerTables}
         ${sqliteTriggers}`);
         if (organization) {
           this.#db.exec(
             businessSchema + businessAttemptsSchema + operatorSchema + sqliteReviewClock + seedReviewClock,
           );
-          this.#db.exec(approvalSchema);
+          this.#db.exec(approvalSchema + hostCommandSchema);
         }
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('active') WHERE name='registration'").get()) {
           this.#db.exec(
@@ -152,7 +174,7 @@ export class ExecutionLedger {
           this.#prepare('INSERT OR IGNORE INTO ledgerOrganization VALUES(1,?)').run(organization);
         const bound = this.#prepare('SELECT organization FROM ledgerOrganization').get();
         if (bound && bound.organization !== organization) throw Error('SQLite ledger organization mismatch');
-        this.#db.exec('COMMIT');
+        this.#db.exec(`PRAGMA user_version=${LEDGER_VERSION}; COMMIT`);
       } catch (error) {
         this.#db.close();
         throw error;
@@ -433,6 +455,15 @@ export class ExecutionLedger {
             `UPDATE approval_bindings SET cancelState='requested' WHERE runId=? AND cancelState IS NULL
             AND decision IS NULL AND idempotencyKey IN
               (SELECT token FROM continuations WHERE runId=? AND mode='host' AND response IS NULL)`,
+          ).run(run, run);
+        // A command the run waits on that has not gone out is never sent. One already sent
+        // cannot be recalled: the sweep keeps settling it (ADR 0004 §4).
+        // Whether this process runs commands does not matter: an intake host without a
+        // commands port cancels for the workers that have one.
+        if (this.#organization !== undefined)
+          this.#prepare(
+            `UPDATE host_commands SET state='abandoned',nextAt=NULL WHERE runId=? AND state='unsent'
+            AND commandId IN (SELECT token FROM continuations WHERE runId=? AND mode='host' AND response IS NULL)`,
           ).run(run, run);
         this.#prepare('DELETE FROM syncQueue WHERE runId=?').run(run);
         this.#prepare('UPDATE pageRuns SET retryAt=NULL WHERE runId=?').run(run);
@@ -1624,14 +1655,26 @@ export class ExecutionLedger {
    * resolveWait and dueWaits cover only event and time waits.
    */
   #suspendHost(state: Checkpoint, json: string, request: HostWaitRequest, now: number) {
-    if (request.kind !== APPROVAL_WAIT_KIND || this.#approvalQueryMs === undefined)
-      throw new Error(`This host does not handle "${request.kind}" waits`);
+    const handled =
+      (request.kind === APPROVAL_WAIT_KIND && this.#approvalQueryMs !== undefined) ||
+      (request.kind === HOST_COMMAND_WAIT_KIND && this.#hostCommands);
+    if (!handled) throw new Error(`This host does not handle "${request.kind}" waits`);
+    // A test webhook run is real, but it is a test: it never creates a host approval
+    // request or runs a business command (ADR 0004 §1).
+    // `listenTest` records each test snapshot it publishes; a workflow ID alone proves nothing.
+    if (
+      this.#prepare(
+        'SELECT 1 FROM runs r JOIN webhookTestDocuments t ON t.workflowId=r.workflowId WHERE r.runId=?',
+      ).get(state.runId)
+    )
+      throw new Error(`A test webhook run cannot wait on a host ${request.kind}`);
+    if (request.kind === HOST_COMMAND_WAIT_KIND) return this.#suspendCommand(state, json, request, now);
     const parsed = parseApprovalWaitRequest(request.request);
     if (!parsed.ok) throw new Error(parsed.reason);
     const binding = parsed.request;
     const key = approvalKey(this.#organization!, binding);
     // The host's setting decides when it queries the request, not the workflow (ADR 0003).
-    const queryAt = now + this.#approvalQueryMs;
+    const queryAt = now + this.#approvalQueryMs!;
     this.#transaction(() => {
       if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
       if (
@@ -1710,6 +1753,191 @@ export class ExecutionLedger {
       if (existing?.decision != null) this.#resumeApproval(state.runId, String(existing.decision), now);
       else this.#recordPause(state.runId);
     });
+  }
+
+  /**
+   * Saves a host command wait and its command row in one transaction (ADR 0004 §2). The
+   * row keeps the evaluated input. A run reaching a command that another run of the same
+   * operation and step already settled resumes at once with its outcome; one that is
+   * still unsettled is taken over only when the run that waits on it has ended.
+   */
+  #suspendCommand(state: Checkpoint, json: string, request: HostWaitRequest, now: number) {
+    const parsed = parseHostCommandWaitRequest(request.request);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const command = parsed.request;
+    const commandId = hostCommandId(this.#organization!, command);
+    const input = JSON.stringify(command.input);
+    const fingerprint = hostCommandFingerprint(input);
+    this.#transaction(() => {
+      if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
+      if (
+        !this.#prepare("UPDATE runs SET state='waiting' WHERE runId=? AND state='running'").run(state.runId)
+          .changes
+      )
+        throw new Error('Run no longer owned');
+      const existing = this.#prepare(
+        `SELECT h.commandType,h.operationId,h.step,h.fingerprint,h.runId,h.state,h.outcome,r.state AS runState
+        FROM host_commands h LEFT JOIN runs r ON r.runId=h.runId WHERE h.commandId=?`,
+      ).get(commandId);
+      if (existing) {
+        if (
+          existing.commandType !== command.type ||
+          existing.operationId !== command.operationId ||
+          existing.step !== command.step ||
+          existing.fingerprint !== fingerprint
+        )
+          throw new Error('Host command conflict: the input differs from the saved command');
+        if (
+          existing.state !== 'settled' &&
+          existing.runId !== null &&
+          existing.runId !== state.runId &&
+          !['finished', 'interrupted'].includes(String(existing.runState))
+        )
+          throw new Error('Host command conflict: another run is waiting on this command');
+        // A settled command needs no waiter: this run resumes with its outcome below. An
+        // unsettled one is taken over; one a canceled run abandoned is sent again.
+        if (existing.state !== 'settled')
+          this.#prepare(
+            `UPDATE host_commands SET runId=?,nextAt=?,
+            state=CASE WHEN state='abandoned' THEN 'unsent' ELSE state END WHERE commandId=?`,
+          ).run(state.runId, now, commandId);
+      } else {
+        this.#prepare(
+          `INSERT INTO host_commands(commandType,commandId,operationId,step,input,fingerprint,runId,state,nextAt)
+          VALUES(?,?,?,?,?,?,?,'unsent',?)`,
+        ).run(command.type, commandId, command.operationId, command.step, input, fingerprint, state.runId, now);
+      }
+      // The token names the command this wait is for; only its outcome may resume it.
+      this.#prepare('INSERT OR REPLACE INTO continuations VALUES(?,?,?,?,?,NULL)').run(
+        state.runId,
+        json,
+        commandId,
+        'host',
+        now,
+      );
+      this.#prepare('INSERT INTO transitions VALUES(?,?,?,?)').run(
+        state.runId,
+        state.stack[0]!.nodeId,
+        now,
+        'waiting:host:' + request.kind,
+      );
+      if (existing?.state === 'settled')
+        this.#resumeCommand(state.runId, commandId, command, JSON.parse(String(existing.outcome)), now);
+      else this.#recordPause(state.runId);
+    });
+  }
+
+  /** Resumes a run waiting on a command with its settled outcome, in the caller's transaction. */
+  #resumeCommand(
+    runId: string,
+    commandId: string,
+    command: Pick<HostCommandWaitRequest, 'type' | 'step' | 'operationId'>,
+    outcome: SettledHostCommandOutcome,
+    now: number,
+  ) {
+    const nodeId = this.continuation(runId)!.checkpoint.stack[0]!.nodeId;
+    this.#resume(runId, {
+      reason: 'result',
+      data: { commandId, type: command.type, step: command.step, operationId: command.operationId, outcome: { ...outcome } },
+    });
+    this.#prepare('INSERT INTO transitions VALUES(?,?,?,?)').run(runId, nodeId, now, 'command:' + outcome.status);
+  }
+
+  /** The command rows a sweep should act on now: unsent ones a run waits on, and every sent one. */
+  #commandDue = `FROM host_commands h WHERE (h.state='sent' OR (h.state='unsent' AND EXISTS(
+      SELECT 1 FROM continuations c JOIN runs r ON r.runId=c.runId
+      WHERE c.runId=h.runId AND c.token=h.commandId AND c.mode='host' AND c.response IS NULL AND r.state='waiting')))`;
+
+  /** Commands due to be sent or looked up, with what to send (ADR 0004 §2). */
+  dueHostCommands(now: number) {
+    if (!this.#hostCommands) return [];
+    return this.#prepare(
+      `SELECT h.commandType,h.commandId,h.operationId,h.input,h.state ${this.#commandDue}
+      AND (h.nextAt IS NULL OR h.nextAt<=?) ORDER BY h.nextAt LIMIT ${HOST_COMMAND_BATCH}`,
+    )
+      .all(now)
+      .map((row) => ({
+        type: String(row.commandType),
+        commandId: String(row.commandId),
+        operationId: String(row.operationId),
+        input: JSON.parse(String(row.input)) as JsonObject,
+        sent: row.state === 'sent',
+      }));
+  }
+
+  /** When the next command falls due, if any. */
+  nextHostCommandAt(): number | undefined {
+    if (!this.#hostCommands) return undefined;
+    const row = this.#prepare(`SELECT MIN(COALESCE(h.nextAt,0)) AS at ${this.#commandDue}`).get();
+    return row?.at == null ? undefined : Number(row.at);
+  }
+
+  /**
+   * Records that a command is going out. A run cancel saved first wins, whether it
+   * abandoned the command or not, so a canceled run's unsent command is never sent. Its outcome stays unknown until settled.
+   */
+  markHostCommandSent(commandId: string): boolean {
+    return this.#transaction(
+      () =>
+        this.#prepare(
+          `UPDATE host_commands SET state='sent',attempts=attempts+1 WHERE commandId=? AND (state='sent'
+          OR (state='unsent' AND NOT EXISTS(SELECT 1 FROM canceledRuns c WHERE c.runId=host_commands.runId)))`,
+        ).run(commandId).changes > 0,
+    );
+  }
+
+  /** Holds a command whose outcome is still unknown until `at`. */
+  deferHostCommand(commandId: string, at: number) {
+    this.#transaction(() => {
+      this.#prepare("UPDATE host_commands SET nextAt=? WHERE commandId=? AND state IN ('unsent','sent')").run(at, commandId);
+    });
+  }
+
+  /**
+   * Saves a command's final outcome and resumes the run that waits on it. A canceled run
+   * takes no branch: the outcome is noted on its transitions instead (ADR 0004 §4).
+   * Returns whether a run was resumed.
+   */
+  settleHostCommand(commandId: string, outcome: SettledHostCommandOutcome, now: number): boolean {
+    return this.#transaction(() => {
+      const row = this.#prepare(
+        "SELECT commandType,operationId,step,runId FROM host_commands WHERE commandId=? AND state IN ('unsent','sent')",
+      ).get(commandId);
+      if (!row) return false;
+      this.#prepare("UPDATE host_commands SET state='settled',outcome=?,nextAt=NULL WHERE commandId=?").run(
+        JSON.stringify(outcome),
+        commandId,
+      );
+      const runId = row.runId === null ? undefined : String(row.runId);
+      if (runId === undefined) return false;
+      const waiting = this.#prepare(
+        `SELECT 1 FROM continuations c JOIN runs r ON r.runId=c.runId
+        WHERE c.runId=? AND c.token=? AND c.mode='host' AND c.response IS NULL AND r.state='waiting'`,
+      ).get(runId, commandId);
+      if (waiting && !this.canceled(runId)) {
+        this.#resumeCommand(
+          runId,
+          commandId,
+          { type: String(row.commandType), step: String(row.step), operationId: String(row.operationId) },
+          outcome,
+          now,
+        );
+        return true;
+      }
+      if (this.canceled(runId))
+        this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(
+          runId,
+          now,
+          'command:settled-after-cancel:' + outcome.status,
+        );
+      return false;
+    });
+  }
+
+  /** A command row, for operators and tests. */
+  hostCommand(commandId: string) {
+    if (!this.#hostCommands) return undefined;
+    return this.#prepare('SELECT * FROM host_commands WHERE commandId=?').get(commandId);
   }
 
   /**

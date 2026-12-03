@@ -59,7 +59,7 @@ const manifest = (path: string) => JSON.parse(readFileSync(join(root, path, 'pac
 const runtimeDependencies = (own: Manifest) =>
   [own.dependencies, own.peerDependencies, own.optionalDependencies].flatMap((field) => Object.keys(field ?? {}));
 
-const published = ['core', 'nodes', 'runtime', 'storage', 'element', 'rules', 'rule-node', 'human-task'].map(
+const published = ['core', 'nodes', 'runtime', 'storage', 'element', 'rules', 'rule-node', 'human-task', 'host-command'].map(
   (name) => `packages/${name}`,
 );
 

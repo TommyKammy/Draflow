@@ -1,6 +1,6 @@
 # ADR 0004　実行モード、ホスト業務コマンド、台帳の更新と復元（ADR-C）
 
-- **状態**　提案（2026-12-03）。採用後、I1a-01b・I1a-01c・I1a-03 で実装する。
+- **状態**　採用（2026-12-03）。I1a-01b・I1a-01c・I1a-03 で実装する。
 - **対象**　`apps/server` の台帳（SQLite・PostgreSQL）とホスト、新しい `packages/host-command`（`@draflow/host-command`）、`packages/nodes` の記録付き HTTP、`packages/host-conformance`
 - **関連**　機能拡張企画書 v0.3 第7.6節・第7.7節・第9章・第10章・第12章・第15.1節、[I1a 計画](../i1a-plan.md)の D-I3 と第6節、[ADR 0003](0003-approval-binding.md)
 
@@ -200,7 +200,7 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
 
 ### 5. スキーマの更新
 
-- **PostgreSQL。** `ledger_version` 8 で `host_commands` と `operation_effects` を足し、`runs` に `restoredAt`（§7）を足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
+- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。`operation_effects` と `runs.restoredAt`（§7）は、それを使う変更で版を1つずつ上げて足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
 - **SQLite。**
   - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。
   - 自分より新しい版を見たら、開くのを拒否する。
@@ -298,7 +298,7 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - 承認と業務の取消の勝者は、常にホストが決める。
 - **core の変更。** ない。`host` の wait に `kind: 'command'` が加わるだけである。
 - **台帳の変更。**
-  - 表が2つと、`runs` の列が1つ増える（PostgreSQL は版 8）。
+  - 表が2つと、`runs` の列が1つ増える（PostgreSQL は版 8 から、使う変更ごとに1つずつ上げる）。
   - SQLite は版の番号を持ち始める。
 - **記録付き HTTP の変更。** 任意のパラメータが2つ増える。指定しない既存の Workflow の動作は変わらない。
 - **Prood への依頼の変更。** I1a 計画 第6節の7を、決定の後の取消にも広げる。業務コマンドの port は、第6節の3〜5のコマンドを1つの adapter で受ける。

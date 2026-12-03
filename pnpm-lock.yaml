@@ -45,6 +45,9 @@ importers:
       '@draflow/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@draflow/host-command':
+        specifier: workspace:*
+        version: link:../../packages/host-command
       '@draflow/human-task':
         specifier: workspace:*
         version: link:../../packages/human-task
@@ -92,6 +95,19 @@ importers:
       '@draflow/storage':
         specifier: workspace:*
         version: link:../storage
+
+  packages/host-command:
+    dependencies:
+      '@draflow/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: '22'
+        version: 22.13.17
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@22.13.17)
 
   packages/host-conformance:
     dependencies:
