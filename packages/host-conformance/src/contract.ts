@@ -52,7 +52,11 @@ export interface ConformanceHost {
     commandType: 'execute' | 'cancel';
     commandId: string;
   }): Promise<CommandOutcome | CancelOperationOutcome | { status: 'rejected'; reason: 'forbidden' | 'not_found' }>;
-  /** Every business event the host's outbox holds for a tenant, in commit order. */
+  /**
+   * The business events the final commands (`execute` and `cancelOperation`) put in a
+   * tenant's outbox, in commit order. Events of the business request itself (what
+   * `openOperation` records, such as `dueChange.requested`) are left out.
+   */
   businessEvents(tenantId: string): Promise<BusinessEvent[]>;
 
   /**
