@@ -234,7 +234,7 @@ test('a new run takes over a request once the run that waited on it has finished
 });
 
 test(
-  'a version 6 shared ledger upgrades to version 7 with the binding table',
+  'a version 6 shared ledger upgrades through version 7 with the binding table',
   { skip: !process.env.DRAFLOW_TEST_POSTGRES },
   async (t) => {
     const { default: pg } = await import('pg');
@@ -252,7 +252,7 @@ test(
     const host = new NodeHost(':memory:', { organization, registry, shared, approvals: port });
     t.after(() => host.close());
     const { rows } = await client.query(`SELECT version FROM ${schema}.ledger_version`);
-    assert.equal(rows[0].version, 7);
+    assert.equal(rows[0].version, 8);
     host.activate('approval', host.publish(flow));
     const id = start(host, request());
     await until(() => host.receipt(id).state === 'waiting');

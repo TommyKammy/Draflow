@@ -9,6 +9,7 @@
     { "path": "packages/rules" },
     { "path": "packages/rule-node" },
     { "path": "packages/human-task" },
+    { "path": "packages/host-command" },
     { "path": "packages/host-conformance" },
     { "path": "apps/server" }
   ]

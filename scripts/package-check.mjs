@@ -31,7 +31,7 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // host-conformance is private and never packed.
-const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'human-task'];
+const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'human-task', 'host-command'];
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
@@ -98,6 +98,7 @@ import { MemoryRuntime } from '@draflow/runtime';
 import { MemoryWorkflowStore } from '@draflow/storage';
 import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
 import { APPROVAL_NODE_TYPE, approvalNode } from '@draflow/human-task';
+import { HOST_COMMAND_NODE_TYPE } from '@draflow/host-command';
 
 const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
 const workflow = createWorkflow({
@@ -127,6 +128,9 @@ if (new NodeRegistry().registerAll(standardNodes).has(RULE_EVALUATE_NODE_TYPE))
 // The approval node is opt-in too, and needs a host with an approvals port.
 if (APPROVAL_NODE_TYPE !== 'draflow.approval' || new NodeRegistry().registerAll(standardNodes).has(APPROVAL_NODE_TYPE))
   throw new Error('@draflow/human-task must be installable and outside the standard node set');
+// The host command node is opt-in as well, and needs a host with a commands port.
+if (HOST_COMMAND_NODE_TYPE !== 'draflow.hostCommand' || new NodeRegistry().registerAll(standardNodes).has(HOST_COMMAND_NODE_TYPE))
+  throw new Error('@draflow/host-command must be installable and outside the standard node set');
 // Registered by hand, it refuses to run without a durable host instead of taking a branch.
 {
   const approvalRegistry = new NodeRegistry().registerAll([manualTriggerNode, approvalNode]);

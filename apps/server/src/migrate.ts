@@ -18,6 +18,7 @@ const optionalTables = new Set([
   'operator_alerts',
   'inactive_registrations',
   'approval_bindings',
+  'host_commands',
 ]);
 function identifier(name: string) {
   return '"' + name.replaceAll('"', '""') + '"';
