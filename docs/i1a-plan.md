@@ -157,7 +157,7 @@ I1a-00 の確定後に、次の7項目を契約の差分として Prood に渡�
    - **退けた案：** `stale_version` を受けた Draflow が現在の版を取得して再送する。キットの業務更新契約では、`stale_version` の結果も保存され、版が command の fingerprint に入る（`test-host.ts`、`business.stale-version`）。D-I3 の固定した `commandId` で版を変えて再送すると `conflict` になり、通すには新しい `commandId` が要る。そうすると、結果不明の再送で同じ `commandId` を使うという D-I3 の前提と、確定した拒否の後だけ別の ID を許す規則を両立させなければならない。
 5. **反映済みの記録（D-I5）。** カレンダー反映の結果を、元の `operationId` を参照する別のコマンドで記録し、タスク画面に表示する。
 6. **画面と HTTP（D-I6）。** PO の判断に従う。
-7. **port による取消で operation を閉じる。** Draflow が `ApprovalPort.cancel` で Workflow 由来の承認申請を取り消したとき、同じトランザクションで operation も `canceled` で閉じる。取下げ（逆向き）と同じ扱いで、取消のキーによる再送では保存した結果を返す。適用が先に確定していれば、承認申請の取消と同じく確定済みを返す。承認が既に `approved` で operation が open の場合も、承認の記録は変えずに operation を閉じ、`alreadyTerminal` を返す（[ADR 0004](adr/0004-modes-commands-lifecycle.md) §4。承認の後で run を取り消した場合）。
+7. **port による取消で operation を閉じる。** Draflow が `ApprovalPort.cancel` で Workflow 由来の承認申請を取り消したとき、同じトランザクションで operation も `canceled` で閉じる。取下げ（逆向き）と同じ扱いで、取消のキーによる再送では保存した結果を返す。適用が先に確定していれば、承認申請の取消と同じく確定済みを返す。承認が既に決定済み（`approved`・`rejected`・`expired`）で operation が open の場合も、承認の記録は変えずに operation を閉じ、`alreadyTerminal` を返す。閉じる理由は、`approved` なら `canceled`、それ以外は決定と同じとする（[ADR 0004](adr/0004-modes-commands-lifecycle.md) §4。決定の後で run を取り消した場合）。
 
 `ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。
 

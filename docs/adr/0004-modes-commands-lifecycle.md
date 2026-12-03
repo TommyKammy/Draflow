@@ -164,12 +164,15 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
   ```
 
   workflow の ID を含めるのは、`effectStep` の既定値のノード ID が workflow の間で重なりうるためである。revision は含めない。`keyed` の配信では、これが `Idempotency-Key` になる。
-- **保存。** operation 単位の副作用は、新しい表 `operation_effects` に置く。主キーは `key` で、ほかに `fingerprint`、`state`、`result`、`runId`、`nodeId`、`visit`、`item` を持つ。run 単位の `effects` 表と、その主キー・一意制約は変えない。
+- **保存。** operation 単位の副作用は、新しい表 `operation_effects` に置く。主キーは `key` で、ほかに `fingerprint`、`mode`、`state`、`result`、`runId`、`nodeId`、`visit`、`item`、`retryRun` を持つ。run 単位の `effects` 表と、その主キー・一意制約は変えない。
 - **`beginJournal` の規則。**
   - **行がない。** `unsent` で作り、この run を持ち主にする。
   - **`success` で `fingerprint` が同じ。** 送らずに、保存した結果を出力にする。
   - **`success` で `fingerprint` が違う。** 同じ論理 step に違う要求が来たので、送らずに `idempotency_conflict` で失敗する。
   - **`unknown`。** この run を `review` にする。`reconcile` は、その行を対象に既存の3つの操作（`applied`、`notApplied`、`retryKeyed`）を行う。
+    - `retryKeyed` は、run 単位の記録と同じく、`unknown`・`fingerprint`・キーを変えない。そのうえで、行の `retryRun` に再開する run を記録する。これが再送の許可になる。
+    - `unknown` で、`retryRun` がこの run、配信が `keyed`、`fingerprint` が同じなら、`review` にせずに同じキーで送る。成功すれば `success` にし、`retryRun` を消す。結果がまた不明なら、`retryRun` を消して、この run を `review` に戻す。
+    - それ以外の `unknown`（ほかの run、許可のない再実行）は、今までどおり `review` にする。自動の再送はしない。
   - **`unsent` で、持ち主がこの run。** 同じキーで送る。ワーカーが予約の後・送信の前に止まって同じ run が checkpoint から再開した場合や、`reconcile(notApplied)` で `unsent` に戻って持ち主の run が再び実行された場合である。run の実行は、既存の claim（lease）で1つのワーカーに限られる。
   - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
   - **`unsent` で、持ち主が別の run で、その run がまだ終わっていない。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
@@ -182,9 +185,10 @@ I1a の参照 workflow は、通知 mock とカレンダー mock の両方で `o
 commit と取消の勝者は、ホストの operation 行で決める（企画書第7.7節）。Draflow は、run の取消を業務の取消として報告しない。
 
 - **承認を待っている run の取消。** ADR 0003 §7 のとおり `ApprovalPort.cancel` を呼ぶ。Prood は同じトランザクションで operation も閉じる（I1a 計画 第6節の7）。
-- **承認の後の run の取消。** run に `approved` の決定を持つ binding があれば、`cancelTree` はその binding にも `cancelState: requested` を記録する。巡回は同じキーで `ApprovalPort.cancel` を呼ぶ。
-  - operation がまだ open なら、Prood は operation を `canceled` で閉じる。承認の記録は変えず、`alreadyTerminal`（`approved`）を返す。
-  - 適用が先に確定していれば、何も変えずに `alreadyTerminal` を返す。
+- **決定の後の run の取消。** run に決定（`approved`・`rejected`・`expired`・`canceled` のどれでも）を持つ binding があれば、`cancelTree` はその binding にも `cancelState: requested` を記録する。巡回は同じキーで `ApprovalPort.cancel` を呼ぶ。
+  - 決定の後の分岐で、operation を閉じるコマンド（`apply` か `close`）が `unsent` のまま取り消されることがあるからである。そのコマンドは下のとおり `abandoned` になるので、operation を閉じる手段をこの取消で残す。
+  - operation がまだ open なら、Prood は承認の記録を変えずに operation を閉じ、`alreadyTerminal`（元の決定）を返す。閉じる理由は、`approved` なら `canceled`、`rejected`・`expired` なら決定と同じ理由とする。キットの `business.close-by-decision` と同じ区別である。
+  - operation が既に閉じているか、適用が先に確定していれば、何も変えずに `alreadyTerminal` を返す。
   - 第6節の7をこの範囲に広げることを、Prood に依頼する。
 - **業務コマンドを待っている run の取消。**
   - `unsent` の行は、`cancelTree` と同じトランザクションで `abandoned` にし、送らない。送信の直前に `sent` を記録する処理と同じ台帳で直列化するので、両方が起きることはない。
@@ -274,13 +278,14 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 | 結果不明のコマンドを、照会と同じ `commandId` での再送で確定させる。新しい ID を作らない | I1a-01b |
 | `stale_subject`・`forbidden` が `Refused` に流れ、再送されない | I1a-01b |
 | `unsent` のコマンドを持つ run を取り消すと、ホストに送られない。`sent` のコマンドは照会で確定し、分岐に進まない | I1a-01b |
-| 承認の後で run を取り消すと、open の operation が閉じる。適用が先に確定していれば何も変わらない | I1a-01b（キット）、I1a-01d（Prood） |
+| 決定（承認・却下・期限切れ）の後で、`apply`・`close` が `unsent` のまま run を取り消すと、open の operation が決定に応じた理由で閉じる。適用が先に確定していれば何も変わらない | I1a-01b（キット）、I1a-01d（Prood） |
 | operation 単位の副作用は、別の run から同じキーで送られ、成功済みなら送られない。結果不明なら `review` になる | I1a-01b、I1a-03（I-03） |
 | PostgreSQL 7 から 8 への更新で、承認待ちの run がそのまま再開する。7 のバイナリは 8 の台帳を拒否する | I1a-01b |
 | SQLite で自分より新しい `user_version` を拒否する | I1a-01b |
 | `markRestored` の後、`success` でない副作用が送られず、`review` になる | I1a-03 |
 | バックアップの後で送った副作用を持つ run を復元して再開すると、その副作用は行がなくても送られず、`review` になる。operation 単位の `keyed` の副作用は同じキーで送られる | I1a-03 |
 | 予約の後・送信の前に止まった run を回復すると、持ち主の run として同じキーで送る。`reconcile(notApplied)` の後も同じ | I1a-01b |
+| operation 単位の `unknown` の副作用に `retryKeyed` を行うと、再開した run が同じキーで1回送る。ほかの run や許可のない再実行は `review` になる | I1a-01b |
 | 未確定のコマンドに、待っている別の run が接続しようとすると `host_command_conflict` で失敗する。確定済みなら、どの run もすぐに再開する | I1a-01b |
 
 ## 結果
@@ -293,7 +298,7 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - 表が2つと、`runs` の列が1つ増える（PostgreSQL は版 8）。
   - SQLite は版の番号を持ち始める。
 - **記録付き HTTP の変更。** 任意のパラメータが2つ増える。指定しない既存の Workflow の動作は変わらない。
-- **Prood への依頼の変更。** I1a 計画 第6節の7を、承認の後の取消にも広げる。業務コマンドの port は、第6節の3〜5のコマンドを1つの adapter で受ける。
+- **Prood への依頼の変更。** I1a 計画 第6節の7を、決定の後の取消にも広げる。業務コマンドの port は、第6節の3〜5のコマンドを1つの adapter で受ける。
 - **残ること。**
   - simulation のモード。
   - 削除の仕組み。
