@@ -335,6 +335,35 @@ test('a run canceled after its command is sent takes no branch, and the outcome 
   await until(() => host.transitions(id).some((row) => row.reason === 'command:settled-after-cancel:succeeded'));
 });
 
+test(
+  'an intake host without a commands port still stops an unsent command it cancels',
+  { skip: !process.env.DRAFLOW_TEST_POSTGRES },
+  async (t) => {
+    const { open, organization } = setup(t);
+    const gate = deferred();
+    const remote = commandHost({ gate });
+    const worker = open(remote.port);
+    worker.activate('command', worker.publish(flow()));
+    const blocker = start(worker, { operationId: 'op-' + randomUUID(), reason: 'rejected' });
+    await until(() => remote.executes.length === 1);
+    const operationId = 'op-' + randomUUID();
+    const id = start(worker, { operationId, reason: 'rejected' });
+    const commandId = commandIdOf(organization, operationId);
+    await until(() => worker.hostCommand(commandId)?.state === 'unsent');
+
+    const intake = open(undefined, {
+      shared: { organization, connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50, role: 'intake' },
+    });
+    intake.cancel(id);
+    await until(() => worker.hostCommand(commandId).state === 'abandoned');
+    gate.resolve();
+    await until(() => finished(worker, blocker));
+    await until(() => finished(worker, id));
+    await settle();
+    assert.equal(remote.executes.some((call) => call.operationId === operationId), false);
+  },
+);
+
 test('a test webhook run cannot run a host command', async (t) => {
   const { open } = setup(t);
   const remote = commandHost();

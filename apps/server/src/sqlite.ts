@@ -458,7 +458,9 @@ export class ExecutionLedger {
           ).run(run, run);
         // A command the run waits on that has not gone out is never sent. One already sent
         // cannot be recalled: the sweep keeps settling it (ADR 0004 §4).
-        if (this.#hostCommands)
+        // Whether this process runs commands does not matter: an intake host without a
+        // commands port cancels for the workers that have one.
+        if (this.#organization !== undefined)
           this.#prepare(
             `UPDATE host_commands SET state='abandoned',nextAt=NULL WHERE runId=? AND state='unsent'
             AND commandId IN (SELECT token FROM continuations WHERE runId=? AND mode='host' AND response IS NULL)`,
@@ -1871,14 +1873,15 @@ export class ExecutionLedger {
   }
 
   /**
-   * Records that a command is going out. A run cancel that abandoned it first wins, so a
-   * command is never both abandoned and sent. Its outcome stays unknown until settled.
+   * Records that a command is going out. A run cancel saved first wins, whether it
+   * abandoned the command or not, so a canceled run's unsent command is never sent. Its outcome stays unknown until settled.
    */
   markHostCommandSent(commandId: string): boolean {
     return this.#transaction(
       () =>
         this.#prepare(
-          "UPDATE host_commands SET state='sent',attempts=attempts+1 WHERE commandId=? AND state IN ('unsent','sent')",
+          `UPDATE host_commands SET state='sent',attempts=attempts+1 WHERE commandId=? AND (state='sent'
+          OR (state='unsent' AND NOT EXISTS(SELECT 1 FROM canceledRuns c WHERE c.runId=host_commands.runId)))`,
         ).run(commandId).changes > 0,
     );
   }

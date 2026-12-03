@@ -114,12 +114,16 @@ export const hostCommandNode: NodeType = {
     const outcome = parseHostCommandOutcome(data?.outcome);
     if (!isHostCommandId(commandId) || !outcome || (outcome.status !== 'succeeded' && outcome.status !== 'refused'))
       throw new Error('Invalid host command outcome');
-    const request = waitRequest(ctx);
-    if (data?.type !== request.type || data?.step !== request.step || data?.operationId !== request.operationId)
+    // The ledger saved the evaluated command and resumes only the wait it was for, so the
+    // input and operation are not evaluated again: a host whose environment changed since
+    // must still route the command the host already ran. The literal type and step are checked.
+    const type = ctx.param<string>('commandType', 0);
+    const step = ctx.param<string>('step', 0);
+    if (data?.type !== type || data?.step !== step || !isHostCommandId(data?.operationId))
       throw new Error('The host command outcome is for another command');
     const result: HostCommandResult = {
-      type: request.type,
-      step: request.step,
+      type,
+      step,
       commandId,
       status: outcome.status,
       ...(outcome.status === 'succeeded'

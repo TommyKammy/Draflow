@@ -195,13 +195,27 @@ describe('host command node', () => {
     });
   });
 
+  it('routes on resume without evaluating its input or operation again', async () => {
+    const { saved } = await suspend();
+    // The host's environment changed since the wait: these expressions now fail.
+    const changed = flow(undefined, {
+      parameters: { ...commandParameters, operationId: '={{ $json.gone.deep }}', input: { reason: '={{ $json.gone.deep }}' } },
+    });
+    const done = await resume(changed, saved[0]!.state, {
+      reason: 'result',
+      data: answer({ status: 'succeeded', data: {}, replayed: false }),
+    });
+    expect(ran(done)).toEqual(['succeeded']);
+    expect(done.runData.succeeded![0]!.output!.main![0]![0]!.json.hostCommand).toMatchObject({ status: 'succeeded' });
+  });
+
   it('takes no branch on a host failure, a temporary outcome or an outcome for another command', async () => {
     const cases: [WaitResult, RegExp][] = [
       [{ reason: 'result', data: {}, failure: 'Host command conflict: the input differs' }, /input differs/],
       [{ reason: 'result', data: answer({ status: 'retryable' }) }, /Invalid host command outcome/],
       [{ reason: 'result', data: answer({ status: 'succeeded', data: {} }) }, /Invalid host command outcome/],
       [{ reason: 'result', data: answer({ status: 'refused', reason: 'x' }, { step: 'apply' }) }, /another command/],
-      [{ reason: 'result', data: answer({ status: 'refused', reason: 'x' }, { operationId: 'op-2' }) }, /another command/],
+      [{ reason: 'result', data: answer({ status: 'refused', reason: 'x' }, { operationId: '' }) }, /another command/],
       [{ reason: 'event', data: answer({ status: 'refused', reason: 'x' }) }, /Missing host command outcome/],
     ];
     for (const [response, message] of cases) {
