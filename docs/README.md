@@ -15,6 +15,7 @@
 - [H1a plan](./h1a-plan.md) — single approval on the Draflow side: G0-03 diff table, ADR-B draft, approval port, issue split
 - [H1b plan](./h1b-plan.md) — multi-approver ALL/ANY: host-owned aggregation, conformance contract changes, issue split
 - [Prood P1 handoff](./p1-handoff.md) — what Prood implements for I1a, the conformance kit as its pass criteria, how to vendor it
+- [I1a plan](./i1a-plan.md) — the due-date change flow on Prood: P1 check, gaps, delivery and command decisions, issue split
 
 ## Decisions
 
