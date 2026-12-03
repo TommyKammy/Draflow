@@ -75,7 +75,7 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
   - port は `execute`（コマンドの実行）と `result`（保存した結果の照会）を持つ。Prood の `executeOperation`・`cancelOperation`・`getCommandResult` に対応する。
   - `commandId` は、`operationId`・コマンドの種類・承認 step から決定的に導く。run ID は含めない。本番 redrive や再起動で別の run になっても、同じ論理操作は同じ `commandId` で再送され、Prood が保存した結果を返す（企画書第10章）。
   - 結果が不明なら新しい `commandId` で再送せず、`result` で照合する。H1a の作成要求（ADR 0003 §5）と同じ性質である。
-  - 結果のうち `stale_subject` と `forbidden` は終端の失敗として分岐し、`stale_version` は [第6節](#6-prood-への依頼) の扱いに従う。
+  - 結果のうち `stale_subject` と `forbidden` は終端の失敗として分岐する。`stale_version` は、版を求めない委任主体の入口（[第6節](#6-prood-への依頼)の4）を使うので起きない。届いた場合も終端の失敗とし、`commandId` を変えて再送しない。
 - **退けた案：**
   - `prood-worker.mjs` の中に Prood 専用のノードを書く。適合試験キットとテスト用ホストで検証できず、次のホストで作り直しになる。
   - Code ノードから Prood を呼ぶ。冪等性と結果不明の照合を Workflow の作者に任せることになる。
@@ -119,10 +119,13 @@ Event(dueChange.requested)
   Approval の出力
       ├─ approved → Host command(apply) ─┬─ applied → 通知 mock → カレンダー mock → Host command(反映済みの記録)
       │                                  └─ stale_subject / forbidden など → 通知 mock（不成立）
-      └─ rejected / expired / canceled → 通知 mock（結果ごと）
+      └─ rejected / expired / canceled → Host command(close, reason: 決定の結果) → 通知 mock（結果ごと）
 ```
 
 - 2つの承認ノードは同じ run の中で排他的に通るので、「1 run に未解決の wait は1つ」（ADR 0003）に反しない。
+- 承認の終端と operation の終了は別である。キットの `business.close-by-decision` のとおり、却下・期限切れの後も operation は open のまま残り、`cancelOperation`（`reason` は `rejected`・`expired`）で閉じる。通知の前にこれを呼び、申請・承認・operation の状態をそろえる（I-01）。
+  - `commandId` は D-I3 と同じく `operationId` と結果から導くので、再送しても保存した結果が返る。
+  - `canceled` は、申請者の取下げ（`withdrawn`）で operation が既に閉じている場合がある。この呼出しでは、Prood が既に閉じていることを返し、それを成功として扱う。返し方は I1a-00 と Prood で合意する。
 - 方針の承認者は合成ユーザーとし、Prood の `upsertPolicy` で fixture として登録する。
 - 承認の各分岐の後で成功用の処理に進まないこと（手順7）を、各結果の試験で確かめる。
 
@@ -136,7 +139,7 @@ Event(dueChange.requested)
 | I1a-01a | Prood：Workflow 向け配送キュー（D-I1）、`delayDays`、適用の委任主体（D-I4）、反映済みの記録コマンド（D-I5） | Prood | I1a-00 の port の型 | Prood の CI で、配送の再送・lease 切れ・確認の試験が通る |
 | I1a-01b | Draflow：ホスト業務コマンドの port とノード、テスト用ホストと適合試験キットへの追加 | Draflow | I1a-00 | テスト用ホストに対して、冪等な再送・結果不明の照合・`stale_subject` の分岐が通る |
 | I1a-01c | `prood-worker.mjs` の結線（D-I2、承認ノード・Rule Evaluate・業務コマンドノードの登録、`approvals` の接続、配送ループ）と参照 workflow | Draflow | I1a-01a・01b | 既存の Prood 業務試験が同じ結果。参照 workflow が Prood の上で起動から適用まで進む |
-| I1a-01d | `prood-integration` の縦断試験（I-01）と CI の Prood 固定コミットの更新 | Draflow | I1a-01c | 正常・却下・期限切れ・取消が、SQLite と PostgreSQL で通る |
+| I1a-01d | `prood-integration` の縦断試験（I-01）と CI の Prood 固定コミットの更新 | Draflow | I1a-01c | 正常・却下・期限切れ・取消が、SQLite と PostgreSQL で通る。却下・期限切れ・取消の後で operation が閉じている |
 | I1a-02 | S1a：`planTransition` と定義検証を rules の subpath に置き、Rule guard を接続する | Draflow | なし | S-01・S-04 の純粋関数分。期限変更申請の6遷移を定義として検証できる |
 | I1a-03 | 障害境界と redrive（I-02・I-03） | Draflow（試験）、Prood（必要な修正） | I1a-01d | 下の受入表のとおり |
 | U-01 | Prood：申請・回答の HTTP API と画面（D-I6） | Prood | I1a-01a | D-I6 の判断による |
@@ -150,9 +153,8 @@ I1a-00 の確定後に、次を契約の差分として Prood に渡す。
 1. **配送キュー（D-I1）。** 対象は `dueChange.requested` と `approval.decision.committed`。outbox と同じトランザクションで積み、Phase 8 と同じ claim・lease・confirm で取り出せること。読み直しても `eventId` は変えない。
 2. **`delayDays`。** `dueChange.requested` の payload に、プロジェクトのタイムゾーンで換算した整数で入れる。
 3. **適用の主体（D-I4）。** `executeOperation` と `cancelOperation` を、Prood が申請記録から解決した委任主体で実行する入口。Draflow は `actor` を渡さない。
-4. **`expectedRecordVersion` の扱い。** 適用で検証するのは内容版とタスクの現在の `dueOn` で、期限以外の更新で `recordVersion` が進んだだけなら適用してよいはずである。現在の `executeOperation` は `expectedRecordVersion` を必須にしていて、Draflow は申請時の版しか知らない。次のどちらかを Prood で決めてほしい。
-   - 委任主体の入口では `expectedRecordVersion` を求めず、内容版と `dueOn` の照合で判定する。
-   - `stale_version` を受けた Draflow が現在の版を取得して再送できる、読み取りの入口を足す。
+4. **`expectedRecordVersion` を求めない。** 適用で検証するのは内容版とタスクの現在の `dueOn` で、期限以外の更新で `recordVersion` が進んだだけなら適用してよいはずである。現在の `executeOperation` は `expectedRecordVersion` を必須にしていて、Draflow は申請時の版しか知らない。委任主体の入口では `expectedRecordVersion` を求めず、内容版と `dueOn` の照合で判定してほしい。
+   - **退けた案：** `stale_version` を受けた Draflow が現在の版を取得して再送する。キットの業務更新契約では、`stale_version` の結果も保存され、版が command の fingerprint に入る（`test-host.ts`、`business.stale-version`）。D-I3 の固定した `commandId` で版を変えて再送すると `conflict` になり、通すには新しい `commandId` が要る。そうすると、結果不明の再送で同じ `commandId` を使うという D-I3 の前提と、確定した拒否の後だけ別の ID を許す規則を両立させなければならない。
 5. **反映済みの記録（D-I5）。** カレンダー反映の結果を、元の `operationId` を参照する別のコマンドで記録し、タスク画面に表示する。
 6. **画面と HTTP（D-I6）。** PO の判断に従う。
 
