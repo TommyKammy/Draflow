@@ -2,7 +2,7 @@
 
 機能拡張企画書 v0.3 の P1（Prood 側の準備）を、Prood リポジトリの開発担当に委託するための文書である。Draflow 側の成果（H1a・H1b）から、Prood が実装する範囲、合格の基準、適合試験キットの使い方をまとめる。
 
-- **基準の版。** Draflow main `20176b5`（H1b-03 まで）、Prood main `bdeb39f`、企画書 v0.3。
+- **基準の版。** Draflow main `b937d87`（H1b-03 と本書まで）、Prood main `bdeb39f`、企画書 v0.3。
 - **読む人。** Prood の実装担当（エージェントを含む）と、委託する PO。最後の「指示文」は、そのまま渡せる形にした。
 - **リンク。** Prood のリポジトリから読めるよう、Draflow のファイルは GitHub の固定コミットで示す。
 
@@ -55,7 +55,7 @@ P1 の目的は、Prood を I1a（タスク期限変更申請の縦断例）の�
 
 Draflow が呼ぶ `ApprovalPort`（create・query・cancel）の型と意味は、次のファイルにある。同じ版の範囲では、この型は変えない。
 
-- [`packages/human-task/src/approval.ts`](https://github.com/TommyKammy/Draflow/blob/20176b5c0ddb4f953c89ec9825f46f4547647d93/packages/human-task/src/approval.ts)
+- [`packages/human-task/src/approval.ts`](https://github.com/TommyKammy/Draflow/blob/b937d87d7e4d868bf06940b226aa207ea27bcd3d/packages/human-task/src/approval.ts)
 
 port の伝送方式はホストが選ぶ。Prood のワーカーでは、プロセス内でつなぐ想定である。
 
@@ -102,9 +102,9 @@ Prood の計画では、通常承認は PR 20 として計画されているが�
 
 キットは `@draflow/host-conformance` である（npm には公開していない）。
 
-- [`packages/host-conformance/src/contract.ts`](https://github.com/TommyKammy/Draflow/blob/20176b5c0ddb4f953c89ec9825f46f4547647d93/packages/host-conformance/src/contract.ts)：ホストが実装する `ConformanceHost`、合成データの `Scene`、結果の型
-- [`packages/host-conformance/src/kit.ts`](https://github.com/TommyKammy/Draflow/blob/20176b5c0ddb4f953c89ec9825f46f4547647d93/packages/host-conformance/src/kit.ts)：`ConformanceCase`、`runConformance`、`unsupported`
-- [`packages/host-conformance/src/test-host.ts`](https://github.com/TommyKammy/Draflow/blob/20176b5c0ddb4f953c89ec9825f46f4547647d93/packages/host-conformance/src/test-host.ts)：メモリ上の最小のテスト用ホスト。契約の読み方の例として参照できる。業務用の参照実装ではない。
+- [`packages/host-conformance/src/contract.ts`](https://github.com/TommyKammy/Draflow/blob/b937d87d7e4d868bf06940b226aa207ea27bcd3d/packages/host-conformance/src/contract.ts)：ホストが実装する `ConformanceHost`、合成データの `Scene`、結果の型
+- [`packages/host-conformance/src/kit.ts`](https://github.com/TommyKammy/Draflow/blob/b937d87d7e4d868bf06940b226aa207ea27bcd3d/packages/host-conformance/src/kit.ts)：`ConformanceCase`、`runConformance`、`unsupported`
+- [`packages/host-conformance/src/test-host.ts`](https://github.com/TommyKammy/Draflow/blob/b937d87d7e4d868bf06940b226aa207ea27bcd3d/packages/host-conformance/src/test-host.ts)：メモリ上の最小のテスト用ホスト。契約の読み方の例として参照できる。業務用の参照実装ではない。
 - 設計の経緯：Draflow の `docs/h1a-plan.md`（H1a-05）、`docs/h1b-plan.md`、`docs/adr/0003-approval-binding.md`
 
 キットは `ConformanceHost` を通してだけホストを観測し、ホストの保存方式・ロック・ID の形には立ち入らない。Prood は、自分のアプリケーション層（use case とリポジトリ）の上にこの型を実装する。
@@ -263,7 +263,7 @@ describe('Draflow host conformance', () => {
 >
 > - P1-01：既存の通常承認を拡張してください。承認方針（`policyId`・`policyRevision`）、Draflow からの冪等な作成要求、回答・期限・取消、receipt、決定イベントの outbox が対象です。
 > - P1-02：タスク期限変更申請と、その適用コマンドを実装してください。`stale_subject` と `stale_version` は区別してください。
-> - 合格の基準は、Draflow の適合試験キット（`@draflow/host-conformance`、Draflow `20176b5`）です。Prood の CI で、Prood の実装に対して `conformanceCases` を実行してください。対象は、`multiApproval` を必要としない case すべて（`faults` が必要なものを含む）です。SQLite と PostgreSQL の両方で通してください。
+> - 合格の基準は、Draflow の適合試験キット（`@draflow/host-conformance`、Draflow `b937d87`）です。Prood の CI で、Prood の実装に対して `conformanceCases` を実行してください。対象は、`multiApproval` を必要としない case すべて（`faults` が必要なものを含む）です。SQLite と PostgreSQL の両方で通してください。
 > - キットは `packages/vendor/` に Nobita と同じ形で取り込むことを推奨します。
 > - 要件・キットのメソッドと Prood での役割・注意点は、Draflow の `docs/p1-handoff.md` を参照してください。
 > - Draflow のコードは変更しないでください。契約の変更が必要だと判断したら、実装の前に理由と差分を報告してください。
