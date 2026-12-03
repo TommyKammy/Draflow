@@ -117,7 +117,9 @@ function copyJson(value: unknown, seen: Set<object>): unknown {
       if (typeof key !== 'string') throw new Error('keys must be strings');
       const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
       if (!('value' in descriptor)) throw new Error('properties must be plain data');
-      copy[key] = copyJson(descriptor.value, seen);
+      // Defined, not assigned: an own `__proto__` key (as JSON.parse makes) stays a key
+      // instead of reaching the inherited setter.
+      Object.defineProperty(copy, key, { value: copyJson(descriptor.value, seen), enumerable: true, writable: true, configurable: true });
     }
     return copy;
   } finally {

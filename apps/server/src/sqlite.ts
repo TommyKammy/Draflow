@@ -88,9 +88,6 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  */
 export const LEDGER_VERSION = 8;
 
-/** Workflow IDs of test webhook runs, which may not wait on host approvals or commands. */
-const TEST_WEBHOOK_PREFIX = 'webhook-test-';
-
 function encodeCheckpoint(state: Checkpoint) {
   const json = JSON.stringify(state);
   if (Buffer.byteLength(json) > 8 * 1024 * 1024) throw new Error('Checkpoint exceeds 8 MiB');
@@ -1662,8 +1659,12 @@ export class ExecutionLedger {
     if (!handled) throw new Error(`This host does not handle "${request.kind}" waits`);
     // A test webhook run is real, but it is a test: it never creates a host approval
     // request or runs a business command (ADR 0004 §1).
-    const workflowId = String(this.#prepare('SELECT workflowId FROM runs WHERE runId=?').get(state.runId)?.workflowId ?? '');
-    if (workflowId.startsWith(TEST_WEBHOOK_PREFIX))
+    // `listenTest` records each test snapshot it publishes; a workflow ID alone proves nothing.
+    if (
+      this.#prepare(
+        'SELECT 1 FROM runs r JOIN webhookTestDocuments t ON t.workflowId=r.workflowId WHERE r.runId=?',
+      ).get(state.runId)
+    )
       throw new Error(`A test webhook run cannot wait on a host ${request.kind}`);
     if (request.kind === HOST_COMMAND_WAIT_KIND) return this.#suspendCommand(state, json, request, now);
     const parsed = parseApprovalWaitRequest(request.request);

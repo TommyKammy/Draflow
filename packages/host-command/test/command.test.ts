@@ -16,6 +16,19 @@ describe('parseHostCommandWaitRequest', () => {
     if (parsed.ok) expect(parsed.request.input).not.toBe(input);
   });
 
+  it('keeps an own __proto__ key as data, as JSON.parse makes it', () => {
+    const input = JSON.parse('{"__proto__":{"amount":10},"note":"a"}');
+    const parsed = parseHostCommandWaitRequest({ ...request, input });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(Object.getPrototypeOf(parsed.request.input)).toBe(Object.prototype);
+    expect(JSON.stringify(parsed.request.input)).toBe('{"__proto__":{"amount":10},"note":"a"}');
+    const again = parseHostCommandWaitRequest({ ...request, input: JSON.parse(JSON.stringify(parsed.request.input)) });
+    expect(again.ok).toBe(true);
+    const outcome = parseHostCommandOutcome({ status: 'succeeded', data: JSON.parse('{"__proto__":{"v":1}}'), replayed: false });
+    expect(JSON.stringify(outcome)).toBe('{"status":"succeeded","data":{"__proto__":{"v":1}},"replayed":false}');
+  });
+
   it('refuses unknown fields, bad IDs and non-object input', () => {
     const reason = (value: unknown) => {
       const parsed = parseHostCommandWaitRequest(value);

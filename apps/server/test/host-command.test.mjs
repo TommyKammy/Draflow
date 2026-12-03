@@ -348,6 +348,17 @@ test('a test webhook run cannot run a host command', async (t) => {
   assert.equal(remote.executes.length, 0);
 });
 
+test('a published workflow is not a test run because of its ID', async (t) => {
+  const { open } = setup(t);
+  const remote = commandHost();
+  const host = open(remote.port);
+  host.activate('webhook-test-like', host.publish(flow({ id: 'webhook-test-like' })));
+  const id = start(host, { operationId: 'op-' + randomUUID(), reason: 'rejected' }, 'webhook-test-like');
+  await until(() => finished(host, id));
+  assert.deepEqual(await ran(host, id, 'webhook-test-like'), ['succeeded']);
+  assert.equal(remote.executes.length, 1);
+});
+
 test('a host without a commands port fails the node instead of waiting', async (t) => {
   const { open } = setup(t);
   const host = open(undefined);
