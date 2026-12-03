@@ -49,7 +49,7 @@ export const ledgerTables = `CREATE TABLE IF NOT EXISTS publications (
         CREATE INDEX IF NOT EXISTS continuationDue ON continuations(dueAt) WHERE mode IN ('event','time') AND response IS NULL;
         CREATE TABLE IF NOT EXISTS effects (
           runId TEXT REFERENCES runs(runId), nodeId TEXT, visit INTEGER, item INTEGER, key TEXT UNIQUE NOT NULL,
-          fingerprint TEXT NOT NULL, mode TEXT NOT NULL, state TEXT NOT NULL, result TEXT,
+          fingerprint TEXT NOT NULL, mode TEXT NOT NULL, state TEXT NOT NULL, result TEXT, operationKey TEXT,
           PRIMARY KEY(runId,nodeId,visit,item)
         );
         CREATE TABLE IF NOT EXISTS compensationSteps (

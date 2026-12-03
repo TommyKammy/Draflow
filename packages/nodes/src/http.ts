@@ -2,10 +2,39 @@ import {
   isPlainObject,
   toJsonValue,
   type Item,
+  type ItemContext,
+  type JournalScope,
   type JsonObject,
+  type NodeContext,
   type NodeType,
 } from '@draflow/core';
 import { pairing, toJsonObject } from './helpers.js';
+
+/** Longest operation key or effect step, in UTF-16 code units (ADR 0004 §3). */
+const MAX_OPERATION_KEY_LENGTH = 256;
+
+function hasValue(value: unknown) {
+  return value !== undefined && value !== null && value !== '';
+}
+
+/**
+ * The operation an item's recorded send belongs to, or undefined for a run-scoped send.
+ * The key is read from the item; the step is literal and defaults to the node ID.
+ */
+function journalScope(ctx: NodeContext, itemCtx: ItemContext): JournalScope | undefined {
+  if (!hasValue(itemCtx.param<unknown>('operationKey', ''))) {
+    if (hasValue(ctx.param<unknown>('effectStep', 0, ''))) throw new Error('An effect step requires an operation key');
+    return;
+  }
+  const operationKey = itemCtx.param<unknown>('operationKey', '');
+  if (typeof operationKey !== 'string' || operationKey.length > MAX_OPERATION_KEY_LENGTH)
+    throw new Error(`Operation key must be a string of 1 to ${MAX_OPERATION_KEY_LENGTH} characters`);
+  const step = ctx.param<unknown>('effectStep', 0, '');
+  if (!hasValue(step)) return { operationKey };
+  if (typeof step !== 'string' || step.length > MAX_OPERATION_KEY_LENGTH)
+    throw new Error(`Effect step must be a string of 1 to ${MAX_OPERATION_KEY_LENGTH} characters`);
+  return { operationKey, step };
+}
 
 export const httpRequestNode: NodeType = {
   type: 'draflow.httpRequest',
@@ -138,7 +167,12 @@ export const httpRequestNode: NodeType = {
         );
       };
       const json = ctx.journalItem
-        ? await ctx.journalItem(index, JSON.stringify([method, url, headers, init.body, responseFormat]), send)
+        ? await ctx.journalItem(
+            index,
+            JSON.stringify([method, url, headers, init.body, responseFormat]),
+            send,
+            journalScope(ctx, itemCtx),
+          )
         : await send();
       output.push({ json, pairedItem: pairing(input, index) });
     });
@@ -152,7 +186,10 @@ export const httpRequestNodeV2: NodeType = {
   version: 2,
   journalMode(node) {
     const mode = node.parameters.delivery;
-    if (mode === undefined || mode === 'none') return;
+    if (mode === undefined || mode === 'none') {
+      if (hasValue(node.parameters.operationKey)) throw new Error('An operation key requires recorded delivery');
+      return;
+    }
     if (mode !== 'keyed' && mode !== 'manual') throw new Error('Invalid recorded delivery mode');
     return mode;
   },
@@ -165,6 +202,15 @@ export const httpRequestNodeV2: NodeType = {
       name: 'delivery', label: 'Recorded delivery', type: 'select', default: 'none', noExpression: true,
       options: [{ label: 'Off', value: 'none' }, { label: 'Receiver supports idempotency keys', value: 'keyed' },
         { label: 'Manually reconcile uncertain sends', value: 'manual' }],
+    },
+    {
+      name: 'operationKey', label: 'Operation key', type: 'string', default: '',
+      placeholder: '={{ $json.operationId }}',
+      description: 'Shares the recorded send with every run of the same operation: a later run reuses its result instead of sending again. Empty: each run sends its own',
+    },
+    {
+      name: 'effectStep', label: 'Effect step', type: 'string', default: '', literal: true, noExpression: true,
+      description: 'Names this send within the workflow when an operation key is set. Empty: the node ID',
     },
     {
       name: 'authentication', label: 'Authentication', type: 'select', default: 'none',

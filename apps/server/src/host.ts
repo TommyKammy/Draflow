@@ -21,6 +21,7 @@ import {
   type HttpAuth,
 } from './http-auth.js';
 import { compensationSpec } from './compensation.js';
+import { hasOperationKey } from './operation-effects.js';
 import { compareWorkflows, previewWorkflow, webhookPath } from './preview.js';
 import { pageConfig, readPage, retryTime } from './pages.js';
 import { latestDue, nextTime, scheduleFor } from './schedule.js';
@@ -1086,12 +1087,14 @@ export class NodeHost {
       ...this.#engine,
       persistence: {
         ...this.#ledger.continuation(r.runId),
-        beginJournal: (state, mode) =>
-          this.#ledger.beginJournal(
-            state,
-            mode,
-            compensationSpec(publication.workflow.nodes.find((n) => n.id === state.stack[0]!.nodeId)!),
-          ),
+        beginJournal: (state, mode) => {
+          const node = publication.workflow.nodes.find((n) => n.id === state.stack[0]!.nodeId)!;
+          const spec = compensationSpec(node);
+          const operationScoped = hasOperationKey(node);
+          // A later run reuses an operation-scoped result, so compensating it would undo another run's send.
+          if (spec && operationScoped) throw new Error('An operation-scoped recorded send cannot have compensation');
+          return this.#ledger.beginJournal(state, mode, spec, operationScoped);
+        },
         leaveCheckpoint: () => this.#ledger.leaveCheckpoint(r.runId),
         endJournal: () => this.#ledger.endJournal(r.runId),
         suspend: (state, request) => this.#ledger.suspend(state, request, this.#scheduleClock.now()),

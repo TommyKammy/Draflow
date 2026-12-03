@@ -166,7 +166,10 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
   ```
 
   workflow の ID を含めるのは、`effectStep` の既定値のノード ID が workflow の間で重なりうるためである。revision は含めない。`keyed` の配信では、これが `Idempotency-Key` になる。
-- **保存。** operation 単位の副作用は、新しい表 `operation_effects` に置く。主キーは `key` で、ほかに `fingerprint`、`mode`、`state`、`result`、`runId`、`nodeId`、`visit`、`item`、`retryRun` を持つ。run 単位の `effects` 表と、その主キー・一意制約は変えない。
+- **保存。** operation 単位の副作用は、新しい表 `operation_effects` に置く。主キーは `key` で、ほかに `fingerprint`、`mode`、`state`、`result`、`runId`、`nodeId`、`visit`、`item`、`retryRun` を持つ。`runId` から `item` は持ち主の run を指す。
+  - **run ごとの行。** この副作用に届いた run は、今までどおり `effects` に自分の行を持ち、新しい列 `operationKey` でこの表の行を指す。`review`、`reconcile` の対象、`finish` の検査は、この行で行う。`effects` の主キーと一意制約は変えない。
+  - **補償。** `operationKey` を持つノードには補償を付けられない。後の run が結果を再利用するので、補償すると別の run の送信を取り消してしまうためである。
+  - **空のキー。** `operationKey` を設定したノードで、式が空の値になったら失敗する。run 単位のキーに戻さない。
 - **`beginJournal` の規則。**
   - **行がない。** `unsent` で作り、この run を持ち主にする。
   - **`success` で `fingerprint` が同じ。** 送らずに、保存した結果を出力にする。
@@ -178,6 +181,10 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
   - **`unsent` で、持ち主がこの run。** 同じキーで送る。ワーカーが予約の後・送信の前に止まって同じ run が checkpoint から再開した場合や、`reconcile(notApplied)` で `unsent` に戻って持ち主の run が再び実行された場合である。run の実行は、既存の claim（lease）で1つのワーカーに限られる。
   - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
   - **`unsent` で、持ち主が別の run で、その run がまだ終わっていない。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
+- **`reconcile` の規則。** `reconcile` は run ごとの行を指定し、その行が指す `operation_effects` の行に次のことを行う。同じ副作用で `review` にある別の run の行は変えない。その run は再開したときに、行の新しい状態を読む。
+  - `applied`：まだ `success` でなければ、与えた結果で `success` にする。既に `success` なら、保存した結果をこの run の出力にする。
+  - `notApplied`：`unknown` なら `unsent` に戻し、この run を持ち主にする。
+  - `retryKeyed`：`unknown` で `keyed` のときだけ、`retryRun` にこの run を記録する。既に `success` なら行わない（`applied` を使う）。
 - **結果の保持。** `finish` は `effects.result` を消すが、`operation_effects.result` は残す。後の run が出力として使うためである。大きさの上限は、run 単位の記録と同じにする。
 
 I1a の参照 workflow は、通知 mock とカレンダー mock の両方で `operationKey` に `operationId` を指定する。
@@ -200,7 +207,7 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
 
 ### 5. スキーマの更新
 
-- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。`operation_effects` と `runs.restoredAt`（§7）は、それを使う変更で版を1つずつ上げて足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
+- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。9 で `operation_effects` と `effects.operationKey` を足す（§3）。`runs.restoredAt`（§7）は、それを使う変更で版を1つ上げて足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
 - **SQLite。**
   - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。
   - 自分より新しい版を見たら、開くのを拒否する。
