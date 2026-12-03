@@ -188,6 +188,7 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
   - `applied`：まだ `success` でなければ、与えた結果で `success` にする。既に `success` なら、保存した結果をこの run の出力にする。
   - `notApplied`：`unknown` なら `unsent` に戻し、この run を持ち主にする。
   - `retryKeyed`：`unknown` で `keyed` のときだけ、`retryRun` にこの run を記録する。既に `success` なら行わない（`applied` を使う）。
+  - **送信中の持ち主。** 共有の行が `unknown` で、持ち主が別の run でまだ `running` なら、`notApplied` と `retryKeyed` は受け付けない。持ち主の要求がまだ届く途中かもしれないので、別の run に送らせない。
   - **要求が違う run。** run ごとの行の `fingerprint` が共有の行と違えば、どの決定も共有の行を変えない。共有の行が `unknown` の間は `reconcile` を受け付けない。確定した後は run ごとの行を `unsent` に戻すだけにする。再開した run は共有の行に改めて出会い、`success` なら `idempotency_conflict` で失敗する。別の要求の結果を受け取ることはない。
 - **結果の保持。** `finish` は `effects.result` を消すが、`operation_effects.result` は残す。後の run が出力として使うためである。大きさの上限は、run 単位の記録と同じにする。
 

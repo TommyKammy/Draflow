@@ -365,6 +365,10 @@ test('a run that reaches an effect still being sent goes to review instead of se
   await until(() => sends.length === 1);
   await assert.rejects(journal(b)(0, 'request', async (k) => (sends.push(k), { sent: true }), scope), /requires reconciliation/);
   assert.equal(ledger.endJournal(b), 'review');
+  // While run a may still have its request in flight, no decision lets run b send.
+  const [early] = ledger.effects(b);
+  assert.equal(ledger.reconcile(b, early.key, 'notApplied', {}), false);
+  assert.equal(ledger.reconcile(b, early.key, 'retryKeyed', {}), false);
   release();
   assert.deepEqual(await sending, { sent: true });
   assert.equal(sends.length, 1);

@@ -1666,8 +1666,17 @@ export class ExecutionLedger {
     json: string,
   ): boolean {
     const key = String(view.operationKey);
-    const shared = this.#prepare('SELECT state,mode,result,fingerprint FROM operation_effects WHERE key=?').get(key);
+    const shared = this.#prepare('SELECT state,mode,result,fingerprint,runId FROM operation_effects WHERE key=?').get(key);
     if (!shared) return false;
+    // A decision that lets this run send must not overtake an owner whose request may still
+    // be in flight: a running owner is fenced until it ends or reaches review itself.
+    if (
+      shared.state === 'unknown' &&
+      decision !== 'applied' &&
+      shared.runId !== id &&
+      this.get(String(shared.runId))?.state === 'running'
+    )
+      return false;
     if (shared.fingerprint !== view.fingerprint) {
       // This run asked for a different request (or account) than the one the effect holds, so
       // no decision about it settles the effect. Once the effect is settled, the run resumes
