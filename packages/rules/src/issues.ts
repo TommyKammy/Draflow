@@ -46,15 +46,36 @@ export type IssueReason =
   | 'too_many_fields'
   | 'string_too_long'
   | 'too_large'
-  | 'too_many_issues';
+  | 'too_many_issues'
+  // State machines (@draflow/rules/state)
+  | 'not_a_state_machine'
+  | 'no_states'
+  | 'duplicate_id'
+  | 'unknown_state'
+  | 'unknown_event'
+  | 'initial_terminal'
+  | 'transition_from_terminal'
+  | 'ambiguous_transition'
+  | 'missing_guard'
+  | 'unused_guard'
+  | 'duplicate_guard'
+  | 'too_many_states'
+  | 'too_many_transitions'
+  | 'too_many_guards';
 
 export interface DecisionIssue {
   code: IssueCode;
   reason: IssueReason;
-  /** JSON Pointer into the definition (RFC 6901). Absent for issues outside it. */
+  /**
+   * JSON Pointer (RFC 6901) into the definition, or into the guard rule's definition when
+   * `guard` is set. `planTransition` points input issues into `{ snapshot, event }`.
+   * Absent for issues outside these.
+   */
   path?: string;
   /** Input field ID the issue concerns. Never a value. */
   field?: string;
+  /** Index, in a resolved state definition's `guards`, of the guard rule the issue is in. */
+  guard?: number;
 }
 
 export type Path = readonly (string | number)[];

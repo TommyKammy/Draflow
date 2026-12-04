@@ -229,6 +229,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
   }
   writeFileSync(join(rulesHost, 'rules.mjs'), `// @ts-check
 import { evaluateRule, RULES_BUILD, validateRuleDefinition } from '@draflow/rules';
+import { planTransition, validateStateDefinition } from '@draflow/rules/state';
 
 /** The due-date change rule from the extension proposal (6.3). @type {import('@draflow/rules').ResolvedRuleDefinition} */
 const resolved = {
@@ -250,6 +251,36 @@ if (short.status !== 'notMatched' || 'output' in short || 'trace' in short) thro
 const wrong = evaluateRule(resolved, { delayDays: '14' });
 if (wrong.status !== 'invalid' || wrong.issues[0]?.reason !== 'type_mismatch') throw new Error('Expected invalid input');
 console.log('rules: @draflow/rules ' + RULES_BUILD + ' evaluates alone in Node (matched, notMatched, invalid)');
+
+// The state subpath plans a guarded transition with the same rule evaluator.
+/** @type {import('@draflow/rules/state').ResolvedStateDefinition} */
+const machine = {
+  definition: {
+    schema: 'draflow.state', schemaVersion: 1, id: 'due-change.request', revision: 1, semanticsVersion: 'flat/1',
+    initial: 'Requested',
+    states: [{ id: 'Requested' }, { id: 'Approved' }, { id: 'Applied', terminal: true }],
+    transitions: [
+      { from: 'Requested', event: 'approve', to: 'Approved' },
+      { from: 'Approved', event: 'apply', to: 'Applied', guard: { id: 'due-change.apply-guard', revision: 1 } },
+    ],
+  },
+  contentDigest: 'sha256:package-check-state',
+  guards: [{
+    definition: {
+      schema: 'draflow.rule', schemaVersion: 1, id: 'due-change.apply-guard', revision: 1, semanticsVersion: 'strict/1',
+      inputSchema: { id: 'due-change.apply-facts', revision: 1, fields: { dueOnUnchanged: { type: 'boolean', required: true, nullable: false } } },
+      when: { all: [{ field: 'dueOnUnchanged', op: 'eq', value: true }] },
+    },
+    contentDigest: 'sha256:package-check-guard',
+    dependencies: [],
+  }],
+};
+if (!validateStateDefinition(machine).ok) throw new Error('The state definition did not validate');
+const applied = planTransition(machine, { state: 'Approved', recordVersion: 4, facts: { dueOnUnchanged: true } }, { type: 'apply' });
+if (applied.status !== 'planned' || applied.to !== 'Applied' || applied.expectedRecordVersion !== 4) throw new Error('Expected a planned transition');
+const stale = planTransition(machine, { state: 'Approved', recordVersion: 4, facts: { dueOnUnchanged: false } }, { type: 'apply' });
+if (stale.status !== 'notAllowed' || stale.reason !== 'guardNotMatched') throw new Error('Expected the guard to stop the transition');
+console.log('rules: @draflow/rules/state plans guarded transitions alone in Node (planned, notAllowed)');
 `);
   // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
   writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');

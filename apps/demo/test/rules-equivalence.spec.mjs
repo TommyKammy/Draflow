@@ -45,3 +45,39 @@ test('Chromium decides every rules fixture exactly as Node does', async ({ page 
     for (const key of fixture.absent ?? []) expect(Object.hasOwn(result, key), `${fixture.name}: ${key}`).toBe(false);
   });
 });
+
+test('Chromium plans the due-date change transitions exactly as Node does', async ({ page }) => {
+  const { planTransition } = await import('../../../packages/rules/dist/state/index.js');
+  const machineText = readFileSync(new URL('packages/rules/test/fixtures/due-change-state.json', root), 'utf8');
+  const { definition, contentDigest, guards } = JSON.parse(machineText);
+  const machine = { definition, contentDigest, guards };
+  const same = { dueOnUnchanged: true, contentVersionMatches: true };
+  // Every transition, a guard that does not match, no transition, and a guard that cannot decide.
+  const cases = [
+    ['Requested', 'approve', same], ['Requested', 'reject', same], ['Requested', 'expire', same],
+    ['Requested', 'cancel', same], ['Approved', 'cancel', same], ['Approved', 'apply', same],
+    ['Approved', 'markStale', { dueOnUnchanged: false }], ['Approved', 'apply', { dueOnUnchanged: false, contentVersionMatches: true }],
+    ['Applied', 'cancel', same], ['Approved', 'apply', { dueOnUnchanged: true }],
+  ].map(([state, type, facts]) => [{ state, recordVersion: 7, facts }, { type }]);
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('packages/rules/dist/state/index.js', root))],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'DraflowState',
+    platform: 'browser',
+    target: 'es2022',
+    minify: true,
+  });
+  await page.setContent('<!doctype html><title>state equivalence</title>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const inBrowser = await page.evaluate(
+    ([machine, cases]) => cases.map(([snapshot, event]) => JSON.stringify(globalThis.DraflowState.planTransition(machine, snapshot, event))),
+    [machine, cases],
+  );
+  const inNode = cases.map(([snapshot, event]) => JSON.stringify(planTransition(machine, snapshot, event)));
+  expect(inBrowser).toEqual(inNode);
+  expect(inNode.map((text) => JSON.parse(text).status)).toEqual([
+    'planned', 'planned', 'planned', 'planned', 'planned', 'planned', 'planned', 'notAllowed', 'notAllowed', 'invalid',
+  ]);
+});

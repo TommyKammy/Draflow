@@ -6,22 +6,34 @@ export class Collector {
   readonly issues: DecisionIssue[] = [];
   #found = 0;
 
-  add(code: IssueCode, reason: IssueReason, path?: Path | string, field?: string): void {
+  /** Records an issue; returns it unless the cap left it out. */
+  add(code: IssueCode, reason: IssueReason, path?: Path | string, field?: string): DecisionIssue | undefined {
     this.#found++;
-    if (this.issues.length > MAX_ISSUES) return;
+    if (this.issues.length > MAX_ISSUES) return undefined;
     if (this.issues.length === MAX_ISSUES) {
       this.issues.push({ code: 'limit_exceeded', reason: 'too_many_issues' });
-      return;
+      return undefined;
     }
     const issue: DecisionIssue = { code, reason };
     if (path !== undefined) issue.path = typeof path === 'string' ? path : pointer(path);
     if (field !== undefined) issue.field = field;
     this.issues.push(issue);
+    return issue;
+  }
+
+  /** Adds issues another check collected, marking them as found in guard rule `guard`. */
+  adopt(issues: readonly DecisionIssue[], guard: number): void {
+    for (const issue of issues) {
+      // The other check's own cap marker; this collector adds its own when it fills up.
+      if (issue.reason === 'too_many_issues') continue;
+      const added = this.add(issue.code, issue.reason, issue.path, issue.field);
+      if (added) added.guard = guard;
+    }
   }
 
   /** Definition issues are the common case. */
-  definition(reason: IssueReason, path?: Path, field?: string): void {
-    this.add('invalid_definition', reason, path, field);
+  definition(reason: IssueReason, path?: Path, field?: string): DecisionIssue | undefined {
+    return this.add('invalid_definition', reason, path, field);
   }
 
   /**

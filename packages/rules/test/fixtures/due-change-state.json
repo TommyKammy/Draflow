@@ -1,0 +1,76 @@
+{
+  "description": "The due-date change request of the extension proposal (13.2): six transitions, the cancel row leaving two states. Whether the task's dueOn and the approved content still match is a host fact the guards read. Synthetic data.",
+  "definition": {
+    "schema": "draflow.state",
+    "schemaVersion": 1,
+    "id": "due-change.request",
+    "revision": 1,
+    "semanticsVersion": "flat/1",
+    "initial": "Requested",
+    "states": [
+      { "id": "Requested" },
+      { "id": "Approved" },
+      { "id": "Applied", "terminal": true },
+      { "id": "Rejected", "terminal": true },
+      { "id": "Expired", "terminal": true },
+      { "id": "Canceled", "terminal": true },
+      { "id": "Stale", "terminal": true }
+    ],
+    "transitions": [
+      { "from": "Requested", "event": "approve", "to": "Approved" },
+      { "from": "Requested", "event": "reject", "to": "Rejected" },
+      { "from": "Requested", "event": "expire", "to": "Expired" },
+      { "from": "Requested", "event": "cancel", "to": "Canceled" },
+      { "from": "Approved", "event": "cancel", "to": "Canceled" },
+      { "from": "Approved", "event": "apply", "to": "Applied", "guard": { "id": "due-change.apply-guard", "revision": 1 } },
+      { "from": "Approved", "event": "markStale", "to": "Stale", "guard": { "id": "due-change.stale-guard", "revision": 1 } }
+    ]
+  },
+  "contentDigest": "sha256:due-change-request-1",
+  "guards": [
+    {
+      "definition": {
+        "schema": "draflow.rule",
+        "schemaVersion": 1,
+        "id": "due-change.apply-guard",
+        "revision": 1,
+        "semanticsVersion": "strict/1",
+        "inputSchema": {
+          "id": "due-change.apply-facts",
+          "revision": 1,
+          "fields": {
+            "dueOnUnchanged": { "type": "boolean", "required": true, "nullable": false },
+            "contentVersionMatches": { "type": "boolean", "required": true, "nullable": false }
+          }
+        },
+        "when": {
+          "all": [
+            { "field": "dueOnUnchanged", "op": "eq", "value": true },
+            { "field": "contentVersionMatches", "op": "eq", "value": true }
+          ]
+        }
+      },
+      "contentDigest": "sha256:due-change-apply-guard-1",
+      "dependencies": []
+    },
+    {
+      "definition": {
+        "schema": "draflow.rule",
+        "schemaVersion": 1,
+        "id": "due-change.stale-guard",
+        "revision": 1,
+        "semanticsVersion": "strict/1",
+        "inputSchema": {
+          "id": "due-change.stale-facts",
+          "revision": 1,
+          "fields": {
+            "dueOnUnchanged": { "type": "boolean", "required": true, "nullable": false }
+          }
+        },
+        "when": { "all": [{ "field": "dueOnUnchanged", "op": "eq", "value": false }] }
+      },
+      "contentDigest": "sha256:due-change-stale-guard-1",
+      "dependencies": []
+    }
+  ]
+}
