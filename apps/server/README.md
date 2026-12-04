@@ -578,3 +578,26 @@ read the receiver's durable receipt. Return an object with a `status`:
 
 The lookup must not apply the business action. It must observe the same operation lock
 or equivalent ordering guarantee as the receiver's write path.
+
+## Host workflows (I1a)
+
+`WorkflowWorker` (`dist/workflow-worker.js`) runs a business host's workflows. The host
+hands it three adapters bound to one organization: its approval records (`ApprovalPort`),
+its business commands (`HostCommandPort`) and its queue of events for Draflow
+(`claim` and `confirm` under a lease). The worker registers the standard, approval, host
+command and host event nodes, plus any it is given, such as Rule Evaluate. Its NodeHost
+runs workflow runs and Phase 8 business runs on one ledger and one lane.
+
+`deliverNext()` claims one delivery and confirms it with a receipt:
+
+- `operation.requested` starts the configured workflow with the payload as its one item,
+  keyed by the event ID, so a redelivery finds the same run (`run:<runId>`).
+- `approval.decision.committed` goes to `acceptApprovalDecision` (`decision:<outcome>`).
+- A payload that cannot start or resume anything is confirmed as `invalid:<reason>`, and an
+  unknown event type as `ignored:<reason>`, so neither comes again.
+- A full ledger leaves the delivery unconfirmed; it comes again once its lease runs out.
+
+`run(signal)` repeats that until the signal aborts. The reference workflow and the
+conformance kit's test host adapter are in `test/fixtures/i1a/due-change.mjs`, and
+`node --test test/i1a-worker.test.mjs` runs them, on PostgreSQL too with
+`DRAFLOW_TEST_POSTGRES`.

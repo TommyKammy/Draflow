@@ -45,7 +45,7 @@ export interface BusinessReceiptRequest {
 
 export type BusinessReceiptStatus = 'applied' | 'skipped' | 'denied' | 'conflict' | 'absent' | 'review';
 
-interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
+export interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
   scheduleClock?: {
     now(): number;
     arm(callback: () => void, delayMs: number): () => void;
