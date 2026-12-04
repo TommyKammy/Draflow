@@ -244,7 +244,7 @@ test('a decision event that never arrives is found by the query, and the run res
 test('a create whose response is lost leaves one request at the host', async (t) => {
   const { remote, scene, calls, clock, open, answer, deliver } = await setup(t);
   const host = open();
-  const { operationId } = await remote.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+  const { operationId } = await remote.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
   remote.faults.arm('afterCommit');
   const id = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
   await until(() => calls.filter((call) => call === 'create').length === 1);

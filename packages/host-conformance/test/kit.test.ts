@@ -34,7 +34,7 @@ describe('the conformance kit against the test host', () => {
     });
   }
 
-  it('has unique case IDs, in both contracts', () => {
+  it('has unique case IDs, in every contract', () => {
     expect(new Set(conformanceCases.map((check) => check.id)).size).toBe(conformanceCases.length);
     expect(new Set(conformanceCases.map((check) => check.contract))).toEqual(new Set(CONFORMANCE_CONTRACTS));
   });
@@ -43,6 +43,8 @@ describe('the conformance kit against the test host', () => {
     const covered = new Set(conformanceCases.flatMap((check) => check.covers));
     const host = ['H-A01', 'H-A02', 'H-A03', 'H-A05', 'H-A06', 'H-A07', 'H-A08', 'H-A09', 'H-A10', 'H-A13', 'H-B01'];
     for (const id of [...host, '8.3', 'X-01', 'X-02', 'X-03']) expect(covered, id).toContain(id);
+    // What I1a-04 adds for Prood (docs/i1a-plan.md, section 6).
+    for (const id of ['D-I1', 'D-I3', 'D-I4', 'D-I5', 'X-04', 'X-05', 'I-02', 'I-03']) expect(covered, id).toContain(id);
   });
 
   it('skips cases that need fault injection when the host has none', async () => {
@@ -72,7 +74,7 @@ describe('the test host at the H1a level', () => {
     const host = createTestHost({ multiApproval: false });
     expect(host.multiApproval).toBeUndefined();
     const scene = await host.setup();
-    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
     const request = createRequest(scene, operationId, { policy: scene.allPolicy });
     expect(await host.approvals(scene.tenantId).create(request, keyFor(request), signal())).toEqual({
       status: 'rejected',
@@ -86,7 +88,7 @@ describe('the test host aggregates several approvers', () => {
   const multi = async (pick: (scene: Scene) => PolicyRef) => {
     const host = createTestHost();
     const scene = await host.setup();
-    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
     const request = createRequest(scene, operationId, { policy: pick(scene) });
     const created = await host.approvals(scene.tenantId).create(request, keyFor(request), signal());
     if (created.status !== 'created') throw new Error(JSON.stringify(created));
@@ -162,7 +164,7 @@ describe('the test host aggregates several approvers', () => {
   it('refuses a set that includes the requester', async () => {
     const host = createTestHost();
     const scene = await host.setup();
-    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'x' });
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
     const request = createRequest(scene, operationId, { policy: scene.groupSelfPolicy });
     expect(await host.approvals(scene.tenantId).create(request, keyFor(request), signal())).toEqual({
       status: 'rejected',
@@ -192,6 +194,98 @@ describe('runConformance', () => {
 });
 
 describe('the kit fails a host that breaks the contract', () => {
+  it('when a stale lease still confirms a delivery', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        workflowDelivery: {
+          claim: (input) => inner.workflowDelivery!.claim(input),
+          confirm: async (input) => (await inner.workflowDelivery!.confirm(input)) || input.leaseToken === 'a',
+        },
+      })),
+    );
+    expect(ids).toContain('delivery.lease');
+  });
+
+  it('when a request reaches the queue without delayDays', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        workflowDelivery: {
+          claim: async (input) => {
+            const claimed = await inner.workflowDelivery!.claim(input);
+            if (claimed?.eventType === 'operation.requested') claimed.payload.delayDays = 0;
+            return claimed;
+          },
+          confirm: (input) => inner.workflowDelivery!.confirm(input),
+        },
+      })),
+    );
+    expect(ids).toContain('delivery.request');
+  });
+
+  it('when apply asks for the record version an unrelated edit moved', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        commands: {
+          reflections: (tenantId, operationId) => inner.commands!.reflections(tenantId, operationId),
+          port: (tenantId) => {
+            const port = inner.commands!.port(tenantId);
+            return {
+              result: (ref, signal) => port.result(ref, signal),
+              execute: async (command, signal) => {
+                const { recordVersion } = await inner.record(tenantId);
+                return command.type === 'apply' && recordVersion > 1
+                  ? { status: 'refused', reason: 'stale_version' }
+                  : port.execute(command, signal);
+              },
+            };
+          },
+        },
+      })),
+    );
+    expect(ids).toContain('command.apply-without-version');
+  });
+
+  it('when record commits the resource again', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        commands: {
+          reflections: (tenantId, operationId) => inner.commands!.reflections(tenantId, operationId),
+          port: (tenantId) => {
+            const port = inner.commands!.port(tenantId);
+            return {
+              result: (ref, signal) => port.result(ref, signal),
+              execute: async (command, signal) => {
+                const outcome = await port.execute(command, signal);
+                if (command.type === 'record' && outcome.status === 'succeeded') {
+                  const { recordVersion } = await inner.record(tenantId);
+                  await inner.edit({ tenantId, actor: tenantId + '-member', field: 'note', value: 'again', expectedRecordVersion: recordVersion });
+                }
+                return outcome;
+              },
+            };
+          },
+        },
+      })),
+    );
+    expect(ids).toContain('command.record');
+  });
+
+  it('skips the I1a cases on a host without workflow delivery or commands', async () => {
+    const without = (): ConformanceHost => {
+      const { workflowDelivery: _delivery, commands: _commands, ...rest } = createTestHost();
+      return rest;
+    };
+    const results = await runConformance(without, conformanceCases);
+    const skipped = results.filter((result) => result.status === 'skipped').map((result) => result.id);
+    expect(skipped.sort()).toEqual(
+      conformanceCases
+        .filter((check) => check.needs?.some((need) => need === 'workflowDelivery' || need === 'commands'))
+        .map((check) => check.id)
+        .sort(),
+    );
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+  });
+
   it('when create makes a second request for the same key', async () => {
     const ids = await failed(
       flawed((inner) => ({
