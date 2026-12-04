@@ -384,3 +384,48 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
   check.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 });
+
+test('the operator console offers applied and notApplied for a finished run\'s restored effect', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, reopen, path } = ledgerSetup(t);
+  const id = accept();
+  const job = state.ledger.claim();
+  state.ledger.finish(
+    job.receipt,
+    { id, workflowId: 'notify', workflowName: 'notify', mode: 'trigger', startNodeId: 'a', startedAt: 0, stoppedAt: 0, status: 'error', reused: 0, executed: 0 },
+    { workflow: state.ledger.publication('notify', 1).workflow, tasks: [] },
+  );
+  state.ledger.close();
+  // A failed run that redrive can reopen, with a keyed send it never confirmed.
+  const key = randomUUID();
+  const db = new DatabaseSync(path);
+  db.prepare(`INSERT INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,'notify',0,0,?,'x','keyed','unsent')`).run(id, key);
+  db.prepare(
+    `INSERT INTO recoveryPoints(failure,runId,node,visit,child,reason,expires,data) VALUES(?,?,'notify',0,NULL,'failed',?,'{}')`,
+  ).run(randomUUID(), id, Date.now() + 60_000);
+  db.close();
+  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  assert.equal(reopen().effects, 1);
+  state.ledger.close();
+  state.ledger = { close() {} };
+
+  const host = new NodeHost(path, { organization: state.organization, registry });
+  t.after(() => host.close());
+  const admin = { organization: host.organization, actor: 'admin', role: 'admin' };
+  const detail = host.operate(admin, { op: 'detail', id });
+  const reconcile = detail.guidance.actions.filter((action) => action.op === 'reconcile');
+  assert.deepEqual(reconcile, [{ op: 'reconcile', key, node: 'notify', decisions: ['applied', 'notApplied'] }]);
+  assert.ok(
+    host.operate(admin, {
+      op: 'reconcile',
+      target: id,
+      reason: 'receiver-confirmed',
+      request: randomUUID(),
+      version: detail.version,
+      key,
+      decision: 'applied',
+    }),
+  );
+  assert.equal(host.receipt(id).state, 'finished');
+  assert.deepEqual(host.effects(id).map((row) => row.state), ['success']);
+  assert.deepEqual(host.operate(admin, { op: 'detail', id }).guidance.actions.filter((action) => action.op === 'reconcile'), []);
+});
