@@ -205,17 +205,24 @@ Event(dueChange.requested)
 
 ## 6. Prood との契約
 
-I1a-04 で、次をキットの契約と case として定める。Prood は、キットの追加 case に合格することをもって I1a-01a の完了とする。型の細部は I1a-04 の PR で確定し、Prood（Antigravity）と合意してから固める。
+I1a-04 で、次をキットの契約と case として定めた（1〜7）。Prood は、キットの追加 case に合格することをもって I1a-01a の完了とする。型は I1a-04（#90）で確定した形で、Prood（Antigravity）と合意してから固める。8 はキットの外の、ワーカーの起動の約束で、Prood と合意する案である。
 
-| # | 契約 | キットでの形（案） | 主な case |
+| # | 契約 | キットでの形 | 主な case |
 | --- | --- | --- | --- |
-| 1 | **配送キュー（D-I1）。** `dueChange.requested` と `approval.decision.committed` を、outbox と同じトランザクションで積む。Phase 8 と同じ claim・lease・confirm で取り出す。読み直しても `eventId` は変えない | capability `workflowDelivery`：`claim({ tenantId, consumer, leaseMs, limit })` と `confirm({ tenantId, deliveryId, leaseToken, outcome })`。配送は `deliveryId`・`leaseToken`・`eventId`・`eventType`・`attempt`・`payload` を持つ | 業務の確定と同時に積まれ、`beforeCommit` の障害では積まれない。lease 切れで同じ `eventId` が再配送される。lease を失った confirm は効かない。confirm の再送は同じ結果 |
+| 1 | **配送キュー（D-I1）。** `dueChange.requested` と `approval.decision.committed` を、outbox と同じトランザクションで積む。Phase 8 と同じ claim・lease・confirm で取り出す。読み直しても `eventId` は変えない | capability `workflowDelivery`：`claim({ tenantId, leaseToken, leaseMs })` が配送を1件返し、`confirm({ tenantId, deliveryId, leaseToken, receipt })` が真偽を返す。配送は `deliveryId`・`eventId`・`eventType`・`attempt`・`payload` を持つ | 業務の確定と同時に積まれ、`beforeCommit` の障害では積まれない。lease 切れで同じ `eventId` が再配送される。lease を失った confirm は効かない。confirm の再送は同じ結果 |
 | 2 | **`delayDays`。** `dueChange.requested` の payload に、プロジェクトのタイムゾーンで換算した整数で入れる | 起動の配送の `payload` に `operationId`・`subjectContentVersion`・`delayDays` を含める | `delayDays` が安全な整数で、申請の期限と申請時の期限の差に一致する |
 | 3 | **委任主体での適用（D-I4）。** Draflow は `actor` を渡さない。Prood が申請記録から固定した主体で、`executeOperation` と `cancelOperation` を実行する | capability `commands`：`commands(tenantId)` が `HostCommandPort`（`@draflow/host-command`）を返す。コマンドの種類は `apply`・`close`・`record` | 主体を渡さずに適用できる。申請者の権限が失われていれば `forbidden` |
 | 4 | **`expectedRecordVersion` を求めない。** 適用で照合するのは内容版とタスクの現在の `dueOn` で、期限以外の更新で `recordVersion` が進んだだけなら適用する | `apply` の入力に版を含めない | 別の項目の編集の後でも適用できる。期限の手動変更の後は `stale_subject` で拒否し、業務も成功用の outbox も変えない |
 | 5 | **反映済みの記録（D-I5）。** 外部カレンダーへの反映の結果を、元の `operationId` を参照する別のコマンドで記録する。期限を再 commit しない | `record` の入力は反映先・結果・外部のキー。観測に `reflections(tenantId, operationId)` を足す | 記録しても `recordVersion` と `subjectContentVersion` が変わらない。同じ `commandId` の再送は保存した結果を返す。適用前の operation には記録できない |
 | 6 | **画面と HTTP（D-I6）。** 申請・回答の HTTP API と画面を U-01 として作る。I1a の完了条件に含める | キットの対象外 | — |
 | 7 | **port による取消で operation を閉じる。** | I1a-01b で追加済み（`business.port-cancel-closes`） | 追加済み |
+| 8 | **ワーカーへの adapter の受け渡し（I1a-01c-P、案）。** `@prood/application` が `createDraflowHostAdapter(deps, workspaceId)` を export する。`deps` は `createWorkUseCases` と同じもの | 戻り値は `{ approvals, commands, delivery, resolveRule? }`。`approvals` は `ApprovalPort`、`commands` は 3 の `HostCommandPort`、`delivery` は 1 の `claim`・`confirm` から `tenantId` を除いた形、`resolveRule` は Rule Evaluate ノードの `resolve`（Prood が公開したルールの版を返す）。すべて `workspaceId` に固定する | キットの対象外。`prood-worker.mjs` は、この export があれば `WorkflowWorker` で動き、なければ業務 run だけを動かす |
+
+**前倒しした Draflow 側の作業：** Prood の I1a-01a を待たずに、次を用意した。I1a-01a の後は、動かして `skipped` が消えることを確かめるだけでよい。
+
+- `prood-worker.mjs` は、8 の export があれば `WorkflowWorker` で動く（I1a-01c-P）。workflow は `DRAFLOW_WORKFLOW_ID`（既定 `due-change`）と `DRAFLOW_TRIGGER_NODE_ID`（既定 `request`）で指定する。
+- Rule Evaluate ノードは、`resolveRule` があるときだけ `prood-worker.mjs` が読み込んで登録する（2026-12-04 確定）。`packages/rule-node/test/boundary.test.ts` は、この1ファイルだけを例外にする。`apps/server` は依存として宣言せず、ほかの `src` からの import も引き続き禁じる。読み込むには、ワークスペース全体をインストールした checkout が要る（R1b-03 の「registry に1行足す」想定のとおり）。
+- I1a-01d-T・03-T の試験に Prood の driver を足した（I1a-01d-P・03-P）。Prood の `tests/contracts/prood-conformance-host.ts` を開き、`workflowDelivery` と `commands` がなければ理由を付けて `skipped` にする。CI の `prood-integration` でも流す。固定コミットを上げれば Prood で走る。
 
 7 の詳細は [ADR 0004](adr/0004-modes-commands-lifecycle.md) §4 のとおりである。`ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。
 

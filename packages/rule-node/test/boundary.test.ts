@@ -4,7 +4,10 @@
  * - its runtime dependencies are @draflow/core and @draflow/rules only;
  * - it takes only types from @draflow/core, so it adds no core code of its own;
  * - it reads no clock, randomness or IO except through the node context;
- * - no other package depends on it: hosts opt in by registering the node.
+ * - no other package depends on it: hosts opt in by registering the node. The one
+ *   exception is the Prood worker entry point, which registers it for the I1a reference
+ *   workflow (docs/i1a-plan.md section 6); it loads the node only when Prood supplies a
+ *   rule lookup, so the server still declares no dependency on it.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -14,6 +17,8 @@ import { RULE_EVALUATE_NODE_TYPE } from '../src/index.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const ruleNode = join(root, 'packages/rule-node');
+/** Deployment entry points that may register the node (docs/i1a-plan.md section 6). */
+const registering = new Set(['apps/server/src/prood-worker.mjs']);
 
 function sources(directory: string): string[] {
   return readdirSync(directory).flatMap((entry) => {
@@ -101,9 +106,17 @@ describe('@draflow/rule-node boundaries', () => {
         expect(Object.keys(field ?? {}), path).not.toContain('@draflow/rule-node');
       }
       for (const file of sources(join(root, path, 'src'))) {
+        if (registering.has(relative(root, file))) continue;
         const imported = references(readFileSync(file, 'utf8')).filter(({ specifier }) => specifier.startsWith('@draflow/rule-node'));
         expect(imported, relative(root, file)).toEqual([]);
       }
+    }
+  });
+
+  it('is registered only by the entry points allowed to, which do register it', () => {
+    for (const path of registering) {
+      const imported = references(readFileSync(join(root, path), 'utf8')).map(({ specifier }) => specifier);
+      expect(imported, path).toContain('@draflow/rule-node');
     }
   });
 });

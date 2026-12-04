@@ -22,11 +22,9 @@ import {
   request,
   setup,
   shift,
-  testHostDriver,
+  DRIVERS,
 } from './fixtures/i1a/harness.mjs';
 import { until } from './fixture.mjs';
-
-const DRIVERS = [testHostDriver];
 
 /** Waits for an asynchronous check, as `until` does for a synchronous one. */
 async function eventually(check, timeoutMs = 5000) {
@@ -139,7 +137,7 @@ function countedApprovals() {
 
 for (const driver of DRIVERS) {
   // I-02: the subject changed by hand after the request.
-  test(`${driver.name}: a manual due-date change after the request is refused as stale_subject and nothing is applied`, async (t) => {
+  test(`${driver.name}: a manual due-date change after the request is refused as stale_subject and nothing is applied`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
     const { kit, worker, remote, scene, tenantId } = context;
     const requested = await request(context, 21);
@@ -167,7 +165,7 @@ for (const driver of DRIVERS) {
 
   // I-02: a command whose response is lost, or that fails before the host sees it.
   for (const when of ['before', 'after']) {
-    test(`${driver.name}: an apply that fails ${when} the host commits it is settled with the same command and applied once`, async (t) => {
+    test(`${driver.name}: an apply that fails ${when} the host commits it is settled with the same command and applied once`, { skip: driver.skip }, async (t) => {
       const commands = faultyCommands();
       const context = await setup(t, { driver, adapter: commands.wrap, host: { scheduleClock: fastClock() } });
       const { kit, worker, tenantId } = context;
@@ -187,7 +185,7 @@ for (const driver of DRIVERS) {
   }
 
   // I-02 and X-04: a stop while the run waits, and a stop while the apply is in flight.
-  test(`${driver.name}: a worker stopped while waiting and while applying finishes the same operation once`, async (t) => {
+  test(`${driver.name}: a worker stopped while waiting and while applying finishes the same operation once`, { skip: driver.skip }, async (t) => {
     const commands = faultyCommands();
     const context = await setup(t, { driver, adapter: commands.wrap, host: { scheduleClock: fastClock() } });
     const { kit, tenantId } = context;
@@ -214,7 +212,7 @@ for (const driver of DRIVERS) {
   });
 
   // I-03: a send the calendar refused, settled by the operator.
-  test(`${driver.name}: a calendar send that failed waits for the operator; notApplied resends it with the same key`, async (t) => {
+  test(`${driver.name}: a calendar send that failed waits for the operator; notApplied resends it with the same key`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
     const { kit, worker, remote, tenantId } = context;
     remote.calendar.fail = 1;
@@ -238,7 +236,7 @@ for (const driver of DRIVERS) {
   });
 
   // I-03: a calendar send whose answer was lost.
-  test(`${driver.name}: an uncertain calendar send goes to review; retryKeyed resends it with the same key, and one entry is recorded`, async (t) => {
+  test(`${driver.name}: an uncertain calendar send goes to review; retryKeyed resends it with the same key, and one entry is recorded`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
     const { kit, worker, remote, tenantId } = context;
     remote.calendar.lose = 1;
@@ -259,7 +257,7 @@ for (const driver of DRIVERS) {
   });
 
   // I-03 and X-07: another run of the operation recovers after the record command failed.
-  test(`${driver.name}: after the calendar entry was made and its record failed, another run recovers with one calendar key`, async (t) => {
+  test(`${driver.name}: after the calendar entry was made and its record failed, another run recovers with one calendar key`, { skip: driver.skip }, async (t) => {
     const commands = faultyCommands();
     const context = await setup(t, { driver, adapter: commands.wrap, host: { scheduleClock: fastClock() } });
     const { kit, worker, remote, tenantId } = context;
@@ -294,7 +292,7 @@ for (const driver of DRIVERS) {
   });
 
   // X-05: redelivered events, a decision before the request's redelivery, and no self-trigger.
-  test(`${driver.name}: redelivered and out-of-order events run the operation once, and its own commits queue nothing`, async (t) => {
+  test(`${driver.name}: redelivered and out-of-order events run the operation once, and its own commits queue nothing`, { skip: driver.skip }, async (t) => {
     const delivery = lossyDelivery();
     const context = await setup(t, { driver, adapter: delivery.wrap });
     const { kit, worker, remote, scene, tenantId } = context;
@@ -328,7 +326,7 @@ for (const driver of DRIVERS) {
   });
 
   // X-07: a test webhook run of the reference workflow makes no host record.
-  test(`${driver.name}: a test webhook run of the reference workflow is refused at its approval and reaches no host record`, async (t) => {
+  test(`${driver.name}: a test webhook run of the reference workflow is refused at its approval and reaches no host record`, { skip: driver.skip }, async (t) => {
     const approvals = countedApprovals();
     const context = await setup(t, { driver, adapter: approvals.wrap });
     const { kit, worker, remote, scene, tenantId } = context;
@@ -354,7 +352,7 @@ for (const driver of DRIVERS) {
   });
 
   // X-10: no operator path approves a request.
-  test(`${driver.name}: an operator can neither resume a waiting approval nor turn a rejection into an approval`, async (t) => {
+  test(`${driver.name}: an operator can neither resume a waiting approval nor turn a rejection into an approval`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
     const { kit, worker, tenantId } = context;
     const requested = await request(context, 21);

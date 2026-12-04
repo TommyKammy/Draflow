@@ -9,10 +9,8 @@
 // Runs on SQLite, and on PostgreSQL when DRAFLOW_TEST_POSTGRES is set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answer, CALENDAR, NOTIFY, nodesRan, pump, request, setup, testHostDriver } from './fixtures/i1a/harness.mjs';
+import { answer, CALENDAR, NOTIFY, nodesRan, pump, request, setup, DRIVERS } from './fixtures/i1a/harness.mjs';
 import { until } from './fixture.mjs';
-
-const DRIVERS = [testHostDriver];
 
 const signal = () => new AbortController().signal;
 
@@ -87,7 +85,7 @@ const ENDINGS = [
 ];
 
 for (const driver of DRIVERS) {
-  test(`${driver.name}: an approved request is applied, notified and reflected, and its trail agrees`, async (t) => {
+  test(`${driver.name}: an approved request is applied, notified and reflected, and its trail agrees`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
     const { kit, worker, remote, tenantId } = context;
     const requested = await request(context, 21);
@@ -115,7 +113,7 @@ for (const driver of DRIVERS) {
   });
 
   for (const ending of ENDINGS) {
-    test(`${driver.name}: ${ending.title}: the run closes the operation as ${ending.result} and never applies`, async (t) => {
+    test(`${driver.name}: ${ending.title}: the run closes the operation as ${ending.result} and never applies`, { skip: driver.skip }, async (t) => {
       const context = await setup(t, { driver });
       const { kit, worker, remote, tenantId } = context;
       const requested = await request(context, 21);
@@ -152,7 +150,7 @@ for (const driver of DRIVERS) {
     });
   }
 
-  test(`${driver.name}: an operator who cancels the waiting run closes the request and the operation, and no branch runs`, async (t) => {
+  test(`${driver.name}: an operator who cancels the waiting run closes the request and the operation, and no branch runs`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
     const { kit, worker, remote, tenantId } = context;
     const requested = await request(context, 21);

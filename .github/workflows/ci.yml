@@ -149,7 +149,7 @@ jobs:
           PROOD_EFFECTS_CHECKOUT: ${{ github.workspace }}/.prood
           PROOD_CHECKOUT: ${{ github.workspace }}/.prood
         run: |
-          node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs
-          DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs
+          node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs
+          DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs
           pnpm exec playwright install --with-deps chromium
           pnpm exec playwright test prood-rule.spec.mjs prood-studio.spec.mjs

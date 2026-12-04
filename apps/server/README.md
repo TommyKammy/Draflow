@@ -533,6 +533,14 @@ Build both checkouts. With a migrated Prood deployment and its workspace ID:
 PROOD_SQLITE_PATH=/data/prood.sqlite node apps/server/src/prood-worker.mjs /path/to/Prood wks_WORKSPACE_ID /data/draflow-organization.sqlite
 ```
 
+When Prood's application exports `createDraflowHostAdapter(deps, workspaceId)` (I1a plan
+section 6, row 8), the same process also runs host workflows with `WorkflowWorker` on Prood's
+adapters, in the same ledger and lane as the business runs. `DRAFLOW_WORKFLOW_ID` (default
+`due-change`) and `DRAFLOW_TRIGGER_NODE_ID` (default `request`) name the published, active
+workflow a requested operation starts. When the adapter also has `resolveRule`, the worker
+registers the Rule Evaluate node with it, loading `@draflow/rule-node` from the workspace
+(the one server file allowed to). Without that export the worker runs business runs only.
+
 For PostgreSQL, set `DATABASE_URL` for Prood and `DRAFLOW_POSTGRES_URL` for Draflow (the final path argument may be `:memory:` in shared mode). Run one logical binding per Prood workspace. The bridge claims only business proposals. Normal workers without a Prood callback leave proposals queued for a capable worker. Use separate SQLite files for the bridge and ordinary workers, or share the PostgreSQL ledger. Supervise this process as other Node workers. SQLite mode needs one Draflow writer per file. PostgreSQL supports replicas. Upgrade all Draflow processes per organization for schema v5 before enabling live rules. Offline cutover migrates permanent receipts, attempt counts and immutable publication bindings.
 
 The authenticated Prood page at `/automation/review` previews a rule document and requests explicit delegation. Project managers use the same validation via `POST /api/v1/projects/:projectId/automation/:rule` with `op: preview|publish|stop`, the current revision (zero to create), and their own user ID as `delegate` when publishing. A manual start uses `op: start` and a task ID. Earlier events are not backfilled on publication. Rule edits keep already selected revisions; stopping a rule or changing its delegate invalidates earlier delegations. A later edit to the task conservatively skips a stale proposal.
@@ -601,3 +609,12 @@ runs workflow runs and Phase 8 business runs on one ledger and one lane.
 conformance kit's test host adapter are in `test/fixtures/i1a/due-change.mjs`, and
 `node --test test/i1a-worker.test.mjs` runs them, on PostgreSQL too with
 `DRAFLOW_TEST_POSTGRES`.
+
+`test/i1a.test.mjs` (each outcome end to end) and `test/i1a-faults.test.mjs` (faults and
+recovery) run against every host driver in `test/fixtures/i1a/harness.mjs`: the test host,
+and Prood when `PROOD_CHECKOUT` names a built Prood checkout. The Prood driver opens Prood's
+own conformance host (`tests/contracts/prood-conformance-host.ts`), on SQLite, or on
+PostgreSQL at `DATABASE_URL` with `PROOD_TEST_DB=postgres`. That host is TypeScript, so it
+needs Node 22.18 or later, or `NODE_OPTIONS=--experimental-strip-types` from Node 22.6. Its
+tests are skipped, with the reason, on an older Node and while that host has no
+`workflowDelivery` or `commands`.
