@@ -1787,7 +1787,8 @@ export class ExecutionLedger {
    *
    * - every effect not known to have succeeded becomes `unknown`, in `operation_effects`
    *   and for each run that can still send it (one inside a recorded node or in review, or a
-   *   finished one that can be reopened), and a run sending one goes to review. A finished run's unknown effect is
+   *   finished one that can be reopened), and a run sending one goes to review. A shared
+   *   effect is held with its owner's row, so a decision can reach it. A finished run's unknown effect is
    *   settled by `reconcile` without reopening the run. A run's row for an
    *   operation-scoped effect it has not claimed stays `unsent`: its operation key is not
    *   known until the node evaluates it, so the run resumes and the journal holds the shared
@@ -1864,12 +1865,27 @@ export class ExecutionLedger {
             (inside.has(String(row.runId)) || (row.state === 'finished' && reopenable.has(String(row.runId)))) &&
             !unclaimedScoped(row),
         );
+      const keys = new Set(held.map((row) => String(row.key)));
+      // A shared effect is held only where a decision can reach it: through its owner's row. A
+      // finished owner's row is held too and settled by reconcile without reopening the run.
+      // An owner still running past the node keeps the effect reserved until it ends.
+      let operationEffects = 0;
+      const holdShared = this.#prepare("UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE key=?");
+      const ownerRows = this.#prepare("SELECT key FROM effects WHERE runId=? AND operationKey=? AND state<>'success'");
+      for (const shared of this.#prepare(
+        `SELECT o.key,o.runId,r.state FROM operation_effects o JOIN runs r ON r.runId=o.runId
+        WHERE o.state<>'success'`,
+      ).all()) {
+        const owner = String(shared.runId);
+        if (!inside.has(owner) && shared.state !== 'finished') continue;
+        holdShared.run(String(shared.key));
+        operationEffects += 1;
+        if (shared.state === 'finished')
+          for (const view of ownerRows.all(owner, String(shared.key))) keys.add(String(view.key));
+      }
       const hold = this.#prepare("UPDATE effects SET state='unknown' WHERE key=?");
-      for (const row of held) hold.run(String(row.key));
-      const effects = held.length;
-      const operationEffects = this.#prepare(
-        "UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE state<>'success'",
-      ).run().changes;
+      for (const key of keys) hold.run(key);
+      const effects = keys.size;
       // A run inside a recorded node would resume into the send. A run past it (an effect
       // an earlier node left unsent) reaches review again only if that node runs again.
       const review = this.#prepare(

@@ -263,7 +263,8 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - `effects` と `operation_effects` で `success` でない行。バックアップの後に送られたかもしれない。
   - 行がない副作用。バックアップの後に予約して送ったものは、復元した台帳に行がない。たとえば、承認を待っていた run が、バックアップの後で再開して HTTP を送った場合である。復元した承認から同じ run が再開すると、§3 の「行がない」規則では送ってしまう。
 - **CLI。** 復元の後、ホストを起動する前に、`markRestored`（`apps/server/dist/mark-restored.js`）を実行する。このコマンドは、1つのトランザクションで次のことを行い、件数を返す。
-  - `operation_effects` と、その行をまだ送れる run（記録付きのノードの中にいる run、`review` の run、下の開き直せる終わった run）の `effects` で、`success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。ノードを過ぎた run と、ほかの終わった run の `unsent` の行は、もう送られないので変えない。照合できない `unknown` の行が残ると、run が終わるときに止まるからである。
+  - `operation_effects` の行は、持ち主の run の行から照合できるときだけ `unknown` にする。持ち主が終わっていれば、その run の行も `unknown` にし、run を開き直さずに確定させる。持ち主がノードを過ぎてまだ動いていれば、予約のまま残し、終わるまで引き継ぎを止める。
+  - その行をまだ送れる run（記録付きのノードの中にいる run、`review` の run、下の開き直せる終わった run）の `effects` で、`success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。ノードを過ぎた run と、ほかの終わった run の `unsent` の行は、もう送られないので変えない。照合できない `unknown` の行が残ると、run が終わるときに止まるからである。
   - 終わった run の `unknown` の行は、`reconcile` の `applied` か `notApplied` で、run を開き直さずに確定できる。運用 UI もこの2つだけを示す。確定するまでは、その run の補償を始められない。
   - 例外は、operation 単位のノードで、run がまだ取得（claim）していない行である。operation のキーはノードが式を評価するまで分からないので、`unsent` のまま残し、run を `review` にしない。run は再開し、下の規則で共有の行を `unknown` にしてから `review` になる。共有の行がないまま照合で `applied` にすると、別の run が送ってしまうからである。
   - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
