@@ -509,8 +509,9 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   db.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 
-  // The finished owner's row is held with the effect; the running owner keeps its reservation.
-  assert.deepEqual(reopen(), { runs: 1, effects: 1, operationEffects: 1, review: 0 });
+  // Both effects are held. The finished owner's row is held with its effect; the running
+  // owner's row stays unsent so the run can end.
+  assert.deepEqual(reopen(), { runs: 1, effects: 1, operationEffects: 2, review: 0 });
   const { ledger } = state;
   assert.deepEqual(ledger.effects(f).map((row) => row.state), ['unknown']);
   assert.deepEqual(ledger.effects(w).map((row) => row.state), ['unsent']);
@@ -527,4 +528,49 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   assert.equal(ledger.claim().receipt.runId, g);
   assert.deepEqual(await journal(g, 'manual', true)(0, 'request', async (k) => (keys.push(k), { from: 'g' }), { operationKey: 'op-5' }), { from: 'g' });
   assert.deepEqual(keys, [key('op-5')]);
+
+  // Run w's effect stays held after w finishes: its row then takes the decision.
+  const h = accept();
+  assert.equal(ledger.claim().receipt.runId, h);
+  await assert.rejects(journal(h, 'manual', true)(0, 'request', async (k) => (keys.push(k), { from: 'h' }), { operationKey: 'op-6' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(h), 'review');
+  ledger.finish(
+    ledger.get(w),
+    { id: w, workflowId: 'notify', workflowName: 'notify', mode: 'trigger', startNodeId: 'a', startedAt: 0, stoppedAt: 0, status: 'success', reused: 0, executed: 0 },
+    { workflow: ledger.publication('notify', 1).workflow, tasks: [] },
+  );
+  assert.deepEqual(ledger.effects(w).map((row) => row.state), ['unknown']);
+  assert.ok(ledger.reconcile(w, owned.w, 'notApplied', {}));
+  const [held] = ledger.effects(h);
+  assert.ok(ledger.reconcile(h, held.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, h);
+  assert.deepEqual(await journal(h, 'manual', true)(0, 'request', async (k) => (keys.push(k), { from: 'h' }), { operationKey: 'op-6' }), { from: 'h' });
+  assert.deepEqual(keys, [key('op-5'), key('op-6')]);
+});
+
+test('a restored manual send does not take an unsent reservation from an owner that has not ended', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, journal, reopen, path, key } = ledgerSetup(t, { scoped: true });
+  const keys = [];
+  const a = accept();
+  state.ledger.claim();
+  reopen();
+  // After the restore, run h reserved the effect and is still running (its send waits out a
+  // cooldown, say).
+  const h = accept();
+  assert.equal(state.ledger.claim().receipt.runId, h);
+  state.ledger.close();
+  const db = new DatabaseSync(path);
+  db.prepare(`INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item) VALUES(?,'other','manual','unsent',?,'notify',0,0)`).run(key('op-7'), h);
+  db.close();
+  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  const { ledger } = state;
+
+  await assert.rejects(journal(a, 'manual', true)(0, 'request', async (k) => (keys.push(k), {}), { operationKey: 'op-7' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(a), 'review');
+  // Run h still owns the reservation: after notApplied, run a meets it in progress.
+  const [pending] = ledger.effects(a);
+  assert.ok(ledger.reconcile(a, pending.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, a);
+  await assert.rejects(journal(a, 'manual', true)(0, 'request', async (k) => (keys.push(k), {}), { operationKey: 'op-7' }), /effect_in_progress/);
+  assert.deepEqual(keys, []);
 });

@@ -1535,11 +1535,14 @@ export class ExecutionLedger {
       }
       if (unclaimed) {
         // An unsent effect another run reserved after the restore is held too, as a takeover
-        // would take it: otherwise a later run could send it before this one is settled.
+        // would take it: otherwise a later run could send it before this one is settled. An
+        // owner that has not ended may still be sending it (a cooldown defers the send), so it
+        // stays fenced, as for a takeover.
         this.#prepare(
           `UPDATE operation_effects SET state='unknown',fingerprint=?,mode=?,runId=?,nodeId=?,visit=?,item=?,retryRun=NULL
-          WHERE key=? AND state='unsent'`,
-        ).run(fingerprint, mode, runId, nodeId, visit, item, key);
+          WHERE key=? AND state='unsent' AND (runId=? OR NOT EXISTS(SELECT 1 FROM runs r
+            WHERE r.runId=operation_effects.runId AND r.state IN (${unfinishedRunStates.map(() => '?').join(',')})))`,
+        ).run(fingerprint, mode, runId, nodeId, visit, item, key, runId, ...unfinishedRunStates);
         this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(viewKey);
         return { error: 'review' as const };
       }
@@ -1866,9 +1869,10 @@ export class ExecutionLedger {
             !unclaimedScoped(row),
         );
       const keys = new Set(held.map((row) => String(row.key)));
-      // A shared effect is held only where a decision can reach it: through its owner's row. A
-      // finished owner's row is held too and settled by reconcile without reopening the run.
-      // An owner still running past the node keeps the effect reserved until it ends.
+      // A shared effect is settled through its owner's row. A finished owner's row is held too,
+      // and reconcile settles it without reopening the run. An owner past the node keeps its
+      // row unsent until it finishes (see finish), so it can end; meanwhile a run reaching the
+      // same request settles the effect through its own row.
       let operationEffects = 0;
       const holdShared = this.#prepare("UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE key=?");
       const ownerRows = this.#prepare("SELECT key FROM effects WHERE runId=? AND operationKey=? AND state<>'success'");
@@ -1877,7 +1881,6 @@ export class ExecutionLedger {
         WHERE o.state<>'success'`,
       ).all()) {
         const owner = String(shared.runId);
-        if (!inside.has(owner) && shared.state !== 'finished') continue;
         holdShared.run(String(shared.key));
         operationEffects += 1;
         if (shared.state === 'finished')
@@ -2889,6 +2892,12 @@ export class ExecutionLedger {
       // Leave the claim and journal intact so startup can reconcile the external outcome.
       if (this.#prepare("SELECT 1 FROM effects WHERE runId=? AND state='unknown'").get(receipt.runId))
         throw new Error('Cannot finish a run with an uncertain external outcome');
+      // A shared effect markRestored held while this run was past its node (ADR 0004 §7) is
+      // settled through the run's row once the run has finished.
+      this.#prepare(
+        `UPDATE effects SET state='unknown' WHERE runId=? AND state='unsent'
+        AND operationKey IN (SELECT key FROM operation_effects WHERE runId=? AND state='unknown')`,
+      ).run(receipt.runId, receipt.runId);
       // A call reports its child's interruption to the engine as a node failure.
       // The durable receipts retain whether any external result is still uncertain.
       if (
