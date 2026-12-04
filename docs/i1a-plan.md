@@ -216,11 +216,12 @@ I1a-04 で、次をキットの契約と case として定めた（1〜7）。Pr
 | 5 | **反映済みの記録（D-I5）。** 外部カレンダーへの反映の結果を、元の `operationId` を参照する別のコマンドで記録する。期限を再 commit しない | `record` の入力は反映先・結果・外部のキー。観測に `reflections(tenantId, operationId)` を足す | 記録しても `recordVersion` と `subjectContentVersion` が変わらない。同じ `commandId` の再送は保存した結果を返す。適用前の operation には記録できない |
 | 6 | **画面と HTTP（D-I6）。** 申請・回答の HTTP API と画面を U-01 として作る。I1a の完了条件に含める | キットの対象外 | — |
 | 7 | **port による取消で operation を閉じる。** | I1a-01b で追加済み（`business.port-cancel-closes`） | 追加済み |
-| 8 | **ワーカーへの adapter の受け渡し（I1a-01c-P、案）。** `@prood/application` が `createDraflowHostAdapter(deps, workspaceId)` を export する。`deps` は `createWorkUseCases` と同じもの | 戻り値は `{ approvals, commands, delivery, resolveRule? }`。`approvals` は `ApprovalPort`、`commands` は 3 の `HostCommandPort`、`delivery` は 1 の `claim`・`confirm` から `tenantId` を除いた形、`resolveRule` は Rule Evaluate ノードの `resolve`。すべて `workspaceId` に固定する | キットの対象外。`prood-worker.mjs` は、この export があれば `WorkflowWorker` で動き、なければ業務 run だけを動かす |
+| 8 | **ワーカーへの adapter の受け渡し（I1a-01c-P、案）。** `@prood/application` が `createDraflowHostAdapter(deps, workspaceId)` を export する。`deps` は `createWorkUseCases` と同じもの | 戻り値は `{ approvals, commands, delivery }`。`approvals` は `ApprovalPort`、`commands` は 3 の `HostCommandPort`、`delivery` は 1 の `claim`・`confirm` から `tenantId` を除いた形。すべて `workspaceId` に固定する | キットの対象外。`prood-worker.mjs` は、この export があれば `WorkflowWorker` で動き、なければ業務 run だけを動かす |
 
 **前倒しした Draflow 側の作業：** Prood の I1a-01a を待たずに、次を用意した。I1a-01a の後は、動かして `skipped` が消えることを確かめるだけでよい。
 
 - `prood-worker.mjs` は、8 の export があれば `WorkflowWorker` で動く（I1a-01c-P）。workflow は `DRAFLOW_WORKFLOW_ID`（既定 `due-change`）と `DRAFLOW_TRIGGER_NODE_ID`（既定 `request`）で指定する。
+- **未決：** 参照 workflow の経路選択に要る Rule Evaluate ノードを `prood-worker.mjs` に登録するかどうか。R1b-03 は「registry に1行足す」想定だったが、`packages/rule-node/test/boundary.test.ts` は `apps/server` が `@draflow/rule-node` に依存することと `src` から import することを禁じている。I1a-01c-P の完了までに、この境界を `prood-worker.mjs` だけ緩めるか、別の登録方法をとるかを決める。
 - I1a-01d-T・03-T の試験に Prood の driver を足した（I1a-01d-P・03-P）。Prood の `tests/contracts/prood-conformance-host.ts` を開き、`workflowDelivery` と `commands` がなければ理由を付けて `skipped` にする。CI の `prood-integration` でも流す。固定コミットを上げれば Prood で走る。
 
 7 の詳細は [ADR 0004](adr/0004-modes-commands-lifecycle.md) §4 のとおりである。`ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。

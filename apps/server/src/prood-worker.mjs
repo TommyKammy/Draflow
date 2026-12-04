@@ -10,7 +10,6 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { NodeRegistry } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
-import { createRuleEvaluateNode } from '@draflow/rule-node';
 import { QueueFull } from '../dist/sqlite.js';
 import { NodeHost } from '../dist/host.js';
 import { WorkflowWorker } from '../dist/workflow-worker.js';
@@ -43,16 +42,14 @@ try {
     execute: (...args) => work.executeAutomation(...args),
   };
   if (typeof createDraflowHostAdapter === 'function') {
-    const { resolveRule, ...adapter } = createDraflowHostAdapter(deps, organization);
     worker = new WorkflowWorker({
       ledgerPath,
       organization,
-      adapter,
+      adapter: createDraflowHostAdapter(deps, organization),
       start: {
         workflowId: process.env.DRAFLOW_WORKFLOW_ID ?? 'due-change',
         triggerNodeId: process.env.DRAFLOW_TRIGGER_NODE_ID ?? 'request',
       },
-      ...(resolveRule && { nodes: [createRuleEvaluateNode({ resolve: resolveRule })] }),
       ...(shared && { shared }),
       business,
       onDeliveryError: (error) => console.error('Workflow delivery failed; it comes again', error),

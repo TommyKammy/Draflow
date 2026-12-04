@@ -13,13 +13,13 @@
     "@draflow/host-command": "workspace:*",
     "@draflow/human-task": "workspace:*",
     "@draflow/nodes": "workspace:*",
-    "@draflow/rule-node": "workspace:*",
     "@draflow/runtime": "workspace:*",
     "@draflow/storage": "workspace:*",
     "@js-temporal/polyfill": "^0.5.1"
   },
   "devDependencies": {
     "@draflow/host-conformance": "workspace:*",
+    "@draflow/rule-node": "workspace:*",
     "@types/node": "22",
     "@types/pg": "^8.23.1"
   },

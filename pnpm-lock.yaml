@@ -54,9 +54,6 @@ importers:
       '@draflow/nodes':
         specifier: workspace:*
         version: link:../../packages/nodes
-      '@draflow/rule-node':
-        specifier: workspace:*
-        version: link:../../packages/rule-node
       '@draflow/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
@@ -70,6 +67,9 @@ importers:
       '@draflow/host-conformance':
         specifier: workspace:*
         version: link:../../packages/host-conformance
+      '@draflow/rule-node':
+        specifier: workspace:*
+        version: link:../../packages/rule-node
       '@types/node':
         specifier: '22'
         version: 22.13.17
