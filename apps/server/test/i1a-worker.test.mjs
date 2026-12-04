@@ -5,104 +5,11 @@
 // host. Runs on SQLite, and on PostgreSQL when DRAFLOW_TEST_POSTGRES is set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createTestHost } from '@draflow/host-conformance';
-import { createRuleEvaluateNode } from '@draflow/rule-node';
-import { WorkflowWorker } from '../dist/workflow-worker.js';
-import { dueChangeWorkflow, resolveRule, testHostAdapter, TRIGGER_ID, WORKFLOW_ID } from './fixtures/i1a/due-change.mjs';
+import { TRIGGER_ID, WORKFLOW_ID } from './fixtures/i1a/due-change.mjs';
+import { answer, CALENDAR, NOTIFY, nodesRan, pump, request, setup, shift } from './fixtures/i1a/harness.mjs';
 import { until } from './fixture.mjs';
 
-const NOTIFY = 'https://notify.test/events';
-const CALENDAR = 'https://calendar.test/entries';
-const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
-
-/** Receivers that keep each Idempotency-Key's answer, as keyed receivers do. */
-function receivers() {
-  const sent = [];
-  const stored = new Map();
-  let entries = 0;
-  const fetch = async (url, init) => {
-    const key = new Headers(init.headers).get('idempotency-key');
-    sent.push({ url: String(url), key, body: JSON.parse(init.body) });
-    if (!stored.has(key)) stored.set(key, String(url) === CALENDAR ? { eventId: 'cal-' + ++entries } : { ok: true });
-    return Response.json(stored.get(key));
-  };
-  return { fetch, sent, to: (url) => sent.filter((entry) => entry.url === url) };
-}
-
-async function setup(t, { adapter: wrap = (adapter) => adapter, business, host = {} } = {}) {
-  // A prefix keeps tenants apart when the tests share one PostgreSQL ledger.
-  const kit = createTestHost({ idPrefix: randomUUID() + ':' });
-  const scene = await kit.setup();
-  const remote = receivers();
-  const dir = mkdtempSync(join(tmpdir(), 'draflow-i1a-worker-'));
-  const worker = new WorkflowWorker({
-    ledgerPath: join(dir, 'host.db'),
-    organization: scene.tenantId,
-    adapter: wrap(testHostAdapter(kit, scene.tenantId)),
-    start: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
-    nodes: [createRuleEvaluateNode({ resolve: resolveRule })],
-    ...(business && { business }),
-    host: { fetch: remote.fetch, ...host },
-    ...(process.env.DRAFLOW_TEST_POSTGRES && {
-      shared: { connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 },
-    }),
-  });
-  t.after(async () => {
-    await worker.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  worker.host.activate(
-    WORKFLOW_ID,
-    worker.host.publish(
-      dueChangeWorkflow({
-        // The test host has one single-approver policy; the routes are told apart by the node that ran.
-        adminPolicy: scene.policy,
-        requesterPolicy: scene.policy,
-        approvalStepId: scene.approvalStepId,
-        notifyUrl: NOTIFY,
-        calendarUrl: CALENDAR,
-      }),
-    ),
-  );
-  return { kit, scene, worker, remote, tenantId: scene.tenantId };
-}
-
-/** Takes every due delivery, returning what the worker did with each. */
-async function pump(worker) {
-  const results = [];
-  for (let index = 0; index < 100; index++) {
-    const result = await worker.deliverNext();
-    if (!result) return results;
-    results.push(result);
-  }
-  throw new Error('The queue did not run dry');
-}
-
-const nodesRan = async (worker, runId) => (await worker.host.history.get(WORKFLOW_ID, runId)).tasks.map((task) => task.nodeId);
-
-/** Requests a change, starts its run and waits until the host holds its approval request. */
-async function request(context, days) {
-  const { kit, worker, scene, tenantId } = context;
-  const before = await kit.record(tenantId);
-  const value = shift(before.subject, days);
-  const { operationId } = await kit.openOperation({ tenantId, actor: scene.requester, value });
-  const [started, ...rest] = await pump(worker);
-  assert.deepEqual(rest, []);
-  assert.equal(started.status, 'started');
-  assert.equal(started.confirmed, true);
-  await until(() => worker.host.approvalBinding(started.runId)?.requestId != null);
-  return { before, value, operationId, runId: started.runId, requestId: worker.host.approvalBinding(started.runId).requestId };
-}
-
-async function approve(context, requestId) {
-  const { kit, scene, tenantId } = context;
-  const answer = await kit.answer({ tenantId, actor: scene.approver, requestId, answer: 'approve', requestKey: 'approve-' + requestId });
-  assert.equal(answer.status, 'accepted');
-}
+const approve = (context, requestId) => answer(context, requestId, 'approve');
 
 test('a long delay goes to the admin approval, then is applied, notified, reflected and recorded', async (t) => {
   const context = await setup(t);
