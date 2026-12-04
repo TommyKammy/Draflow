@@ -129,6 +129,40 @@ Event(dueChange.requested)
 - 方針の承認者は合成ユーザーとし、Prood の `upsertPolicy` で fixture として登録する。
 - 承認の各分岐の後で成功用の処理に進まないこと（手順7）を、各結果の試験で確かめる。
 
+## 4.1 状態機械（I1a-02）
+
+企画書第8章の S1a を、`@draflow/rules` の subpath `@draflow/rules/state` に置く。独立パッケージは作らない（I1b で判断）。純粋関数だけで、ホストの確定（認可、guard の再検証、版の照合、outbox）は Prood が持つ。
+
+**定義（`draflow.state`、`schemaVersion` 1、`semanticsVersion` `flat/1`）。**
+- `states` は配列で、ID の重複を検出できる。`terminal` は省略時 false。
+- `initial` は1つで、終端であってはならない。
+- `transitions` は `from`・`event`・`to` と、任意の `guard`（Rule の `id` と `revision`）を持つ。
+- 同じ `(from, event)` の遷移は1件に限る。期限変更申請の「Approved → apply → Applied／Stale」も、`apply` と `markStale` の2つの event に分けた。
+- guard は Rule の `matched` だけを許可とし、`notMatched` は不成立、`invalid` は判定不能とする。Rule の出力は見ない。
+
+| 検証 | 結果 |
+| --- | --- |
+| ID の重複、参照先のない状態、終端からの遷移、終端の初期状態、曖昧な遷移、状態が0個 | `invalid_definition`（`duplicate_id`・`unknown_state`・`transition_from_terminal`・`initial_terminal`・`ambiguous_transition`・`no_states`） |
+| guard の Rule が渡されていない、使われていない、同じ revision が2つある | `missing_guard`・`unused_guard`・`duplicate_guard` |
+| guard の Rule 自体の不正 | Rule の検証結果に、`guards` での位置（`guard`）を付けて返す。使われない遷移の guard も検証する |
+| 状態数・遷移数・定義サイズの上限（256・1024・64 KiB） | `limit_exceeded`。ホストが `stateLimits` で設定し、定義からは変えられない |
+| 初期状態から届かない状態 | 警告（`unreachable_state`）。guard を無視した静的な到達性で、エラーにしない |
+| 循環、明示的な自己遷移 | 許容 |
+
+**`planTransition(resolved, snapshot, event, options)`。**
+- `resolved` は `{ definition, contentDigest, guards }` で、`guards` は遷移が参照する Rule を、ホストが参照どおりの revision で解決した `ResolvedRuleDefinition` の配列である。取得はしない。
+- 定義と全 guard を検証し、`snapshot`（`state`・`recordVersion`・`facts`）と `event`（`type`）を検証してから、遷移を1件探す。
+- guard には、`facts` のうちその Rule の入力スキーマにある field だけを渡す。1つの snapshot で、スキーマの違う guard を扱える。
+- 結果は次の3つである。
+  - `planned`：`from`・`to`・`event`・`expectedRecordVersion`（= `snapshot.recordVersion`）と、定義・遷移・guard の評価の証跡。
+  - `notAllowed`：`noTransition` か `guardNotMatched`。業務更新を起こさない（S-04）。
+  - `invalid`：入力の誤りは `{ snapshot, event }` を指す。guard の入力の誤りは `guard` と field を持つ。
+- `planned` は更新案で、認可や書込みの成功ではない。Prood は確定するトランザクションの中で、権限・guard・版・関連行を検証し直す（企画書第8.2節）。
+
+**期限変更申請の定義**は `packages/rules/test/fixtures/due-change-state.json` に置いた。第13.2節の6遷移（取消は2つの元状態から出る）と、2つの guard（`due-change.apply-guard`・`due-change.stale-guard`）を持つ。guard が読む `dueOnUnchanged`・`contentVersionMatches` は、Prood が現在のデータから作る事実である。
+
+**配布物。** `size` は `@draflow/rules/state` を単独でバンドルして計る（Rule の評価器を含めて 7.33 KB gzip、予算はその20%増しの 8.8 KB）。`package:check` は、tarball から入れた `@draflow/rules` で subpath を import して計画できることを確かめる。ブラウザと Node が同じ結果を返すことは、`rules-equivalence.spec.mjs` で確かめる。
+
 ## 5. Issue の分け方
 
 企画書第13.3節の I1a-01〜03 を、PR の単位に分ける。番号の枝番は Draflow 側の便宜で、企画書の ID とは I1a-01〜03 で対応する。

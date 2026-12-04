@@ -68,6 +68,18 @@ const rulesBundle = await build({
   target: 'es2022',
   platform: 'browser',
 });
+// State planning with its Rule guards, as a host that plans transitions would ship it. It
+// includes the rule evaluator. Budget: the I1a-02 measurement (7.33 KB) plus 20%; see
+// docs/i1a-plan.md.
+const stateBundle = await build({
+  entryPoints: [join(root, 'packages/rules/dist/state/index.js')],
+  bundle: true,
+  write: false,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'browser',
+});
 // The Rule Evaluate node's own code, with @draflow/rules external. It takes only types from
 // @draflow/core, so no core module may be bundled. Budget: the R1b-02 measurement
 // (1.74 KB) plus 20%; see docs/rules-r1b-plan.md.
@@ -111,6 +123,7 @@ const demoGzip = demoFiles.reduce((sum, path) => sum + gzipSync(readFileSync(pat
 for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
+  ['rules/state (bundled alone)', gzipSync(stateBundle.outputFiles[0].contents).length, 8.8],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],
