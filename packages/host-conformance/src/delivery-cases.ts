@@ -13,6 +13,9 @@ const LEASE_MS = 30_000;
 /** Days between two `YYYY-MM-DD` dates: the same in every time zone. */
 const days = (from: string, to: string) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86_400_000);
 
+/** The `YYYY-MM-DD` date a number of days after another. */
+const shift = (date: string, by: number) => new Date(Date.parse(date + 'T00:00:00Z') + by * 86_400_000).toISOString().slice(0, 10);
+
 /** Claims and confirms every delivery that is due, returning them in claim order. */
 async function drain(host: ConformanceHost, scene: Scene): Promise<Delivery[]> {
   const queue = host.workflowDelivery!;
@@ -36,13 +39,16 @@ export const deliveryCases: readonly ConformanceCase[] = [
     async run(host) {
       const scene = await host.setup();
       const before = await host.record(scene.tenantId);
-      const later = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-20' });
-      const earlier = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-01-25' });
+      // Relative to the host's own subject, so any starting date gives one later and one earlier request.
+      const laterValue = shift(before.subject, 10);
+      const earlierValue = shift(before.subject, -16);
+      const later = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: laterValue });
+      const earlier = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: earlierValue });
       const [first, second, ...rest] = await drain(host, scene);
       assert.deepEqual(rest, []);
       for (const [claimed, operationId, requested] of [
-        [first, later.operationId, '2027-02-20'],
-        [second, earlier.operationId, '2027-01-25'],
+        [first, later.operationId, laterValue],
+        [second, earlier.operationId, earlierValue],
       ] as const) {
         assert.equal(claimed?.eventType, 'operation.requested');
         assert.equal(claimed.attempt, 1);
