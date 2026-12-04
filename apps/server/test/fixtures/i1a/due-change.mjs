@@ -59,6 +59,8 @@ function send(id, url, body) {
  * The reference workflow for one host. `adminPolicy` and `requesterPolicy` are the host's
  * approval policies for the two routes (Prood: `due-change.project-admin` and
  * `due-change.task-requester`); `approvalStepId` is the host's step (Prood: `manager`).
+ * `rule` is the route rule as the host publishes it, whose digest the route pins (the
+ * test host's by default).
  *
  * request → route ─┬ matched     → approve-admin     ─┐
  *                  └ not matched → approve-requester ─┤ (a rule error stops the run)
@@ -67,7 +69,7 @@ function send(id, url, body) {
  *   rejected / expired / canceled → close ─┬ succeeded → notify-closed
  *                                          └ refused   → close-refused
  */
-export function dueChangeWorkflow({ adminPolicy, requesterPolicy, approvalStepId, notifyUrl, calendarUrl }) {
+export function dueChangeWorkflow({ adminPolicy, requesterPolicy, approvalStepId, notifyUrl, calendarUrl, rule = longDelayRoute }) {
   const approval = (id, policy) =>
     node(id, 'draflow.approval', {
       operationId: '={{ $json.operationId }}',
@@ -86,9 +88,9 @@ export function dueChangeWorkflow({ adminPolicy, requesterPolicy, approvalStepId
     nodes: [
       node(TRIGGER_ID, 'draflow.hostEvent'),
       node('route', RULE_EVALUATE_NODE_TYPE, {
-        ruleId: longDelayRoute.definition.id,
-        revision: longDelayRoute.definition.revision,
-        contentDigest: longDelayRoute.contentDigest,
+        ruleId: rule.definition.id,
+        revision: rule.definition.revision,
+        contentDigest: rule.contentDigest,
       }),
       approval('approve-admin', adminPolicy),
       approval('approve-requester', requesterPolicy),

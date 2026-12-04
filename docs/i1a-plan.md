@@ -184,7 +184,7 @@ Event(dueChange.requested)
 | I1a-01d-T | 縦断試験（I-01、Draflow からの取消を含む）を、ホストを引数に取る形で書く | Draflow | I1a-01c-T | 完了（#92）。`apps/server/test/i1a.test.mjs`。ホストは `harness.mjs` の driver で渡す |
 | I1a-03-T | 障害境界と redrive（I-02・I-03・X-04・X-05・X-07・X-10）を、同じ形で書く | Draflow | I1a-01d-T | 完了（#93）。`apps/server/test/i1a-faults.test.mjs` |
 | I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | 完了（Prood `b3bcc5e`）。キット `559c9b2` の case が Prood で `skipped` なしで通る |
-| I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 既存の Prood 業務試験が同じ結果（確認済み）。参照 workflow が Prood の上で起動から適用まで進む（`createDraflowHostAdapter` で `prood-worker.mjs` を動かす試験が未作成） |
+| I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 完了（Prood `90d5162`）。既存の Prood 業務試験が同じ結果。`apps/server/test/prood-worker.test.mjs` で、`prood-worker.mjs` のプロセスが Prood の `createDraflowHostAdapter` の上で、参照 workflow を申請からカレンダーの反映の記録まで進める（SQLite と PostgreSQL） |
 | I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 完了（Prood `90d5162`）。同じ試験が Prood で、SQLite と PostgreSQL の両方で `skipped` なしで通る |
 | U-01 | Prood：申請・回答の HTTP API と画面（D-I6）。仕様は [i1a-u01.md](i1a-u01.md) | Prood | I1a-01a | 完了（Prood `90d5162`）。`prood-u01.spec.mjs` が SQLite と PostgreSQL で `skipped` なしで通る。申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
 | I1a-05 | キットの配布を .tgz + `pnpm.overrides` に移す（[第6節](#キットの受け渡し)） | Draflow、Prood | I1a の完了 | 契約の型がほかのパッケージに依存しない。Prood がローカルパッチ0件で取り込める |
