@@ -207,7 +207,7 @@ export class OperatorStore {
       actions.push({ op: 'resume' });
     // A finished run's effect is unknown only after a restore (ADR 0004 §7). It is settled
     // without reopening the run, so a keyed retry, which needs the run to send, is not offered.
-    const settling = run.state === 'finished';
+    const settling = run.state === 'finished' || run.state === 'interrupted';
     if ((run.state === 'review' || settling) && allowed.includes('reconcile')) {
       for (const effect of effects) {
         if (effect.state !== 'unknown') continue;

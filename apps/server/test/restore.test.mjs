@@ -495,25 +495,43 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   );
   const w = accept();
   assert.equal(state.ledger.claim().receipt.runId, w);
+  // Run i reserved a third step; recovery ended it as interrupted.
+  const i = accept();
+  const interrupted = state.ledger.claim();
+  state.ledger.finish(
+    interrupted.receipt,
+    { id: i, workflowId: 'notify', workflowName: 'notify', mode: 'trigger', startNodeId: 'a', startedAt: 0, stoppedAt: 0, status: 'error', reused: 0, executed: 0 },
+    { workflow: state.ledger.publication('notify', 1).workflow, tasks: [] },
+    true,
+  );
+  assert.equal(state.ledger.get(i).state, 'interrupted');
   state.ledger.close();
   const db = new DatabaseSync(path);
   const view = db.prepare(
     `INSERT INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state,operationKey) VALUES(?,'notify',0,0,?,'fp','manual','unsent',?)`,
   );
   const shared = db.prepare(`INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item) VALUES(?,'fp','manual','unsent',?,'notify',0,0)`);
-  const owned = { f: randomUUID(), w: randomUUID() };
+  const owned = { f: randomUUID(), w: randomUUID(), i: randomUUID() };
   view.run(f, owned.f, key('op-5'));
   shared.run(key('op-5'), f);
   view.run(w, owned.w, key('op-6'));
   shared.run(key('op-6'), w);
+  view.run(i, owned.i, key('op-8'));
+  shared.run(key('op-8'), i);
   db.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 
   // Both effects are held. The finished owner's row is held with its effect; the running
   // owner's row stays unsent so the run can end.
-  assert.deepEqual(reopen(), { runs: 1, effects: 1, operationEffects: 2, review: 0 });
+  assert.deepEqual(reopen(), { runs: 1, effects: 2, operationEffects: 3, review: 0 });
   const { ledger } = state;
   assert.deepEqual(ledger.effects(f).map((row) => row.state), ['unknown']);
+  // An interrupted owner has ended too: its row takes the decision without reopening it.
+  assert.deepEqual(ledger.effects(i).map((row) => row.state), ['unknown']);
+  assert.equal(ledger.reconcile(i, owned.i, 'retryKeyed', {}), false);
+  assert.ok(ledger.reconcile(i, owned.i, 'notApplied', {}));
+  assert.equal(ledger.get(i).state, 'interrupted');
+  assert.deepEqual(ledger.effects(i).map((row) => row.state), ['unsent']);
   assert.deepEqual(ledger.effects(w).map((row) => row.state), ['unsent']);
 
   // A later run waits for the decision, which the finished owner's row can take.

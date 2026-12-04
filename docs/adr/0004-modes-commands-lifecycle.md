@@ -265,7 +265,7 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 - **CLI。** 復元の後、ホストを起動する前に、`markRestored`（`apps/server/dist/mark-restored.js`）を実行する。このコマンドは、1つのトランザクションで次のことを行い、件数を返す。
   - `operation_effects` の `success` でない行は、すべて `unknown` にする。照合は持ち主の run の行から行う。持ち主が終わっていれば、その run の行も `unknown` にし、run を開き直さずに確定させる。持ち主がノードを過ぎてまだ動いていれば、run が終われるように行を `unsent` のまま残し、run が終わるときに `unknown` にする。それまでは、同じ要求の別の run が自分の行から照合できる。
   - その行をまだ送れる run（記録付きのノードの中にいる run、`review` の run、下の開き直せる終わった run）の `effects` で、`success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。ノードを過ぎた run と、ほかの終わった run の `unsent` の行は、もう送られないので変えない。照合できない `unknown` の行が残ると、run が終わるときに止まるからである。
-  - 終わった run の `unknown` の行は、`reconcile` の `applied` か `notApplied` で、run を開き直さずに確定できる。運用 UI もこの2つだけを示す。確定するまでは、その run の補償を始められない。
+  - 終わった run（`finished` と、回復で終わった `interrupted`）の `unknown` の行は、`reconcile` の `applied` か `notApplied` で、run を開き直さずに確定できる。運用 UI もこの2つだけを示す。確定するまでは、その run の補償を始められない。
   - 例外は、operation 単位のノードで、run がまだ取得（claim）していない行である。operation のキーはノードが式を評価するまで分からないので、`unsent` のまま残し、run を `review` にしない。run は再開し、下の規則で共有の行を `unknown` にしてから `review` になる。共有の行がないまま照合で `applied` にすると、別の run が送ってしまうからである。
   - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
   - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。終わった run でも、開き直せるものには付ける。確定した補償の段を持ち、補償が済んでいない root（`compensations` の行がまだないものを含む）、redrive の地点（`recoveryPoints` の `data` が残るもの）を持つ run、その地点が開き直す子の run、失敗した補償の段の子の run（`retryCompensation` が開き直す）、まだ動いている並列の波の中で失敗した子の run（波が終わると redrive の地点になる）である。補償の各段と redrive が起動する子は印を受け継ぐ。バックアップの後で、既に redrive や補償を行ったかもしれないからである。

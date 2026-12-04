@@ -91,6 +91,8 @@ export const LEDGER_VERSION = 10;
 
 /** Run states that have not ended: a run in one may still send its effects. */
 const unfinishedRunStates = ['queued', 'running', 'waiting', 'review', 'interrupted'];
+/** Run states a run ends in: `interrupted` is how recovery ends a run it cannot resume. */
+const endedRunStates = ['finished', 'interrupted'];
 
 function encodeCheckpoint(state: Checkpoint) {
   const json = JSON.stringify(state);
@@ -1683,9 +1685,10 @@ export class ExecutionLedger {
     const json = JSON.stringify(result);
     if (Buffer.byteLength(json) > 1024 * 1024) throw new Error('Reconciliation data exceeds 1 MiB');
     return this.#transaction(() => {
-      // A finished run's effect is unknown only after markRestored (ADR 0004 §7). Settling it
+      // An ended run's effect (finished or interrupted) is unknown only after markRestored (ADR
+      // 0004 §7), or when the run ended past a restored shared effect it owned. Settling it
       // records what the receiver did without reopening the run, so compensation can start.
-      const finished = this.get(id)?.state === 'finished';
+      const finished = endedRunStates.includes(String(this.get(id)?.state));
       if (this.get(id)?.state !== 'review' && !finished) return false;
       if (finished && decision === 'retryKeyed') return false;
       if (this.#businessEnabled && id === key && this.isBusinessRun(id)) {
@@ -1809,7 +1812,7 @@ export class ExecutionLedger {
       const now = this.#now();
       let runs = Number(
         this.#prepare(
-          `UPDATE runs SET restoredAt=? WHERE state<>'finished'
+          `UPDATE runs SET restoredAt=? WHERE state NOT IN ('finished','interrupted')
           OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')
           OR (runId IN (SELECT root FROM compensationSteps)
             AND runId NOT IN (SELECT root FROM compensations WHERE state='compensated'))`,
@@ -1840,7 +1843,7 @@ export class ExecutionLedger {
       // reconcile; marking a row no decision can reach would stop the run when it finishes.
       const inside = new Set(
         this.#prepare(
-          `SELECT runId FROM runs WHERE state='review' OR (state IN ('queued','running','interrupted')
+          `SELECT runId FROM runs WHERE state='review' OR (state IN ('queued','running')
           AND runId IN (SELECT runId FROM continuations WHERE mode='effect'))`,
         )
           .all()
@@ -1865,7 +1868,8 @@ export class ExecutionLedger {
         .all()
         .filter(
           (row) =>
-            (inside.has(String(row.runId)) || (row.state === 'finished' && reopenable.has(String(row.runId)))) &&
+            (inside.has(String(row.runId)) ||
+              (endedRunStates.includes(String(row.state)) && reopenable.has(String(row.runId)))) &&
             !unclaimedScoped(row),
         );
       const keys = new Set(held.map((row) => String(row.key)));
@@ -1883,7 +1887,7 @@ export class ExecutionLedger {
         const owner = String(shared.runId);
         holdShared.run(String(shared.key));
         operationEffects += 1;
-        if (shared.state === 'finished')
+        if (endedRunStates.includes(String(shared.state)))
           for (const view of ownerRows.all(owner, String(shared.key))) keys.add(String(view.key));
       }
       const hold = this.#prepare("UPDATE effects SET state='unknown' WHERE key=?");
@@ -1892,7 +1896,7 @@ export class ExecutionLedger {
       // A run inside a recorded node would resume into the send. A run past it (an effect
       // an earlier node left unsent) reaches review again only if that node runs again.
       const review = this.#prepare(
-        `SELECT runId,startedAt FROM runs WHERE state IN ('queued','running','interrupted')
+        `SELECT runId,startedAt FROM runs WHERE state IN ('queued','running')
         AND runId IN (SELECT runId FROM effects WHERE state='unknown')
         AND runId IN (SELECT runId FROM continuations WHERE mode='effect')`,
       ).all();
