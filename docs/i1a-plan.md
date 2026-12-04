@@ -182,7 +182,7 @@ Event(dueChange.requested)
 | I1a-04 | キットへの契約の追加（[第6節](#6-prood-との契約)の1〜5）と、テスト用ホストでの実装 | Draflow | I1a-01b | 完了（#90） |
 | I1a-01c-T | ホストの adapter（承認 port、コマンド port、配送）を受け取るワーカーの構成と、参照 workflow。D-I2 の実行レーン | Draflow | I1a-04 | 完了（#91）。`WorkflowWorker`（`apps/server/src/workflow-worker.ts`）と、参照 workflow・テスト用ホストの adapter（`apps/server/test/fixtures/i1a/due-change.mjs`） |
 | I1a-01d-T | 縦断試験（I-01、Draflow からの取消を含む）を、ホストを引数に取る形で書く | Draflow | I1a-01c-T | 完了（#92）。`apps/server/test/i1a.test.mjs`。ホストは `harness.mjs` の driver で渡す |
-| I1a-03-T | 障害境界と redrive（I-02・I-03・X-04・X-05・X-07・X-10）を、同じ形で書く | Draflow | I1a-01d-T | 下の受入表のとおり。テスト用ホストで SQLite と PostgreSQL の両方で通る |
+| I1a-03-T | 障害境界と redrive（I-02・I-03・X-04・X-05・X-07・X-10）を、同じ形で書く | Draflow | I1a-01d-T | 完了（#93）。`apps/server/test/i1a-faults.test.mjs` |
 | I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | Prood でキットの追加 case が `skipped` なしで通る |
 | I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 既存の Prood 業務試験が同じ結果。参照 workflow が Prood の上で起動から適用まで進む |
 | I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 同じ試験が Prood で `skipped` なしで通る。H-A の両方担当の項目と P-01 を閉じる |
