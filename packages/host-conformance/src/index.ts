@@ -5,8 +5,9 @@
  * business update contract (chapter 9, with the Phase 8.3 receipt contract), and what
  * I1a needs from a host: workflow delivery and business commands run for Draflow
  * (docs/i1a-plan.md, section 6), using synthetic data only. A host implements `ConformanceHost` over its own
- * application layer and runs `conformanceCases` against it. Private: it is not
- * published, and the test host is not a reference implementation for business use.
+ * application layer and runs `conformanceCases` against it. It is not published to npm:
+ * hosts vendor its tarball (`pnpm package:check --out`), which has no runtime dependencies
+ * (I1a-05). The test host is not a reference implementation for business use.
  * See docs/adr/0003-approval-binding.md and docs/h1a-plan.md.
  */
 
@@ -41,4 +42,5 @@ export {
 } from './kit.js';
 export type { ConformanceCase, ConformanceContract, ConformanceResult } from './kit.js';
 export { createTestHost, TEST_HOST_APPROVAL_MS } from './test-host.js';
+export type * from './approval.js';
 export type * from './contract.js';

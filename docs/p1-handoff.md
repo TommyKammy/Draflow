@@ -211,6 +211,8 @@ describe('Draflow host conformance', () => {
 
 ## 5. キットの取り込み方
 
+> **0.2.0 から（I1a-05）：** キットは実行時の依存を持たず、承認の型も自分で export する。取り込みは、`pnpm package:check --out` が作る tarball を、ローカルパッチ0件の `.tgz` + `pnpm.overrides` で行う。手順は [I1a 計画の第6節](i1a-plan.md#キットの受け渡し)のとおり。以下は 0.1.0（P1〜I1a）の時点の記述である。
+
 キットは `private: true` で、npm には公開していない。取り込み方は Prood 側で決めてよい。推奨と代替案は次のとおり。
 
 - **推奨：vendor する。** Prood の `packages/vendor/` に、Nobita と同じ形で取り込む。

@@ -4,7 +4,8 @@
  * - @draflow/human-task depends on @draflow/core only, and takes only types from it;
  * - it reads no clock, randomness or IO itself: the host port does that;
  * - no workflow package depends on it (apps/server may, as the opt-in host extension);
- * - @draflow/host-conformance is private, and nothing that is published depends on it.
+ * - @draflow/host-conformance is private, and nothing that is published depends on it; it
+ *   has no runtime dependency itself, so hosts vendor its tarball unpatched (I1a-05).
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -123,10 +124,20 @@ describe('@draflow/host-conformance boundaries', () => {
     }
   });
 
-  it('is not packed by package:check', () => {
+  it('is packed by package:check on its own, outside the published packages', () => {
     const script = readFileSync(join(root, 'scripts/package-check.mjs'), 'utf8');
     const packages = script.match(/const packages = \[([^\]]*)\]/)?.[1] ?? '';
     expect(packages).toContain("'human-task'");
     expect(packages).not.toContain('host-conformance');
+    expect(script).toContain("join(root, 'packages', 'host-conformance')");
+  });
+
+  it('has no runtime dependency, so a host vendors its tarball without patches (I1a-05)', () => {
+    const kit = manifest('packages/host-conformance');
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies'] as const) expect(kit[field], field).toBeUndefined();
+    for (const file of sources(join(root, 'packages/host-conformance/src'))) {
+      const imported = references(readFileSync(file, 'utf8')).filter(({ specifier }) => specifier.startsWith('@draflow/'));
+      expect(imported, relative(root, file)).toEqual([]);
+    }
   });
 });

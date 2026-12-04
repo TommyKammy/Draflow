@@ -110,11 +110,13 @@ importers:
         version: 3.2.7(@types/node@22.13.17)
 
   packages/host-conformance:
-    dependencies:
+    devDependencies:
+      '@draflow/host-command':
+        specifier: workspace:*
+        version: link:../host-command
       '@draflow/human-task':
         specifier: workspace:*
         version: link:../human-task
-    devDependencies:
       '@types/node':
         specifier: '22'
         version: 22.13.17

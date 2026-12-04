@@ -20,17 +20,23 @@
  *    against it with only the ES2022 library (no DOM or Node types), evaluate the
  *    proposal's due-date rule from Node, and bundle that host for browsers from
  *    the installed dist files only.
+ * 5. Pack @draflow/host-conformance, which is never published but which hosts vendor
+ *    as a tarball (I1a-05). Check it has no runtime dependency at all, install it alone
+ *    into a third empty project, type-check a host against its contract types, and run
+ *    every conformance case against its test host from Node. `--out` keeps this
+ *    tarball too and prints its sha256 for the host's provenance record.
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-// host-conformance is private and never packed.
+// Published packages. host-conformance is never published; step 5 packs it on its own.
 const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'human-task', 'host-command'];
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
@@ -310,9 +316,72 @@ console.log('rules: @draflow/rules/state plans guarded transitions alone in Node
   }
   sizes.push(`rules ${(gzipSync(rulesBundle.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
 
+  // The conformance kit alone: hosts vendor this tarball, with no local patches (I1a-05).
+  const kitTarballs = join(work, 'kit-tarballs');
+  mkdirSync(kitTarballs);
+  run('pnpm', ['pack', '--pack-destination', kitTarballs], join(root, 'packages', 'host-conformance'));
+  const [kitTarball] = readdirSync(kitTarballs).filter((file) => file.endsWith('.tgz'));
+  if (!kitTarball) throw new Error('no @draflow/host-conformance tarball');
+  const kitPath = join(kitTarballs, kitTarball);
+  const kitEntries = new Set(run('tar', ['-tzf', kitPath]).split('\n').filter(Boolean).map((entry) => entry.replace(/^package\//, '')));
+  const kitManifest = JSON.parse(run('tar', ['-xzOf', kitPath, 'package/package.json']));
+  for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+    for (const dependency of Object.keys(kitManifest[field] ?? {})) {
+      problems.push(`@draflow/host-conformance (${kitTarball}): ${field}.${dependency}: the kit must have no runtime dependency`);
+    }
+  }
+  for (const target of [kitManifest.types, ...Object.values(kitManifest.exports?.['.'] ?? {})].filter(Boolean)) {
+    if (!kitEntries.has(target.replace(/^\.\//, ''))) problems.push(`@draflow/host-conformance: export target ${target} is not in the tarball`);
+  }
+  for (const entry of kitEntries) {
+    if (entry.endsWith('.tsbuildinfo')) problems.push(`@draflow/host-conformance: ships build cache ${entry}`);
+  }
+  const kitHost = join(work, 'kit-host');
+  mkdirSync(kitHost);
+  writeFileSync(join(kitHost, 'package.json'), JSON.stringify({
+    name: 'draflow-kit-host', private: true, type: 'module',
+    devDependencies: { '@draflow/host-conformance': 'file:' + kitPath },
+  }, null, 2));
+  run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock'], kitHost);
+  const kitInstalled = readdirSync(join(kitHost, 'node_modules', '@draflow'));
+  const kitOthers = readdirSync(join(kitHost, 'node_modules')).filter((entry) => !entry.startsWith('.') && entry !== '@draflow');
+  if (kitInstalled.join() !== 'host-conformance' || kitOthers.length > 0) {
+    problems.push(`@draflow/host-conformance installed more than itself: ${[...kitOthers, ...kitInstalled.map((name) => '@draflow/' + name)].join(', ')}`);
+  }
+  writeFileSync(join(kitHost, 'kit.mjs'), `// @ts-check
+import { conformanceCases, createTestHost, runConformance } from '@draflow/host-conformance';
+
+/** A host's adapters as Draflow takes them, typed by the kit alone. @type {(host: import('@draflow/host-conformance').ConformanceHost, tenantId: string) => { approvals: import('@draflow/host-conformance').ApprovalPort, commands: import('@draflow/host-conformance').CommandPort | undefined }} */
+const adapters = (host, tenantId) => ({ approvals: host.approvals(tenantId), commands: host.commands?.port(tenantId) });
+const probe = createTestHost();
+const scene = await probe.setup();
+if (typeof adapters(probe, scene.tenantId).approvals.create !== 'function') throw new Error('The test host has no approval port');
+await probe.close?.();
+const results = await runConformance(() => createTestHost(), conformanceCases);
+const failed = results.filter((result) => result.status !== 'passed');
+if (results.length !== conformanceCases.length || failed.length > 0)
+  throw new Error('Cases that did not pass: ' + failed.map((result) => result.id + ' ' + result.status).join(', '));
+console.log('kit: @draflow/host-conformance runs alone in Node; ' + results.length + ' cases pass against its test host');
+`);
+  writeFileSync(join(kitHost, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022', lib: ['ES2022', 'DOM'], module: 'NodeNext', moduleResolution: 'NodeNext',
+      strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
+    },
+    files: ['kit.mjs'],
+  }, null, 2));
+  try {
+    run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], kitHost);
+  } catch (error) {
+    problems.push('type-check of a host against the installed @draflow/host-conformance failed:\n' + (error.stdout || error.message));
+  }
+  console.log(run('node', ['kit.mjs'], kitHost).trim());
+  const kitDigest = createHash('sha256').update(readFileSync(kitPath)).digest('hex');
+
   if (out) {
     mkdirSync(out, { recursive: true });
     for (const file of files) cpSync(join(tarballs, file), join(out, file));
+    cpSync(kitPath, join(out, kitTarball));
   }
   if (problems.length) {
     console.error(problems.map((problem) => '✗ ' + problem).join('\n'));
@@ -320,6 +389,7 @@ console.log('rules: @draflow/rules/state plans guarded transitions alone in Node
   } else {
     console.log(`✓ ${files.length} packages install into an empty host; guide snippets build from them (${sizes.join(', ')})`);
     if (out) console.log(`Tarballs: ${relative(process.cwd(), out) || '.'}/ — install with: npm install ${files.map((f) => relative(process.cwd(), join(out, f))).join(' ')}`);
+    console.log(`✓ ${kitTarball} has no runtime dependency and passes its own cases alone (sha256 ${kitDigest}${out ? '' : ', not kept: use --out'})`);
   }
 } catch (error) {
   console.error([...problems.map((problem) => '✗ ' + problem), '✗ ' + (error.stderr?.trim() || error.message)].join('\n'));
