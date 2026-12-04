@@ -125,11 +125,17 @@ test('a restored run that resumes sends nothing until reconciled, and neither do
   await until(() => host.receipt(called).state === 'review');
   assert.deepEqual(remote.sent, []);
 
-  // The new rows record no request, so a keyed retry is refused: the lost send may have used
-  // another key. Checked against the receiver, notApplied sends once.
+  // The new rows record no request, so a keyed retry is refused, and the operator console
+  // does not offer one: the lost send may have used another key. Checked against the
+  // receiver, notApplied sends once.
+  const admin = { organization: host.organization, actor: 'admin', role: 'admin' };
   for (const id of [direct, called]) {
     const [pending] = host.effects(id);
     assert.equal(pending.state, 'unknown');
+    assert.deepEqual(
+      host.operate(admin, { op: 'detail', id }).guidance.actions.filter((action) => action.op === 'reconcile'),
+      [{ op: 'reconcile', key: pending.key, node: 'notify', decisions: ['applied', 'notApplied'] }],
+    );
     assert.equal(host.reconcile(id, pending.key, 'retryKeyed'), false);
     assert.ok(host.reconcile(id, pending.key, 'notApplied'));
   }

@@ -212,7 +212,7 @@ export class OperatorStore {
       for (const effect of effects) {
         if (effect.state !== 'unknown') continue;
         const decisions = ['applied', 'notApplied'];
-        if (!settling && effect.mode === 'keyed' && !canceled && host.withinKeyedRetryWindow(id, Number(effect.item)))
+        if (!settling && !canceled && host.canRetryKeyed(id, String(effect.key)))
           decisions.push('retryKeyed');
         actions.push({ op: 'reconcile', key: String(effect.key), node: String(effect.nodeId), decisions });
       }

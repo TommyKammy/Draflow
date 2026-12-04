@@ -1646,6 +1646,27 @@ export class ExecutionLedger {
     return change?.firstSend == null || this.#now() < Number(change.firstSend) + Number(change.lifetime);
   }
 
+  /**
+   * Whether `reconcile(retryKeyed)` may resend this unknown effect with the same key. Its key
+   * must be one the lost send used: a row with no recorded request (ADR 0004 §7: reserved by
+   * a restored run, or marked by markRestored before it was sent) may not have been.
+   */
+  canRetryKeyed(id: string, key: string) {
+    // A business run's effect is the run itself; reconcile handles it apart.
+    if (this.#businessEnabled && id === key && this.isBusinessRun(id))
+      return this.get(id)?.state === 'review' && !this.canceled(id);
+    const op = this.#prepare(
+      "SELECT mode,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
+    ).get(id, key);
+    if (!op || op.mode !== 'keyed' || op.fingerprint === '' || this.canceled(id)) return false;
+    if (!this.withinKeyedRetryWindow(id, Number(op.item))) return false;
+    if (op.operationKey == null) return true;
+    const shared = this.#prepare('SELECT state,mode,fingerprint FROM operation_effects WHERE key=?').get(
+      String(op.operationKey),
+    );
+    return shared?.state === 'unknown' && shared.mode === 'keyed' && shared.fingerprint === op.fingerprint;
+  }
+
   reconcile(id: string, key: string, decision: Reconciliation, result: JsonObject) {
     if (!['applied', 'notApplied', 'retryKeyed'].includes(decision))
       throw new Error('Invalid reconciliation');
@@ -1675,12 +1696,7 @@ export class ExecutionLedger {
         "SELECT mode,nodeId,visit,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
       ).get(id, key);
       if (!op) return false;
-      // A row with no recorded request (ADR 0004 §7: reserved by a restored run, or marked by
-      // markRestored before it was sent) has a key the lost send may not have used.
-      if (decision === 'retryKeyed' &&
-          (op.mode !== 'keyed' || op.fingerprint === '' || this.canceled(id) ||
-            !this.withinKeyedRetryWindow(id, Number(op.item))))
-        return false;
+      if (decision === 'retryKeyed' && !this.canRetryKeyed(id, key)) return false;
       if (op.operationKey != null && !this.#reconcileOperationEffect(id, key, op, decision, json)) return false;
       if (decision === 'notApplied')
         this.#prepare('UPDATE syncWork SET firstSend=NULL WHERE child=? AND item=?').run(id, Number(op.item));

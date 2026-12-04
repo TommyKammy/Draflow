@@ -448,6 +448,10 @@ export class NodeHost {
   withinKeyedRetryWindow(runId: string, item: number) {
     return this.#ledger.withinKeyedRetryWindow(runId, item);
   }
+  /** Whether a keyed retry of this unknown effect is allowed (see `reconcile`). */
+  canRetryKeyed(runId: string, key: string) {
+    return this.#ledger.canRetryKeyed(runId, key);
+  }
   redrive(runId: string, failureId: string) {
     this.#ready();
     const point = this.#ledger.recoveryInfo(runId).find((p) => p.failure === failureId);
