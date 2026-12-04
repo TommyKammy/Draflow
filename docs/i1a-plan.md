@@ -186,7 +186,7 @@ Event(dueChange.requested)
 | I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | Prood でキットの追加 case が `skipped` なしで通る |
 | I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 既存の Prood 業務試験が同じ結果。参照 workflow が Prood の上で起動から適用まで進む |
 | I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 同じ試験が Prood で `skipped` なしで通る。H-A の両方担当の項目と P-01 を閉じる |
-| U-01 | Prood：申請・回答の HTTP API と画面（D-I6） | Prood | I1a-01a | 申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
+| U-01 | Prood：申請・回答の HTTP API と画面（D-I6）。仕様は [i1a-u01.md](i1a-u01.md) | Prood | I1a-01a | 申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
 | I1a-05 | キットの配布を .tgz + `pnpm.overrides` に移す（[第6節](#キットの受け渡し)） | Draflow、Prood | I1a の完了 | 契約の型がほかのパッケージに依存しない。Prood がローカルパッチ0件で取り込める |
 
 ### 完了の定義
