@@ -252,7 +252,7 @@ test(
     const host = new NodeHost(':memory:', { organization, registry, shared, approvals: port });
     t.after(() => host.close());
     const { rows } = await client.query(`SELECT version FROM ${schema}.ledger_version`);
-    assert.equal(rows[0].version, 8);
+    assert.equal(rows[0].version, 9);
     host.activate('approval', host.publish(flow));
     const id = start(host, request());
     await until(() => host.receipt(id).state === 'waiting');

@@ -1,4 +1,5 @@
 import { isPlainObject, type Workflow, type WorkflowNode } from '@draflow/core';
+import { hasOperationKey } from './operation-effects.js';
 
 export interface CompensationSpec {
   workflowId: string;
@@ -33,6 +34,8 @@ export function compensationSpec(node: WorkflowNode): CompensationSpec | undefin
 export function validateCompensations(root: Workflow, publication: (id: string, rev: number) => Workflow) {
   const configured = root.nodes.filter((n) => !n.disabled && compensationSpec(n));
   if (!configured.length) return;
+  // A later run reuses an operation-scoped result, so compensating it would undo another run's send.
+  if (configured.some(hasOperationKey)) throw new Error('An operation-scoped recorded send cannot have compensation');
   // The initial contract covers a single, ordered chain on the primary output.
   const chain = new Set<string>();
   let current = root.nodes.find((n) => !root.connections.some((c) => c.to.node === n.id));

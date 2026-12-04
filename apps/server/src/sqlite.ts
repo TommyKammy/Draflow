@@ -18,6 +18,7 @@ import {
   type SettledHostCommandOutcome,
 } from '@draflow/host-command';
 import { HOST_COMMAND_BATCH, hostCommandFingerprint, hostCommandId, hostCommandSchema } from './host-command.js';
+import { operationEffectKey, operationEffectSchema } from './operation-effects.js';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
 import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
@@ -86,7 +87,10 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
  * binary is refused.
  */
-export const LEDGER_VERSION = 8;
+export const LEDGER_VERSION = 9;
+
+/** Run states that have not ended: a run in one may still send its effects. */
+const unfinishedRunStates = ['queued', 'running', 'waiting', 'review', 'interrupted'];
 
 function encodeCheckpoint(state: Checkpoint) {
   const json = JSON.stringify(state);
@@ -141,6 +145,10 @@ export class ExecutionLedger {
         this.#db.exec(`
         ${ledgerTables}
         ${sqliteTriggers}`);
+        // Version 9 (ADR 0004 §3): a run's effect row may point at an operation-scoped effect.
+        if (!this.#prepare("SELECT 1 FROM pragma_table_info('effects') WHERE name='operationKey'").get())
+          this.#db.exec('ALTER TABLE effects ADD COLUMN operationKey TEXT');
+        this.#db.exec(operationEffectSchema);
         if (organization) {
           this.#db.exec(
             businessSchema + businessAttemptsSchema + operatorSchema + sqliteReviewClock + seedReviewClock,
@@ -1352,13 +1360,29 @@ export class ExecutionLedger {
     };
   }
 
-  beginJournal(state: Checkpoint, mode: 'keyed' | 'manual', spec?: CompensationSpec): JournalItem {
+  /**
+   * Reserves the recorded items of the node at the top of `state` and returns the
+   * function that sends each one. `operationScoped` says whether the node sets an
+   * operation key (ADR 0004 §3); when given, an item's scope must match it, so a key
+   * that evaluates empty fails instead of falling back to a run-scoped send. `binding`
+   * names the node's authentication and credential binding, which the request does not
+   * carry: an operation-scoped effect is shared only by requests to the same account.
+   */
+  beginJournal(
+    state: Checkpoint,
+    mode: 'keyed' | 'manual',
+    spec?: CompensationSpec,
+    operationScoped?: boolean,
+    binding = '',
+  ): JournalItem {
     const json = encodeCheckpoint(state);
     const { runId } = state;
     const { nodeId, runIndex, input } = state.stack[0]!;
     this.#transaction(() => {
       this.#prepare("INSERT OR REPLACE INTO continuations VALUES(?,?, '', 'effect',0,NULL)").run(runId, json);
-      const reserve = this.#prepare("INSERT OR IGNORE INTO effects VALUES(?,?,?,?,?,'',?,'unsent',NULL)");
+      const reserve = this.#prepare(
+        "INSERT OR IGNORE INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,?,?,?,?,'',?,'unsent')",
+      );
       const count = input.main?.[0]?.length ?? 0;
       for (let index = 0; index < count; index++) {
         reserve.run(runId, nodeId, runIndex, index, randomUUID(), mode);
@@ -1381,71 +1405,176 @@ export class ExecutionLedger {
         }
       }
     });
-    return async (index, request, send) => {
+    return async (index, request, send, scope) => {
       const operation = this.#prepare(
         'SELECT * FROM effects WHERE runId=? AND nodeId=? AND visit=? AND item=?',
       ).get(runId, nodeId, runIndex, index);
       if (!operation) throw new Error('Unknown recorded item');
+      if (operationScoped === true && !scope) throw new Error('Operation key must be a string of 1 to 256 characters');
+      if (operationScoped === false && scope) throw new Error('Unexpected operation key');
+      if (scope) {
+        // An unbound ledger may later be bound to an organization, which would change every key.
+        if (this.#organization === undefined)
+          throw new Error('Operation-scoped recorded sends require an organization');
+        // An import's receiver key lifetime belongs to its own scope, so a shared effect could
+        // be retried after another import's key expired.
+        if (this.#prepare('SELECT 1 FROM syncWork WHERE child=?').get(runId))
+          throw new Error('An incremental import cannot use an operation-scoped recorded send');
+      }
+      const fingerprint = createHash('sha256')
+        .update(scope ? JSON.stringify([request, binding]) : request)
+        .digest('hex');
+      const operationKey =
+        scope &&
+        operationEffectKey(this.#organization!, this.get(runId)!.workflowId, scope.operationKey, scope.step ?? nodeId);
+      if ((operation.operationKey ?? undefined) !== undefined && operation.operationKey !== operationKey)
+        throw new Error('The recorded item is for another operation');
       if (operation.state === 'success') return JSON.parse(String(operation.result)) as JsonObject;
-      const fingerprint = createHash('sha256').update(request).digest('hex');
+      const viewKey = String(operation.key);
+      if (operationKey !== undefined) {
+        const claimed = this.#claimOperationEffect(operationKey, viewKey, fingerprint, mode, runId, nodeId, runIndex, index);
+        if ('result' in claimed) return claimed.result;
+        const mark = (state: 'unsent' | 'unknown') =>
+          this.#transaction(() => {
+            this.#prepare('UPDATE operation_effects SET state=? WHERE key=? AND runId=?').run(state, operationKey, runId);
+            this.#prepare('UPDATE effects SET state=? WHERE key=?').run(state, viewKey);
+          });
+        const result = await this.#sendRecorded(runId, nodeId, index, claimed.from, mark, () => send(operationKey));
+        const json = JSON.stringify(result);
+        this.#transaction(() => {
+          this.#prepare(
+            "UPDATE operation_effects SET state='success',result=?,retryRun=NULL WHERE key=? AND state='unknown'",
+          ).run(json, operationKey);
+          this.#prepare("UPDATE effects SET state='success',result=? WHERE key=? AND state='unknown'").run(json, viewKey);
+        });
+        return result;
+      }
       if (operation.state === 'unknown' && (operation.fingerprint !== fingerprint || mode === 'manual'))
         throw new Error('External result requires reconciliation');
-      const key = String(operation.key);
-      this.#prepare("UPDATE effects SET state='unknown', fingerprint=? WHERE key=?").run(fingerprint, key);
-      const change = this.#prepare('SELECT firstSend,lifetime FROM syncWork WHERE child=? AND item=?').get(
+      this.#prepare("UPDATE effects SET state='unknown', fingerprint=? WHERE key=?").run(fingerprint, viewKey);
+      const result = await this.#sendRecorded(
         runId,
+        nodeId,
         index,
+        operation.state === 'unsent' ? 'unsent' : 'unknown',
+        (state) => this.#prepare('UPDATE effects SET state=? WHERE key=?').run(state, viewKey),
+        () => send(viewKey),
       );
-      let result: JsonObject;
-      try {
-        let deferred = false;
-        let dispatched = false;
-        result = await recordedTransport.run(
-          {
-            defer: () => {
-              // A previous uncertain attempt must remain available for reconciliation.
-              if (operation.state !== 'unsent' || deferred || dispatched) return;
-              this.#prepare("UPDATE effects SET state='unsent' WHERE key=?").run(key);
-              deferred = true;
-            },
-            dispatch: () => {
-              const recordDispatch = () => {
-                if (change) {
-                  const now = this.#now();
-                  if (change.firstSend != null && now >= Number(change.firstSend) + Number(change.lifetime))
-                    throw new Error('Receiver key expired; reconcile before retry');
-                  if (change.firstSend == null)
-                    this.#prepare('UPDATE syncWork SET firstSend=? WHERE child=? AND item=?').run(
-                      now,
-                      runId,
-                      index,
-                    );
-                }
-                if (deferred) this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(key);
-              };
-              if (deferred && change) this.#transaction(recordDispatch);
-              else recordDispatch();
-              dispatched = true;
-            },
-          },
-          () => send(key),
-        );
-      } catch (error) {
-        // An earlier attempt may have reached the receiver even if this attempt never left the host.
-        if (
-          operation.state === 'unsent' &&
-          error instanceof UnsentCredentialError &&
-          this.#canRetryUnsent(runId, nodeId)
-        )
-          this.#prepare("UPDATE effects SET state='unsent' WHERE key=?").run(key);
-        throw error;
-      }
       this.#prepare("UPDATE effects SET state='success',result=? WHERE key=? AND state='unknown'").run(
         JSON.stringify(result),
-        key,
+        viewKey,
       );
       return result;
     };
+  }
+
+  /**
+   * Decides what a run does with an operation-scoped effect (ADR 0004 §3) and, when it
+   * may send, makes the run its owner and marks it `unknown`, all in one transaction.
+   * Conditional updates keep two workers from both taking the same effect.
+   */
+  #claimOperationEffect(
+    key: string,
+    viewKey: string,
+    fingerprint: string,
+    mode: 'keyed' | 'manual',
+    runId: string,
+    nodeId: string,
+    visit: number,
+    item: number,
+  ): { result: JsonObject } | { from: 'unsent' | 'unknown' } {
+    const outcome = this.#transaction(() => {
+      this.#prepare('UPDATE effects SET operationKey=?,fingerprint=? WHERE key=?').run(key, fingerprint, viewKey);
+      this.#prepare(
+        `INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item)
+        VALUES(?,?,?,'unsent',?,?,?,?) ON CONFLICT(key) DO NOTHING`,
+      ).run(key, fingerprint, mode, runId, nodeId, visit, item);
+      const row = this.#prepare('SELECT * FROM operation_effects WHERE key=?').get(key)!;
+      if (row.state === 'success') {
+        if (row.fingerprint !== fingerprint) return { error: 'idempotency_conflict' as const };
+        this.#prepare("UPDATE effects SET state='success',result=? WHERE key=?").run(String(row.result), viewKey);
+        return { result: JSON.parse(String(row.result)) as JsonObject };
+      }
+      const take = (from: 'unsent' | 'unknown', condition: string, ...values: (string | number)[]) => {
+        const taken = this.#prepare(
+          `UPDATE operation_effects SET state='unknown',fingerprint=?,mode=?,runId=?,nodeId=?,visit=?,item=?,retryRun=NULL
+          WHERE key=? AND ${condition}`,
+        ).run(fingerprint, mode, runId, nodeId, visit, item, key, ...values).changes;
+        if (!taken) return { error: 'effect_in_progress' as const };
+        this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(viewKey);
+        return { from };
+      };
+      if (row.state === 'unknown') {
+        // A reconcile(retryKeyed) allows the run it resumed one more send with the same key.
+        if (row.retryRun === runId && mode === 'keyed' && row.mode === 'keyed' && row.fingerprint === fingerprint)
+          return take('unknown', "state='unknown' AND retryRun=?", runId);
+        this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(viewKey);
+        return { error: 'review' as const };
+      }
+      // Unsent: this run's own reservation, or one left by a run that has ended.
+      if (row.runId !== runId) {
+        const owner = this.#prepare('SELECT state FROM runs WHERE runId=?').get(String(row.runId));
+        if (owner && unfinishedRunStates.includes(String(owner.state))) return { error: 'effect_in_progress' as const };
+      }
+      return take('unsent', "state='unsent' AND runId=?", String(row.runId));
+    });
+    if ('error' in outcome) {
+      if (outcome.error === 'review') throw new Error('External result requires reconciliation');
+      if (outcome.error === 'idempotency_conflict')
+        throw new Error('idempotency_conflict: this operation step already succeeded with a different request');
+      throw new Error('effect_in_progress: another run is sending this operation step');
+    }
+    return outcome;
+  }
+
+  /**
+   * Sends one recorded effect through the recorded transport. `mark` moves the effect
+   * between `unsent` (the request has not left the host) and `unknown` (it may have).
+   */
+  async #sendRecorded(
+    runId: string,
+    nodeId: string,
+    index: number,
+    from: 'unsent' | 'unknown',
+    mark: (state: 'unsent' | 'unknown') => void,
+    send: () => Promise<JsonObject>,
+  ): Promise<JsonObject> {
+    const change = this.#prepare('SELECT firstSend,lifetime FROM syncWork WHERE child=? AND item=?').get(runId, index);
+    try {
+      let deferred = false;
+      let dispatched = false;
+      return await recordedTransport.run(
+        {
+          defer: () => {
+            // A previous uncertain attempt must remain available for reconciliation.
+            if (from !== 'unsent' || deferred || dispatched) return;
+            mark('unsent');
+            deferred = true;
+          },
+          dispatch: () => {
+            const recordDispatch = () => {
+              if (change) {
+                const now = this.#now();
+                if (change.firstSend != null && now >= Number(change.firstSend) + Number(change.lifetime))
+                  throw new Error('Receiver key expired; reconcile before retry');
+                if (change.firstSend == null)
+                  this.#prepare('UPDATE syncWork SET firstSend=? WHERE child=? AND item=?').run(now, runId, index);
+              }
+              if (deferred) mark('unknown');
+            };
+            if (deferred && change) this.#transaction(recordDispatch);
+            else recordDispatch();
+            dispatched = true;
+          },
+        },
+        send,
+      );
+    } catch (error) {
+      // An earlier attempt may have reached the receiver even if this attempt never left the host.
+      if (from === 'unsent' && error instanceof UnsentCredentialError && this.#canRetryUnsent(runId, nodeId))
+        mark('unsent');
+      throw error;
+    }
   }
 
   endJournal(id: string) {
@@ -1497,16 +1626,17 @@ export class ExecutionLedger {
         return true;
       }
       const op = this.#prepare(
-        "SELECT mode,item FROM effects WHERE runId=? AND key=? AND state='unknown'",
+        "SELECT mode,nodeId,visit,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
       ).get(id, key);
       if (!op) return false;
       if (decision === 'retryKeyed' &&
           (op.mode !== 'keyed' || this.canceled(id) || !this.withinKeyedRetryWindow(id, Number(op.item))))
         return false;
+      if (op.operationKey != null && !this.#reconcileOperationEffect(id, key, op, decision, json)) return false;
       if (decision === 'notApplied')
         this.#prepare('UPDATE syncWork SET firstSend=NULL WHERE child=? AND item=?').run(id, Number(op.item));
       // A keyed retry keeps the unknown state, original fingerprint and key.
-      if (decision !== 'retryKeyed') {
+      if (decision !== 'retryKeyed' && op.operationKey == null) {
         this.#prepare('UPDATE effects SET state=?,result=? WHERE key=?').run(
           decision === 'applied' ? 'success' : 'unsent',
           decision === 'applied' ? json : null,
@@ -1521,6 +1651,60 @@ export class ExecutionLedger {
       this.#prepare("UPDATE runs SET state='queued' WHERE runId=?").run(id);
       return true;
     });
+  }
+
+  /**
+   * Applies an operator's decision to the operation-scoped effect a run's row points at
+   * (ADR 0004 §3), and moves the run's own row to match. Other runs reviewing the same
+   * effect keep their rows: when they resume, they read the effect's new state.
+   */
+  #reconcileOperationEffect(
+    id: string,
+    viewKey: string,
+    view: Record<string, unknown>,
+    decision: Reconciliation,
+    json: string,
+  ): boolean {
+    const key = String(view.operationKey);
+    const shared = this.#prepare('SELECT state,mode,result,fingerprint,runId FROM operation_effects WHERE key=?').get(key);
+    if (!shared) return false;
+    // A decision that lets this run send must not overtake an owner whose request may still
+    // be in flight: a running owner is fenced until it ends or reaches review itself.
+    if (
+      shared.state === 'unknown' &&
+      decision !== 'applied' &&
+      shared.runId !== id &&
+      this.get(String(shared.runId))?.state === 'running'
+    )
+      return false;
+    if (shared.fingerprint !== view.fingerprint) {
+      // This run asked for a different request (or account) than the one the effect holds, so
+      // no decision about it settles the effect. Once the effect is settled, the run resumes
+      // and meets it again: a success is reported as idempotency_conflict.
+      if (shared.state === 'unknown' || decision === 'retryKeyed') return false;
+      this.#prepare("UPDATE effects SET state='unsent',result=NULL WHERE key=?").run(viewKey);
+      return true;
+    }
+    if (decision === 'retryKeyed') {
+      // Only an effect still unknown can be resent; a settled one is reconciled as applied.
+      if (shared.state !== 'unknown' || shared.mode !== 'keyed') return false;
+      this.#prepare('UPDATE operation_effects SET retryRun=? WHERE key=?').run(id, key);
+      return true;
+    }
+    if (decision === 'applied') {
+      if (shared.state !== 'success')
+        this.#prepare("UPDATE operation_effects SET state='success',result=?,retryRun=NULL WHERE key=?").run(json, key);
+      const result = shared.state === 'success' ? String(shared.result) : json;
+      this.#prepare("UPDATE effects SET state='success',result=? WHERE key=?").run(result, viewKey);
+      return true;
+    }
+    // Not applied: the run that reconciled it owns the reservation and sends it when it resumes.
+    if (shared.state === 'unknown')
+      this.#prepare(
+        "UPDATE operation_effects SET state='unsent',runId=?,nodeId=?,visit=?,item=?,retryRun=NULL WHERE key=?",
+      ).run(id, String(view.nodeId), Number(view.visit), Number(view.item), key);
+    this.#prepare("UPDATE effects SET state='unsent',result=NULL WHERE key=?").run(viewKey);
+    return true;
   }
 
   waitInfo(id: string) {

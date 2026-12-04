@@ -77,8 +77,19 @@ export interface WaitResult {
   data: JsonObject;
 }
 
+/**
+ * Keys a recorded effect by a business operation instead of by the run (ADR 0004 §3):
+ * every run that reaches the same step of the same operation shares one effect.
+ */
+export interface JournalScope {
+  /** Read from the item, such as an operation ID. 1 to 256 characters. */
+  operationKey: string;
+  /** Names the effect within the workflow. Omitted: the node ID. */
+  step?: string;
+}
+
 export type JournalItem = (index: number, fingerprint: string,
-  send: (key: string) => Promise<JsonObject>) => Promise<JsonObject>;
+  send: (key: string) => Promise<JsonObject>, scope?: JournalScope) => Promise<JsonObject>;
 
 export interface NodeType {
   /**

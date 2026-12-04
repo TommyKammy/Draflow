@@ -421,6 +421,27 @@ test('a delayed credential lookup cannot send a retry beyond the receiver key li
   assert.equal(await outcome(h, id), 'success');
 });
 
+test('an incremental import cannot use an operation-scoped send, whose retry window would span scopes', async (t) => {
+  const writes = [];
+  const { h } = fixture(
+    t,
+    async (_url, init) => {
+      if (init.method === 'POST') {
+        writes.push(JSON.parse(init.body));
+        return Response.json({});
+      }
+      return Response.json({ items: [change(1)], nextCursor: null, syncToken: 'done' });
+    },
+    (child) => {
+      child.nodes.find((n) => n.id === 'register').parameters.operationKey = '={{ $json.id }}';
+    },
+    // A shared ledger is already bound to the fixture's organization.
+    process.env.DRAFLOW_TEST_SHARED ? {} : { organization: randomUUID() },
+  );
+  assert.equal(await outcome(h, start(h, 'operation-key')), 'error');
+  assert.deepEqual(writes, []);
+});
+
 test('incremental maxItems counts every source row across duplicate-only pages', async (t) => {
   let reads = 0,
     writes = 0;

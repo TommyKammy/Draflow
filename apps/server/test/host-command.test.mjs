@@ -14,6 +14,7 @@ import { NodeRegistry } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
 import { hostCommandNode } from '@draflow/host-command';
 import { NodeHost } from '../dist/host.js';
+import { LEDGER_VERSION } from '../dist/sqlite.js';
 import { until } from './fixture.mjs';
 
 const trigger = {
@@ -402,14 +403,14 @@ test('a SQLite ledger records its version and a newer one is refused', { skip: !
   const host = open(commandHost().port);
   await host.close();
   const db = new DatabaseSync(path);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
-  db.exec('PRAGMA user_version=9');
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, LEDGER_VERSION);
+  db.exec(`PRAGMA user_version=${LEDGER_VERSION + 1}`);
   db.close();
-  assert.throws(() => open(commandHost().port), /Unsupported SQLite ledger version 9/);
+  assert.throws(() => open(commandHost().port), new RegExp(`Unsupported SQLite ledger version ${LEDGER_VERSION + 1}`));
 });
 
 test(
-  'a version 7 shared ledger upgrades to version 8 with the command table, and a newer one is refused',
+  'a version 7 shared ledger upgrades to the current version with the command table, and a newer one is refused',
   { skip: !process.env.DRAFLOW_TEST_POSTGRES },
   async (t) => {
     const { default: pg } = await import('pg');
@@ -422,19 +423,20 @@ test(
     const client = new pg.Client({ connectionString: process.env.DRAFLOW_TEST_POSTGRES });
     await client.connect();
     t.after(() => client.end());
-    await client.query(`DROP TABLE ${schema}.host_commands; UPDATE ${schema}.ledger_version SET version=7`);
+    await client.query(`DROP TABLE ${schema}.host_commands; DROP TABLE ${schema}.operation_effects;
+      ALTER TABLE ${schema}.effects DROP COLUMN "operationKey"; UPDATE ${schema}.ledger_version SET version=7`);
 
     const remote = commandHost();
     const host = new NodeHost(':memory:', { organization, registry, shared, commands: remote.port, scheduleClock: fastClock() });
     const { rows } = await client.query(`SELECT version FROM ${schema}.ledger_version`);
-    assert.equal(rows[0].version, 8);
+    assert.equal(rows[0].version, LEDGER_VERSION);
     host.activate('command', host.publish(flow()));
     const id = start(host, { operationId: 'op-' + randomUUID(), reason: 'rejected' });
     await until(() => finished(host, id));
     assert.deepEqual(await ran(host, id), ['succeeded']);
     await host.close();
 
-    await client.query(`UPDATE ${schema}.ledger_version SET version=9`);
+    await client.query(`UPDATE ${schema}.ledger_version SET version=${LEDGER_VERSION + 1}`);
     assert.throws(() => new NodeHost(':memory:', { organization, registry, shared }), /Unsupported shared ledger version/);
   },
 );
