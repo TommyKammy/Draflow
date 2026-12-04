@@ -187,7 +187,7 @@ Event(dueChange.requested)
 | I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 完了（Prood `90d5162`）。既存の Prood 業務試験が同じ結果。`apps/server/test/prood-worker.test.mjs` で、`prood-worker.mjs` のプロセスが Prood の `createDraflowHostAdapter` の上で、参照 workflow を申請からカレンダーの反映の記録まで進める（SQLite と PostgreSQL） |
 | I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 完了（Prood `90d5162`）。同じ試験が Prood で、SQLite と PostgreSQL の両方で `skipped` なしで通る |
 | U-01 | Prood：申請・回答の HTTP API と画面（D-I6）。仕様は [i1a-u01.md](i1a-u01.md) | Prood | I1a-01a | 完了（Prood `90d5162`）。`prood-u01.spec.mjs` が SQLite と PostgreSQL で `skipped` なしで通る。申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
-| I1a-05 | キットの配布を .tgz + `pnpm.overrides` に移す（[第6節](#キットの受け渡し)） | Draflow、Prood | I1a の完了 | 契約の型がほかのパッケージに依存しない。Prood がローカルパッチ0件で取り込める |
+| I1a-05 | キットの配布を .tgz + `pnpm.overrides` に移す（[第6節](#キットの受け渡し)） | Draflow、Prood | I1a の完了 | 契約の型がほかのパッケージに依存しない（Draflow 側は完了：キット 0.2.0）。Prood がローカルパッチ0件で取り込める（Prood 側は未着手） |
 
 ### 完了の定義
 
@@ -234,6 +234,20 @@ I1a-04 で、次をキットの契約と case として定めた（1〜7）。Pr
 
 - **I1a の間：** 現行のソースの vendoring を続ける。Prood の `packages/vendor/draflow-host-conformance` に写し、差分を `UPSTREAM.json` に記録する（P1 と同じ）。I1a の間はキットの契約が頻繁に変わるので、配布の形を変えるより安い。
 - **I1a の後（I1a-05）：** キットの契約の型を、ほかのパッケージに依存しない形にする。今 Prood が複製している `@draflow/human-task` の型（`src/human-task-approval.ts`）を不要にする。そのうえで、Prood が TimelineKit・Nobita で採っている「ローカルパッチ0件の .tgz + `pnpm.overrides`」の方式に移す。
+
+**I1a-05 の Draflow 側（キット 0.2.0）：**
+
+- 承認の契約の型（`ApprovalWaitRequest`・`ApprovalCreateRequest`・`ApprovalResult`・`ApprovalDecision`・`ApprovalPort`）を、キットの `src/approval.ts` に置いた。キットの入口から export する。`@draflow/human-task` への依存はなくなり、キットは実行時の依存を持たない。
+- 型が離れないよう、`packages/host-conformance/test/types.test.ts` で照合する。承認の型は `@draflow/human-task` と双方向に代入できること。コマンドの型は、`@draflow/host-command` の port がキットの port として使えることと、項目名と結果の `status` が同じことを確かめる（キットの値の型は `unknown` で、Draflow の JSON 型より緩い。これは I1a-04 からの形である）。どちらかを変えると `pnpm typecheck` が失敗する。
+- `pnpm package:check` がキットを単独で pack する。実行時の依存がないこと、空のプロジェクトにキットだけが入ること、Node の型なしで型検査が通ること、入れた tarball から全 case がテスト用ホストに合格することを確かめる。`pnpm package:check --out <dir>` で tarball を残し、sha256 を表示する。
+- キットは引き続き npm に公開しない（`private: true`）。`private` は公開を止めるだけで、pack はできる。
+
+**I1a-05 の Prood 側（未着手）：**
+
+1. `packages/vendor/draflow-host-conformance`（ソースの写し）を消す。
+2. Draflow が渡す `draflow-host-conformance-0.2.0.tgz` を `packages/vendor/` に置き、TimelineKit と同じ形の `draflow-host-conformance-UPSTREAM.json`（コミット、PR、sha256、pack に使った Node と pnpm、`localPatches: []`）を足す。
+3. ルートの `package.json` の `@draflow/host-conformance` を `file:./packages/vendor/draflow-host-conformance-0.2.0.tgz` にし、`pnpm.overrides` にも同じ指定を足す。
+4. Prood のキットの試験を SQLite と PostgreSQL で流し、コミット SHA を連絡する。Draflow は CI の固定コミットを上げ、I1a の試験と U-01 が `skipped` なしで通ることを確かめて I1a-05 を閉じる。
 
 ## 7. 受入の対応
 

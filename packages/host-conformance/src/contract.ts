@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ApprovalPort, ApprovalResult } from '@draflow/human-task';
+import type { ApprovalDecision, ApprovalPort, ApprovalResult } from './approval.js';
 
 /**
  * What a host exposes to the conformance kit. A host implements it over its own

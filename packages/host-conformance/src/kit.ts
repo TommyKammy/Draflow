@@ -1,4 +1,4 @@
-import type { ApprovalCreateRequest } from '@draflow/human-task';
+import type { ApprovalCreateRequest } from './approval.js';
 import type { ConformanceHost, PolicyRef, Scene } from './contract.js';
 
 /** The contracts the kit checks. */

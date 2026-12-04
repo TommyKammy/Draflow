@@ -1,4 +1,4 @@
-import type { ApprovalCreateRequest, ApprovalDecision, ApprovalPort, ApprovalResult } from '@draflow/human-task';
+import type { ApprovalCreateRequest, ApprovalDecision, ApprovalPort, ApprovalResult } from './approval.js';
 import type {
   AnswerInput,
   AnswerOutcome,
