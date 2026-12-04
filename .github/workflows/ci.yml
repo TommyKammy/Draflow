@@ -117,7 +117,7 @@ jobs:
 
   prood-integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18-alpine
@@ -131,7 +131,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: TommyKammy/Prood
-          ref: af79a3276e5c07e983504fef077d63120d41cd09
+          ref: 90d51621af32d0c374c10c9b335de7aafa202e04
           path: .prood
           persist-credentials: false
       - uses: pnpm/action-setup@v4
@@ -150,6 +150,9 @@ jobs:
           PROOD_CHECKOUT: ${{ github.workspace }}/.prood
         run: |
           node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs
-          DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs
+          DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs
+          # I1a with both Draflow's ledger and Prood on PostgreSQL (P-01).
+          PROOD_TEST_DB=postgres DATABASE_URL=postgres://postgres:local-ci-only@localhost:5432/postgres DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs
           pnpm exec playwright install --with-deps chromium
           pnpm exec playwright test prood-rule.spec.mjs prood-studio.spec.mjs prood-u01.spec.mjs
+          PROOD_TEST_DB=postgres DATABASE_URL=postgres://postgres:local-ci-only@localhost:5432/postgres pnpm exec playwright test prood-u01.spec.mjs
