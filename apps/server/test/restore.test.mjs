@@ -564,6 +564,12 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   assert.equal(ledger.claim().receipt.runId, h);
   assert.deepEqual(await journal(h, 'manual', true)(0, 'request', async (k) => (keys.push(k), { from: 'h' }), { operationKey: 'op-6' }), { from: 'h' });
   assert.deepEqual(keys, [key('op-5'), key('op-6')]);
+
+  // Run i's reservation is not in progress after notApplied: a later run takes it over.
+  const j = accept();
+  assert.equal(ledger.claim().receipt.runId, j);
+  assert.deepEqual(await journal(j, 'manual', true)(0, 'request', async (k) => (keys.push(k), { from: 'j' }), { operationKey: 'op-8' }), { from: 'j' });
+  assert.deepEqual(keys, [key('op-5'), key('op-6'), key('op-8')]);
 });
 
 test('a restored manual send does not take an unsent reservation from an owner that has not ended', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {

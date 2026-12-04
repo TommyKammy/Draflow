@@ -182,7 +182,7 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
     - `unknown` で、`retryRun` がこの run、配信が `keyed`、`fingerprint` が同じなら、`review` にせずに同じキーで送る。成功すれば `success` にし、`retryRun` を消す。結果がまた不明なら、`retryRun` を消して、この run を `review` に戻す。
     - それ以外の `unknown`（ほかの run、許可のない再実行）は、今までどおり `review` にする。自動の再送はしない。
   - **`unsent` で、持ち主がこの run。** 同じキーで送る。ワーカーが予約の後・送信の前に止まって同じ run が checkpoint から再開した場合や、`reconcile(notApplied)` で `unsent` に戻って持ち主の run が再び実行された場合である。run の実行は、既存の claim（lease）で1つのワーカーに限られる。
-  - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
+  - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消、回復で終わった `interrupted`）。** 持ち主をこの run に移し、同じキーで送る。
   - **`unsent` で、持ち主が別の run で、その run がまだ終わっていない。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
 - **`reconcile` の規則。** `reconcile` は run ごとの行を指定し、その行が指す `operation_effects` の行に次のことを行う。同じ副作用で `review` にある別の run の行は変えない。その run は再開したときに、行の新しい状態を読む。
   - `applied`：まだ `success` でなければ、与えた結果で `success` にする。既に `success` なら、保存した結果をこの run の出力にする。

@@ -90,7 +90,7 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
 export const LEDGER_VERSION = 10;
 
 /** Run states that have not ended: a run in one may still send its effects. */
-const unfinishedRunStates = ['queued', 'running', 'waiting', 'review', 'interrupted'];
+const unfinishedRunStates = ['queued', 'running', 'waiting', 'review'];
 /** Run states a run ends in: `interrupted` is how recovery ends a run it cannot resume. */
 const endedRunStates = ['finished', 'interrupted'];
 
