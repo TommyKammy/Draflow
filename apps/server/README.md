@@ -537,7 +537,9 @@ When Prood's application exports `createDraflowHostAdapter(deps, workspaceId)` (
 section 6, row 8), the same process also runs host workflows with `WorkflowWorker` on Prood's
 adapters, in the same ledger and lane as the business runs. `DRAFLOW_WORKFLOW_ID` (default
 `due-change`) and `DRAFLOW_TRIGGER_NODE_ID` (default `request`) name the published, active
-workflow a requested operation starts. Without that export the worker runs business runs only.
+workflow a requested operation starts. When the adapter also has `resolveRule`, the worker
+registers the Rule Evaluate node with it, loading `@draflow/rule-node` from the workspace
+(the one server file allowed to). Without that export the worker runs business runs only.
 
 For PostgreSQL, set `DATABASE_URL` for Prood and `DRAFLOW_POSTGRES_URL` for Draflow (the final path argument may be `:memory:` in shared mode). Run one logical binding per Prood workspace. The bridge claims only business proposals. Normal workers without a Prood callback leave proposals queued for a capable worker. Use separate SQLite files for the bridge and ordinary workers, or share the PostgreSQL ledger. Supervise this process as other Node workers. SQLite mode needs one Draflow writer per file. PostgreSQL supports replicas. Upgrade all Draflow processes per organization for schema v5 before enabling live rules. Offline cutover migrates permanent receipts, attempt counts and immutable publication bindings.
 

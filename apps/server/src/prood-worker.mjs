@@ -42,10 +42,15 @@ try {
     execute: (...args) => work.executeAutomation(...args),
   };
   if (typeof createDraflowHostAdapter === 'function') {
+    const { resolveRule, ...adapter } = createDraflowHostAdapter(deps, organization);
+    // Rule Evaluate, for workflows that route by a host's published rule. The server declares
+    // no dependency on it (rule-node boundary); this entry point alone may load it.
+    const nodes = resolveRule ? [(await import('@draflow/rule-node')).createRuleEvaluateNode({ resolve: resolveRule })] : [];
     worker = new WorkflowWorker({
       ledgerPath,
       organization,
-      adapter: createDraflowHostAdapter(deps, organization),
+      adapter,
+      nodes,
       start: {
         workflowId: process.env.DRAFLOW_WORKFLOW_ID ?? 'due-change',
         triggerNodeId: process.env.DRAFLOW_TRIGGER_NODE_ID ?? 'request',
