@@ -694,8 +694,15 @@ export class NodeHost {
     this.#updateRegistration((prepare) => this.#ledger.deactivate(id, prepare));
   }
 
-  accept(id: string, trigger: string, event: Omit<TriggerEvent, 'runId'>): string {
+  /**
+   * Queues a run for an active workflow's trigger. A run with the same event key is
+   * returned instead while it is unfinished and for `dedupMs` after; with `keepKey`, for
+   * as long as the ledger keeps the run. Use it for a host's queue, which redelivers an
+   * event it never saw confirmed however late that is.
+   */
+  accept(id: string, trigger: string, event: Omit<TriggerEvent, 'runId'>, options: { keepKey?: boolean } = {}): string {
     this.#ready();
+    if (options.keepKey && event.key === undefined) throw new Error('Keeping a key requires an event key');
     if (event.key !== undefined && typeof event.key !== 'string')
       throw new Error('Expected a string event key');
     if (event.mode !== undefined && event.mode !== 'trigger' && event.mode !== 'webhook') {
@@ -706,7 +713,8 @@ export class NodeHost {
       if (!isPlainObject(item) || !isPlainObject(item.json))
         throw new Error('Expected an item with a JSON object');
     }
-    const runId = this.#ledger.accept(id, trigger, event, this.#capacity, this.#ttl, (revision) => {
+    const ttl = options.keepKey ? 'forever' : this.#ttl;
+    const runId = this.#ledger.accept(id, trigger, event, this.#capacity, ttl, (revision) => {
       const { workflow } = this.#ledger.publication(id, revision);
       const node = workflow.nodes.find((node) => node.id === trigger);
       if (

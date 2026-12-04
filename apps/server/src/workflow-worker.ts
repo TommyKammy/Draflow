@@ -192,11 +192,14 @@ export class WorkflowWorker {
       if (!parsed.ok) return { status: 'invalid', reason: parsed.reason, confirmed: await confirm('invalid:' + parsed.reason) };
       let runId: string;
       try {
-        // The event ID is the key, so a redelivery finds the run it started.
-        runId = this.host.accept(this.#options.start.workflowId, this.#options.start.triggerNodeId, {
-          key: delivery.eventId,
-          items: parsed.items,
-        });
+        // The event ID is the key, kept for good: a redelivery finds the run it started
+        // however late it comes, even after that run finished.
+        runId = this.host.accept(
+          this.#options.start.workflowId,
+          this.#options.start.triggerNodeId,
+          { key: delivery.eventId, items: parsed.items },
+          { keepKey: true },
+        );
       } catch (error) {
         if (error instanceof QueueFull) return { status: 'deferred' };
         throw error;

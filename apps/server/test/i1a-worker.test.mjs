@@ -204,6 +204,45 @@ test('a delivery whose confirmation is lost comes again and finds the same run a
   assert.equal((await kit.businessEvents(tenantId)).length, 1, 'applied once');
 });
 
+test('a request redelivered after its run finished, past the dedup window, finds that run', async (t) => {
+  let lose = 0;
+  const receipts = [];
+  const context = await setup(t, {
+    // No dedup window at all: only the kept key can find the finished run.
+    host: { dedupMs: 0 },
+    adapter: (adapter) => ({
+      ...adapter,
+      delivery: {
+        claim: adapter.delivery.claim,
+        async confirm(input) {
+          receipts.push(input.receipt);
+          if (lose > 0) {
+            lose -= 1;
+            throw new Error('confirmation lost');
+          }
+          return adapter.delivery.confirm(input);
+        },
+      },
+    }),
+  });
+  const { kit, worker, scene, tenantId } = context;
+  const before = await kit.record(tenantId);
+  await kit.openOperation({ tenantId, actor: scene.requester, value: shift(before.subject, 20) });
+  lose = 1;
+  await assert.rejects(worker.deliverNext(), /confirmation lost/);
+  const runId = receipts[0].slice('run:'.length);
+  await until(() => worker.host.approvalBinding(runId)?.requestId != null);
+  await approve(context, worker.host.approvalBinding(runId).requestId);
+  // The request is still leased, so the decision comes first and the run finishes.
+  assert.equal((await worker.deliverNext()).status, 'decision');
+  await until(() => worker.host.receipt(runId).state === 'finished');
+
+  await kit.clock.advance(60_000);
+  assert.deepEqual(await worker.deliverNext(), { status: 'started', runId, confirmed: true });
+  assert.equal(await worker.deliverNext(), undefined);
+  assert.equal((await kit.businessEvents(tenantId)).length, 1, 'applied once');
+});
+
 test('deliveries that can start or resume nothing are confirmed with the reason, and never come again', async (t) => {
   const queued = [
     { eventType: 'operation.requested', payload: { operationId: '', delayDays: 1 } },

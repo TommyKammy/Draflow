@@ -1234,7 +1234,11 @@ export class ExecutionLedger {
     trigger: string,
     event: Omit<TriggerEvent, 'runId'>,
     capacity: number,
-    ttl: number | null,
+    /**
+     * How long the event key finds its run after it finishes, in milliseconds. `null` is a
+     * scheduled instant and `'forever'` a key that never expires; both are kept for good.
+     */
+    ttl: number | null | 'forever',
     validate: (revision: number) => void,
     pinnedRevision?: number,
   ): string {
@@ -1276,7 +1280,7 @@ export class ExecutionLedger {
       if (event.key !== undefined) {
         this.#prepare(
           'INSERT OR REPLACE INTO deliveries(workflowId,triggerNodeId,eventKey,source,expiresAt,runId) VALUES(?,?,?,?,?,?)',
-        ).run(id, trigger, event.key, source, ttl === null ? noExpiry : now + ttl, runId);
+        ).run(id, trigger, event.key, source, typeof ttl === 'number' ? now + ttl : noExpiry, runId);
       }
       return runId;
     });
