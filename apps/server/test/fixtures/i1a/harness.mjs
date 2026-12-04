@@ -1,0 +1,124 @@
+// What the I1a tests share: a host driver, the worker on its adapters with the reference
+// workflow, mock receivers for the notification and calendar sends, and steps of the
+// reference flow. The tests observe the host only through the conformance kit's
+// `ConformanceHost`, so the same tests run against any host with a driver (I1a plan 5).
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createTestHost } from '@draflow/host-conformance';
+import { createRuleEvaluateNode } from '@draflow/rule-node';
+import { WorkflowWorker } from '../../../dist/workflow-worker.js';
+import { until } from '../../fixture.mjs';
+import { dueChangeWorkflow, resolveRule, testHostAdapter, TRIGGER_ID, WORKFLOW_ID } from './due-change.mjs';
+
+export const NOTIFY = 'https://notify.test/events';
+export const CALENDAR = 'https://calendar.test/entries';
+
+/** The `YYYY-MM-DD` date a number of days after another. */
+export const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * A host the I1a tests run against: `create` returns its `ConformanceHost`, and `adapter`
+ * the worker's adapters for one of its tenants. `policies` picks the approval policies of
+ * the two routes from a scene.
+ */
+export const testHostDriver = {
+  name: 'test host',
+  // A prefix keeps tenants apart when the tests share one PostgreSQL ledger.
+  create: () => createTestHost({ idPrefix: randomUUID() + ':' }),
+  adapter: testHostAdapter,
+  // The test host has one single-approver policy; the routes are told apart by the node that ran.
+  policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
+};
+
+/** Receivers that keep each Idempotency-Key's answer, as keyed receivers do. */
+export function receivers() {
+  const sent = [];
+  const stored = new Map();
+  let entries = 0;
+  const fetch = async (url, init) => {
+    const key = new Headers(init.headers).get('idempotency-key');
+    sent.push({ url: String(url), key, body: JSON.parse(init.body) });
+    if (!stored.has(key)) stored.set(key, String(url) === CALENDAR ? { eventId: 'cal-' + ++entries } : { ok: true });
+    return Response.json(stored.get(key));
+  };
+  return { fetch, sent, to: (url) => sent.filter((entry) => entry.url === url) };
+}
+
+/**
+ * A fresh host tenant and a worker on its adapters, with the reference workflow active.
+ * `adapter` may wrap the host's adapters, and `host` adds NodeHost options.
+ */
+export async function setup(t, { driver = testHostDriver, adapter: wrap = (adapter) => adapter, business, host = {} } = {}) {
+  const kit = driver.create();
+  const scene = await kit.setup();
+  const remote = receivers();
+  const dir = mkdtempSync(join(tmpdir(), 'draflow-i1a-'));
+  const worker = new WorkflowWorker({
+    ledgerPath: join(dir, 'host.db'),
+    organization: scene.tenantId,
+    adapter: wrap(driver.adapter(kit, scene.tenantId)),
+    start: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+    nodes: [createRuleEvaluateNode({ resolve: resolveRule })],
+    ...(business && { business }),
+    host: { fetch: remote.fetch, ...host },
+    ...(process.env.DRAFLOW_TEST_POSTGRES && {
+      shared: { connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 },
+    }),
+  });
+  t.after(async () => {
+    await worker.close();
+    await kit.close?.();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  worker.host.activate(
+    WORKFLOW_ID,
+    worker.host.publish(
+      dueChangeWorkflow({
+        ...driver.policies(scene),
+        approvalStepId: scene.approvalStepId,
+        notifyUrl: NOTIFY,
+        calendarUrl: CALENDAR,
+      }),
+    ),
+  );
+  return { kit, scene, worker, remote, tenantId: scene.tenantId };
+}
+
+/** Takes every due delivery, returning what the worker did with each. */
+export async function pump(worker) {
+  const results = [];
+  for (let index = 0; index < 100; index++) {
+    const result = await worker.deliverNext();
+    if (!result) return results;
+    results.push(result);
+  }
+  throw new Error('The queue did not run dry');
+}
+
+/** The nodes a run executed, in order. */
+export const nodesRan = async (worker, runId) =>
+  (await worker.host.history.get(WORKFLOW_ID, runId)).tasks.map((task) => task.nodeId);
+
+/** Requests a change, starts its run and waits until the host holds its approval request. */
+export async function request(context, days) {
+  const { kit, worker, scene, tenantId } = context;
+  const before = await kit.record(tenantId);
+  const value = shift(before.subject, days);
+  const { operationId } = await kit.openOperation({ tenantId, actor: scene.requester, value });
+  const [started, ...rest] = await pump(worker);
+  assert.deepEqual(rest, []);
+  assert.equal(started.status, 'started');
+  assert.equal(started.confirmed, true);
+  await until(() => worker.host.approvalBinding(started.runId)?.requestId != null);
+  return { before, value, operationId, runId: started.runId, requestId: worker.host.approvalBinding(started.runId).requestId };
+}
+
+/** The approver's answer, as the host's answer screen would submit it. */
+export async function answer(context, requestId, choice = 'approve') {
+  const { kit, scene, tenantId } = context;
+  const outcome = await kit.answer({ tenantId, actor: scene.approver, requestId, answer: choice, requestKey: `${choice}-${requestId}` });
+  assert.equal(outcome.status, 'accepted');
+}
