@@ -421,4 +421,58 @@ export const businessCases: readonly ConformanceCase[] = [
       assert.equal((await applyAs(host, scene, again.operationId, 'apply-again')).status, 'rejected', 'not approved yet');
     },
   }),
+  business({
+    id: 'business.port-cancel-closes',
+    covers: ['H-A01', 'H-A09', 'H-A10'],
+    title:
+      "Draflow's cancel closes the open operation, also after a decision it keeps; an applied or closed operation is left as it is",
+    async run(host) {
+      const closed = async (scene: Scene, operationId: string) => {
+        const events = await host.businessEvents(scene.tenantId);
+        assert.deepEqual(
+          events.filter((event) => event.operationId === operationId).map((event) => event.eventType),
+          ['operation.canceled'],
+          'closed once',
+        );
+        assert.deepEqual(await applyAs(host, scene, operationId, 'apply-after-cancel-' + operationId), {
+          status: 'rejected',
+          reason: 'operation_canceled',
+        });
+      };
+
+      // A pending request: the cancel ends it and closes its operation.
+      const pending = await pendingRequest(host);
+      const pendingPort = host.approvals(pending.scene.tenantId);
+      assert.deepEqual(await pendingPort.cancel(pending.requestId, 'cancel-pending', signal()), { status: 'canceled' });
+      await closed(pending.scene, pending.operationId);
+
+      // After a decision: the decision stays, and the operation still closes. A resend changes nothing.
+      for (const answer of ['approve', 'reject'] as const) {
+        const decided = await pendingRequest(host);
+        const { scene, requestId, operationId } = decided;
+        await host.answer({ tenantId: scene.tenantId, actor: scene.approver, requestId, answer, requestKey: answer + requestId });
+        const [event] = await host.decisionEvents(scene.tenantId);
+        const receipt = await host.receipt(scene.tenantId, requestId);
+        const port = host.approvals(scene.tenantId);
+        const terminal = { status: 'alreadyTerminal', decision: event!.decision };
+        assert.deepEqual(await port.cancel(requestId, 'cancel-' + answer, signal()), terminal, answer);
+        await closed(scene, operationId);
+        await unchanged(host, scene, async () => {
+          assert.deepEqual(await port.cancel(requestId, 'cancel-' + answer, signal()), terminal, 'a resend');
+        });
+        assert.deepEqual(await host.receipt(scene.tenantId, requestId), receipt, 'the decision is kept');
+      }
+
+      // Applied first: the cancel reports the decision and changes nothing.
+      const applied = await approvedRequest(host);
+      assert.equal(
+        (await applyAs(host, applied.scene, applied.operationId, 'apply', { receiptRef: applied.receipt.receiptId })).status,
+        'committed',
+      );
+      await unchanged(host, applied.scene, async () => {
+        const outcome = await host.approvals(applied.scene.tenantId).cancel(applied.requestId, 'cancel-applied', signal());
+        assert.equal(outcome.status, 'alreadyTerminal');
+      });
+    },
+  }),
 ];

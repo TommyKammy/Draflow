@@ -458,11 +458,14 @@ export class ExecutionLedger {
         this.#prepare('INSERT OR IGNORE INTO canceledRuns VALUES(?)').run(run);
         // A run waiting on an approval keeps the cancel intent with its binding, so the
         // host's request is canceled too, even after a stop (ADR 0003 §7).
+        // A run past a decision may still be on its way to the command that closes the
+        // operation, and that command is abandoned below; the cancel lets the host close the
+        // operation for the decision instead (ADR 0004 §4). The host keeps the decision.
         if (this.#organization !== undefined)
           this.#prepare(
             `UPDATE approval_bindings SET cancelState='requested' WHERE runId=? AND cancelState IS NULL
-            AND decision IS NULL AND idempotencyKey IN
-              (SELECT token FROM continuations WHERE runId=? AND mode='host' AND response IS NULL)`,
+            AND (decision IS NOT NULL OR idempotencyKey IN
+              (SELECT token FROM continuations WHERE runId=? AND mode='host' AND response IS NULL))`,
           ).run(run, run);
         // A command the run waits on that has not gone out is never sent. One already sent
         // cannot be recalled: the sweep keeps settling it (ADR 0004 §4).

@@ -204,6 +204,7 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
   - operation がまだ open なら、Prood は承認の記録を変えずに operation を閉じ、`alreadyTerminal`（元の決定）を返す。閉じる理由は、`approved` なら `canceled`、`rejected`・`expired` なら決定と同じ理由とする。キットの `business.close-by-decision` と同じ区別である。
   - operation が既に閉じているか、適用が先に確定していれば、何も変えずに `alreadyTerminal` を返す。
   - 第6節の7をこの範囲に広げることを、Prood に依頼する。
+  - キットの `business.port-cancel-closes` が、保留中・承認後・却下後・適用後の4つを確かめる。閉じる理由は契約から読めないので、キットでは確かめず、Prood の試験で確かめる。
 - **業務コマンドを待っている run の取消。**
   - `unsent` の行は、`cancelTree` と同じトランザクションで `abandoned` にし、送らない。送信の直前に `sent` を記録する処理と同じ台帳で直列化するので、両方が起きることはない。
   - `sent` の行は、送ったコマンドを取り消せないので、巡回が照会を続けて結果を確定させる。run は取消として終わり、`Succeeded`・`Refused` のどちらにも進まない。確定した結果は、run の transition に `command:settled-after-cancel:<status>` として残す。
