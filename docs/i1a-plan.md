@@ -49,7 +49,7 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
 | 表示（企画書第11.2節・第13.2節） | Prood の受信箱は Workflow 由来の承認を同じ受信箱に出す（D1）。申請・回答・適用の HTTP API と Web UI は未実装 | 「承認済みだが期限未更新」「期限更新済みだが外部カレンダー未反映」を示す必要がある（[D-I5](#d-i5失敗時の表示)） | Prood に依頼 |
 | 状態機械（S1a） | 未実装。企画書 v0.3 で S1a は I1a に統合され、純粋関数だけを作る | `planTransition` と定義検証を rules の subpath に置く（I1a-02） | 新規 |
 | ADR-C | 企画書第15.1節は「I1a 着手前」に確定するとしている | [ADR 0004](adr/0004-modes-commands-lifecycle.md)（I1a-00）で提案した | 新規 |
-| CI の `prood-integration` | Prood を `af79a32` に固定している | `525804e` に上げ、I1a の縦断試験を足す | 小さな拡張 |
+| CI の `prood-integration` | Prood を `af79a32` に固定している | `90d5162` に上げ、I1a の縦断試験と U-01 を SQLite と PostgreSQL で流す（2026-12-05） | 小さな拡張 |
 
 ## 3. 決めること
 
@@ -183,10 +183,10 @@ Event(dueChange.requested)
 | I1a-01c-T | ホストの adapter（承認 port、コマンド port、配送）を受け取るワーカーの構成と、参照 workflow。D-I2 の実行レーン | Draflow | I1a-04 | 完了（#91）。`WorkflowWorker`（`apps/server/src/workflow-worker.ts`）と、参照 workflow・テスト用ホストの adapter（`apps/server/test/fixtures/i1a/due-change.mjs`） |
 | I1a-01d-T | 縦断試験（I-01、Draflow からの取消を含む）を、ホストを引数に取る形で書く | Draflow | I1a-01c-T | 完了（#92）。`apps/server/test/i1a.test.mjs`。ホストは `harness.mjs` の driver で渡す |
 | I1a-03-T | 障害境界と redrive（I-02・I-03・X-04・X-05・X-07・X-10）を、同じ形で書く | Draflow | I1a-01d-T | 完了（#93）。`apps/server/test/i1a-faults.test.mjs` |
-| I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | Prood でキットの追加 case が `skipped` なしで通る |
-| I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 既存の Prood 業務試験が同じ結果。参照 workflow が Prood の上で起動から適用まで進む |
-| I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 同じ試験が Prood で `skipped` なしで通る。H-A の両方担当の項目と P-01 を閉じる |
-| U-01 | Prood：申請・回答の HTTP API と画面（D-I6）。仕様は [i1a-u01.md](i1a-u01.md) | Prood | I1a-01a | 申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
+| I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | 完了（Prood `b3bcc5e`）。キット `559c9b2` の case が Prood で `skipped` なしで通る |
+| I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 完了（Prood `90d5162`）。既存の Prood 業務試験が同じ結果。`apps/server/test/prood-worker.test.mjs` で、`prood-worker.mjs` のプロセスが Prood の `createDraflowHostAdapter` の上で、参照 workflow を申請からカレンダーの反映の記録まで進める（SQLite と PostgreSQL） |
+| I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 完了（Prood `90d5162`）。同じ試験が Prood で、SQLite と PostgreSQL の両方で `skipped` なしで通る |
+| U-01 | Prood：申請・回答の HTTP API と画面（D-I6）。仕様は [i1a-u01.md](i1a-u01.md) | Prood | I1a-01a | 完了（Prood `90d5162`）。`prood-u01.spec.mjs` が SQLite と PostgreSQL で `skipped` なしで通る。申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
 | I1a-05 | キットの配布を .tgz + `pnpm.overrides` に移す（[第6節](#キットの受け渡し)） | Draflow、Prood | I1a の完了 | 契約の型がほかのパッケージに依存しない。Prood がローカルパッチ0件で取り込める |
 
 ### 完了の定義
@@ -205,7 +205,7 @@ Event(dueChange.requested)
 
 ## 6. Prood との契約
 
-I1a-04 で、次をキットの契約と case として定めた（1〜7）。Prood は、キットの追加 case に合格することをもって I1a-01a の完了とする。型は I1a-04（#90）で確定した形で、Prood（Antigravity）と合意してから固める。8 はキットの外の、ワーカーの起動の約束で、Prood と合意する案である。
+I1a-04 で、次をキットの契約と case として定めた（1〜7）。Prood は、キットの追加 case に合格することをもって I1a-01a の完了とする。型は I1a-04（#90）で確定した形である。8 はキットの外の、ワーカーの起動の約束である。1〜8 と U-01 の仕様は、Prood（Antigravity）が変更なしで合意した（2026-12-04）。
 
 | # | 契約 | キットでの形 | 主な case |
 | --- | --- | --- | --- |
@@ -216,13 +216,15 @@ I1a-04 で、次をキットの契約と case として定めた（1〜7）。Pr
 | 5 | **反映済みの記録（D-I5）。** 外部カレンダーへの反映の結果を、元の `operationId` を参照する別のコマンドで記録する。期限を再 commit しない | `record` の入力は反映先・結果・外部のキー。観測に `reflections(tenantId, operationId)` を足す | 記録しても `recordVersion` と `subjectContentVersion` が変わらない。同じ `commandId` の再送は保存した結果を返す。適用前の operation には記録できない |
 | 6 | **画面と HTTP（D-I6）。** 申請・回答の HTTP API と画面を U-01 として作る。I1a の完了条件に含める | キットの対象外 | — |
 | 7 | **port による取消で operation を閉じる。** | I1a-01b で追加済み（`business.port-cancel-closes`） | 追加済み |
-| 8 | **ワーカーへの adapter の受け渡し（I1a-01c-P、案）。** `@prood/application` が `createDraflowHostAdapter(deps, workspaceId)` を export する。`deps` は `createWorkUseCases` と同じもの | 戻り値は `{ approvals, commands, delivery, resolveRule? }`。`approvals` は `ApprovalPort`、`commands` は 3 の `HostCommandPort`、`delivery` は 1 の `claim`・`confirm` から `tenantId` を除いた形、`resolveRule` は Rule Evaluate ノードの `resolve`（Prood が公開したルールの版を返す）。すべて `workspaceId` に固定する | キットの対象外。`prood-worker.mjs` は、この export があれば `WorkflowWorker` で動き、なければ業務 run だけを動かす |
+| 8 | **ワーカーへの adapter の受け渡し（I1a-01c-P）。** `@prood/application` が `createDraflowHostAdapter(deps, workspaceId)` を export する。`deps` は `createWorkUseCases` と同じもの | 戻り値は `{ approvals, commands, delivery, resolveRule? }`。`approvals` は `ApprovalPort`、`commands` は 3 の `HostCommandPort`、`delivery` は 1 の `claim`・`confirm` から `tenantId` を除いた形、`resolveRule` は Rule Evaluate ノードの `resolve`（Prood が公開したルールの版を返す）。すべて `workspaceId` に固定する | キットの対象外。`prood-worker.mjs` は、この export があれば `WorkflowWorker` で動き、なければ業務 run だけを動かす |
 
 **前倒しした Draflow 側の作業：** Prood の I1a-01a を待たずに、次を用意した。I1a-01a の後は、動かして `skipped` が消えることを確かめるだけでよい。
 
 - `prood-worker.mjs` は、8 の export があれば `WorkflowWorker` で動く（I1a-01c-P）。workflow は `DRAFLOW_WORKFLOW_ID`（既定 `due-change`）と `DRAFLOW_TRIGGER_NODE_ID`（既定 `request`）で指定する。
 - Rule Evaluate ノードは、`resolveRule` があるときだけ `prood-worker.mjs` が読み込んで登録する（2026-12-04 確定）。`packages/rule-node/test/boundary.test.ts` は、この1ファイルだけを例外にする。`apps/server` は依存として宣言せず、ほかの `src` からの import も引き続き禁じる。読み込むには、ワークスペース全体をインストールした checkout が要る（R1b-03 の「registry に1行足す」想定のとおり）。
 - I1a-01d-T・03-T の試験に Prood の driver を足した（I1a-01d-P・03-P）。Prood の `tests/contracts/prood-conformance-host.ts` を開き、`workflowDelivery` と `commands` がなければ理由を付けて `skipped` にする。CI の `prood-integration` でも流す。固定コミットを上げれば Prood で走る。
+
+**Prood が公開したルール（2026-12-05）：** `resolveRule` が返す `due-change.long-delay-route` は revision `1`、`contentDigest` は `sha256:8aa31896db19581f8a8743f283375031bfe96d3476adaec7e4f30b9a735fe257` である。Prood の上で動かす参照 workflow の `route` ノードは、この digest を固定する。テスト用ホストの `due-change.mjs` の digest（`sha256:due-change-long-delay-route-1`）はテスト用ホストだけの値である。
 
 7 の詳細は [ADR 0004](adr/0004-modes-commands-lifecycle.md) §4 のとおりである。`ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。
 
