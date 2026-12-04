@@ -309,10 +309,11 @@ test('a manual operation-scoped reservation the run never claimed holds the shar
   assert.deepEqual(keys, []);
 });
 
-test('the root of a compensation that can still start steps is marked, so its later steps inherit the mark', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('finished runs that can be reopened are marked, so the runs they start inherit the mark', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
   const { state, accept, reopen, path } = ledgerSetup(t);
-  const roots = { compensating: accept(), manual: accept(), compensated: accept() };
-  for (const id of Object.values(roots)) {
+  const names = ['compensating', 'manual', 'compensated', 'redrive', 'child', 'wave', 'expired', 'plain'];
+  const runs = Object.fromEntries(names.map((name) => [name, accept()]));
+  for (const id of Object.values(runs)) {
     const job = state.ledger.claim();
     assert.equal(job.receipt.runId, id);
     state.ledger.finish(
@@ -323,18 +324,22 @@ test('the root of a compensation that can still start steps is marked, so its la
   }
   state.ledger.close();
   const db = new DatabaseSync(path);
-  for (const [compensation, id] of Object.entries(roots))
-    db.prepare('INSERT INTO compensations VALUES(?,?,?)').run(id, randomUUID(), compensation);
+  for (const name of ['compensating', 'manual', 'compensated'])
+    db.prepare('INSERT INTO compensations VALUES(?,?,?)').run(runs[name], randomUUID(), name);
+  // A redrive point reopens its run, its child and the failed children of its wave.
+  const point = db.prepare(
+    `INSERT INTO recoveryPoints(failure,runId,node,visit,child,reason,expires,data) VALUES(?,?,'notify',0,?,'failed',?,?)`,
+  );
+  point.run(randomUUID(), runs.redrive, runs.child, Date.now() + 60_000, JSON.stringify({ point: '', wave: [{ child: runs.wave }] }));
+  point.run(randomUUID(), runs.expired, null, Date.now() + 60_000, null);
   db.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 
-  assert.equal(reopen().runs, 2);
+  assert.equal(reopen().runs, 5);
   state.ledger.close();
   const check = new DatabaseSync(path);
-  const marked = (id) => check.prepare('SELECT restoredAt FROM runs WHERE runId=?').get(id).restoredAt !== null;
-  assert.ok(marked(roots.compensating));
-  assert.ok(marked(roots.manual));
-  assert.equal(marked(roots.compensated), false);
+  const marked = (name) => check.prepare('SELECT restoredAt FROM runs WHERE runId=?').get(runs[name]).restoredAt !== null;
+  assert.deepEqual(names.filter(marked), ['compensating', 'manual', 'redrive', 'child', 'wave']);
   check.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 });

@@ -1763,17 +1763,33 @@ export class ExecutionLedger {
    *   known until the node evaluates it, so the run resumes and the journal holds the shared
    *   effect for review before any decision can settle the row alone;
    * - every run that has not finished gets `restoredAt`, so the effects it reserves from
-   *   now on go to review too (see `beginJournal`). So does the root of a compensation that
-   *   can still start steps: each step's run inherits the root's mark. The mark stays.
+   *   now on go to review too (see `beginJournal`). So does every finished run that can be
+   *   reopened: the root of a compensation that can still start steps (each step's run
+   *   inherits the root's mark), and a run that redrive can reopen, with the children it
+   *   reopens. Their redrive may already have run after the backup. The mark stays.
    *
    * One transaction does it all. Running it again only moves the mark's time.
    */
   markRestored() {
     return this.#transaction(() => {
-      const runs = this.#prepare(
-        `UPDATE runs SET restoredAt=? WHERE state<>'finished'
-        OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')`,
-      ).run(this.#now()).changes;
+      const now = this.#now();
+      let runs = Number(
+        this.#prepare(
+          `UPDATE runs SET restoredAt=? WHERE state<>'finished'
+          OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')`,
+        ).run(now).changes,
+      );
+      const reopenable = new Set<string>();
+      for (const point of this.#prepare('SELECT runId,child,data FROM recoveryPoints WHERE data IS NOT NULL').all()) {
+        reopenable.add(String(point.runId));
+        if (point.child != null) reopenable.add(String(point.child));
+        const saved = JSON.parse(String(point.data)) as { wave?: { child: string }[] };
+        for (const part of saved.wave ?? []) reopenable.add(part.child);
+      }
+      const markFinished = this.#prepare(
+        "UPDATE runs SET restoredAt=? WHERE runId=? AND state='finished' AND (restoredAt IS NULL OR restoredAt<>?)",
+      );
+      for (const id of reopenable) runs += Number(markFinished.run(now, id, now).changes);
       const scoped = new Map<string, boolean>();
       const unclaimed = this.#prepare(
         `SELECT e.key,e.nodeId,r.workflowId,r.revision FROM effects e JOIN runs r ON r.runId=e.runId
@@ -1809,7 +1825,7 @@ export class ExecutionLedger {
         this.#prepare("UPDATE runs SET state='review' WHERE runId=?").run(String(run.runId));
         if (run.startedAt != null) this.#recordPause(String(run.runId));
       }
-      return { runs: Number(runs), effects: Number(effects), operationEffects: Number(operationEffects), review: review.length };
+      return { runs, effects: Number(effects), operationEffects: Number(operationEffects), review: review.length };
     });
   }
 

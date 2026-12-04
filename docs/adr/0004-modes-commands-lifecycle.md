@@ -266,7 +266,7 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - `effects` と `operation_effects` の `success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。
   - 例外は、operation 単位のノードで、run がまだ取得（claim）していない行である。operation のキーはノードが式を評価するまで分からないので、`unsent` のまま残し、run を `review` にしない。run は再開し、下の規則で共有の行を `unknown` にしてから `review` になる。共有の行がないまま照合で `applied` にすると、別の run が送ってしまうからである。
   - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
-  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。補償をまだ始められる run（`compensations` が `compensated` でない root）にも付ける。補償の各段の run は root から印を受け継ぐからである。
+  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。終わった run でも、開き直せるものには付ける。補償をまだ始められる root（`compensations` が `compensated` でない）と、redrive の地点（`recoveryPoints` の `data` が残るもの）を持つ run、その地点が開き直す子の run である。補償の各段と redrive が起動する子は印を受け継ぐ。バックアップの後で、既に redrive や補償を行ったかもしれないからである。
 - **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。
   - 印は消さない。redrive で開き直した run も同じに扱う。
   - run が起動する子 Workflow と補償の run は、印を受け継ぐ。バックアップの後で、子の run が既に送っているかもしれないからである。
