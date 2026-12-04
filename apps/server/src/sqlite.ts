@@ -18,7 +18,7 @@ import {
   type SettledHostCommandOutcome,
 } from '@draflow/host-command';
 import { HOST_COMMAND_BATCH, hostCommandFingerprint, hostCommandId, hostCommandSchema } from './host-command.js';
-import { operationEffectKey, operationEffectSchema } from './operation-effects.js';
+import { hasOperationKey, operationEffectKey, operationEffectSchema } from './operation-effects.js';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
 import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
@@ -87,10 +87,12 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
  * binary is refused.
  */
-export const LEDGER_VERSION = 9;
+export const LEDGER_VERSION = 10;
 
 /** Run states that have not ended: a run in one may still send its effects. */
-const unfinishedRunStates = ['queued', 'running', 'waiting', 'review', 'interrupted'];
+const unfinishedRunStates = ['queued', 'running', 'waiting', 'review'];
+/** Run states a run ends in: `interrupted` is how recovery ends a run it cannot resume. */
+const endedRunStates = ['finished', 'interrupted'];
 
 function encodeCheckpoint(state: Checkpoint) {
   const json = JSON.stringify(state);
@@ -148,6 +150,9 @@ export class ExecutionLedger {
         // Version 9 (ADR 0004 §3): a run's effect row may point at an operation-scoped effect.
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('effects') WHERE name='operationKey'").get())
           this.#db.exec('ALTER TABLE effects ADD COLUMN operationKey TEXT');
+        // Version 10 (ADR 0004 §7): the mark markRestored leaves on runs restored from a backup.
+        if (!this.#prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='restoredAt'").get())
+          this.#db.exec('ALTER TABLE runs ADD COLUMN restoredAt INTEGER');
         this.#db.exec(operationEffectSchema);
         if (organization) {
           this.#db.exec(
@@ -387,22 +392,27 @@ export class ExecutionLedger {
     ).all(id, id);
   }
 
-  #admitChild(id: string, revision: number, payload: string) {
+  /**
+   * Admits a child run for `parent`. The child inherits the parent's restore mark (ADR
+   * 0004 §7): a restored parent may already have run a child after the backup, whose
+   * effects the restored ledger no longer knows.
+   */
+  #admitChild(id: string, revision: number, payload: string, parent: string) {
     const entry = this.publication(id, revision).workflow.nodes.find(
       (n) => !n.disabled && n.type === 'draflow.childInput',
     )!;
     const child = randomUUID();
     this.#prepare(
-      `INSERT INTO runs(runId,workflowId,revision,triggerNodeId,mode,payload,state,acceptedAt)
-      VALUES(?,?,?,?,'subworkflow',?,'queued',?)`,
-    ).run(child, id, revision, entry.id, payload, this.#now());
+      `INSERT INTO runs(runId,workflowId,revision,triggerNodeId,mode,payload,state,acceptedAt,restoredAt)
+      VALUES(?,?,?,?,'subworkflow',?,'queued',?,(SELECT restoredAt FROM runs WHERE runId=?))`,
+    ).run(child, id, revision, entry.id, payload, this.#now(), parent);
     return child;
   }
 
   #spawn(parent: Receipt, node: WorkflowNode, visit: number, batch: number, items: Item[]) {
     const id = String(node.parameters.workflowId);
     const revision = Number(node.parameters.revision);
-    const child = this.#admitChild(id, revision, JSON.stringify(items));
+    const child = this.#admitChild(id, revision, JSON.stringify(items), parent.runId);
     if (node.type === 'draflow.pages' && pageConfig(node).scope) {
       const scope = this.syncScope(parent.runId)!;
       const insert = this.#prepare('INSERT INTO syncWork VALUES(?,?,?,?,?,?,NULL)');
@@ -1370,6 +1380,12 @@ export class ExecutionLedger {
    * that evaluates empty fails instead of falling back to a run-scoped send. `binding`
    * names the node's authentication and credential binding, which the request does not
    * carry: an operation-scoped effect is shared only by requests to the same account.
+   *
+   * A run restored from a backup (ADR 0004 §7) may have sent effects after the backup that
+   * the ledger no longer has rows for. It reserves new run-scoped rows as `unknown`, so they
+   * go to review instead of being sent. Operation-scoped rows are reserved as usual: a
+   * keyed send goes out, because its key comes from the operation and the receiver drops a
+   * send it already took, and a manual one is held when its item is sent and its key known.
    */
   beginJournal(
     state: Checkpoint,
@@ -1381,14 +1397,16 @@ export class ExecutionLedger {
     const json = encodeCheckpoint(state);
     const { runId } = state;
     const { nodeId, runIndex, input } = state.stack[0]!;
+    const restored = this.#prepare('SELECT restoredAt FROM runs WHERE runId=?').get(runId)?.restoredAt != null;
     this.#transaction(() => {
       this.#prepare("INSERT OR REPLACE INTO continuations VALUES(?,?, '', 'effect',0,NULL)").run(runId, json);
       const reserve = this.#prepare(
-        "INSERT OR IGNORE INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,?,?,?,?,'',?,'unsent')",
+        "INSERT OR IGNORE INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,?,?,?,?,'',?,?)",
       );
+      const reserved = restored && operationScoped !== true ? 'unknown' : 'unsent';
       const count = input.main?.[0]?.length ?? 0;
       for (let index = 0; index < count; index++) {
-        reserve.run(runId, nodeId, runIndex, index, randomUUID(), mode);
+        reserve.run(runId, nodeId, runIndex, index, randomUUID(), mode, reserved);
         const item = input.main![0]![index]!.json;
         if (spec && (!spec.when || item[spec.when.field] === spec.when.equals)) {
           this.#prepare(
@@ -1435,7 +1453,20 @@ export class ExecutionLedger {
       if (operation.state === 'success') return JSON.parse(String(operation.result)) as JsonObject;
       const viewKey = String(operation.key);
       if (operationKey !== undefined) {
-        const claimed = this.#claimOperationEffect(operationKey, viewKey, fingerprint, mode, runId, nodeId, runIndex, index);
+        // A restored run's manual send it has never claimed: the effect may have been sent with
+        // this operation's key after the backup, although the ledger has no row for it.
+        const unclaimed = restored && mode === 'manual' && operation.operationKey == null;
+        const claimed = this.#claimOperationEffect(
+          operationKey,
+          viewKey,
+          fingerprint,
+          mode,
+          runId,
+          nodeId,
+          runIndex,
+          index,
+          unclaimed,
+        );
         if ('result' in claimed) return claimed.result;
         const mark = (state: 'unsent' | 'unknown') =>
           this.#transaction(() => {
@@ -1475,6 +1506,11 @@ export class ExecutionLedger {
    * Decides what a run does with an operation-scoped effect (ADR 0004 §3) and, when it
    * may send, makes the run its owner and marks it `unknown`, all in one transaction.
    * Conditional updates keep two workers from both taking the same effect.
+   *
+   * `unclaimed` is a manual send of a restored run that it has never claimed (ADR 0004
+   * §7). It takes only a stored success. Otherwise the effect, created or held as `unknown`
+   * if it has no row or an unsent one, goes to review with the run's row, so an operator
+   * settles it for every run.
    */
   #claimOperationEffect(
     key: string,
@@ -1485,18 +1521,32 @@ export class ExecutionLedger {
     nodeId: string,
     visit: number,
     item: number,
+    unclaimed = false,
   ): { result: JsonObject } | { from: 'unsent' | 'unknown' } {
     const outcome = this.#transaction(() => {
       this.#prepare('UPDATE effects SET operationKey=?,fingerprint=? WHERE key=?').run(key, fingerprint, viewKey);
       this.#prepare(
         `INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item)
-        VALUES(?,?,?,'unsent',?,?,?,?) ON CONFLICT(key) DO NOTHING`,
-      ).run(key, fingerprint, mode, runId, nodeId, visit, item);
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING`,
+      ).run(key, fingerprint, mode, unclaimed ? 'unknown' : 'unsent', runId, nodeId, visit, item);
       const row = this.#prepare('SELECT * FROM operation_effects WHERE key=?').get(key)!;
       if (row.state === 'success') {
         if (row.fingerprint !== fingerprint) return { error: 'idempotency_conflict' as const };
         this.#prepare("UPDATE effects SET state='success',result=? WHERE key=?").run(String(row.result), viewKey);
         return { result: JSON.parse(String(row.result)) as JsonObject };
+      }
+      if (unclaimed) {
+        // An unsent effect another run reserved after the restore is held too, as a takeover
+        // would take it: otherwise a later run could send it before this one is settled. An
+        // owner that has not ended may still be sending it (a cooldown defers the send), so it
+        // stays fenced, as for a takeover.
+        this.#prepare(
+          `UPDATE operation_effects SET state='unknown',fingerprint=?,mode=?,runId=?,nodeId=?,visit=?,item=?,retryRun=NULL
+          WHERE key=? AND state='unsent' AND (runId=? OR NOT EXISTS(SELECT 1 FROM runs r
+            WHERE r.runId=operation_effects.runId AND r.state IN (${unfinishedRunStates.map(() => '?').join(',')})))`,
+        ).run(fingerprint, mode, runId, nodeId, visit, item, key, runId, ...unfinishedRunStates);
+        this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(viewKey);
+        return { error: 'review' as const };
       }
       const take = (from: 'unsent' | 'unknown', condition: string, ...values: (string | number)[]) => {
         const taken = this.#prepare(
@@ -1608,14 +1658,41 @@ export class ExecutionLedger {
     return change?.firstSend == null || this.#now() < Number(change.firstSend) + Number(change.lifetime);
   }
 
+  /**
+   * Whether `reconcile(retryKeyed)` may resend this unknown effect with the same key. Its key
+   * must be one the lost send used: a row with no recorded request (ADR 0004 §7: reserved by
+   * a restored run, or marked by markRestored before it was sent) may not have been.
+   */
+  canRetryKeyed(id: string, key: string) {
+    // A business run's effect is the run itself; reconcile handles it apart.
+    if (this.#businessEnabled && id === key && this.isBusinessRun(id))
+      return this.get(id)?.state === 'review' && !this.canceled(id);
+    const op = this.#prepare(
+      "SELECT mode,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
+    ).get(id, key);
+    if (!op || op.mode !== 'keyed' || op.fingerprint === '' || this.canceled(id)) return false;
+    if (!this.withinKeyedRetryWindow(id, Number(op.item))) return false;
+    if (op.operationKey == null) return true;
+    const shared = this.#prepare('SELECT state,mode,fingerprint FROM operation_effects WHERE key=?').get(
+      String(op.operationKey),
+    );
+    return shared?.state === 'unknown' && shared.mode === 'keyed' && shared.fingerprint === op.fingerprint;
+  }
+
   reconcile(id: string, key: string, decision: Reconciliation, result: JsonObject) {
     if (!['applied', 'notApplied', 'retryKeyed'].includes(decision))
       throw new Error('Invalid reconciliation');
     const json = JSON.stringify(result);
     if (Buffer.byteLength(json) > 1024 * 1024) throw new Error('Reconciliation data exceeds 1 MiB');
     return this.#transaction(() => {
-      if (this.get(id)?.state !== 'review') return false;
+      // An ended run's effect (finished or interrupted) is unknown only after markRestored (ADR
+      // 0004 §7), or when the run ended past a restored shared effect it owned. Settling it
+      // records what the receiver did without reopening the run, so compensation can start.
+      const finished = endedRunStates.includes(String(this.get(id)?.state));
+      if (this.get(id)?.state !== 'review' && !finished) return false;
+      if (finished && decision === 'retryKeyed') return false;
       if (this.#businessEnabled && id === key && this.isBusinessRun(id)) {
+        if (finished) return false;
         if (this.canceled(id) && decision === 'retryKeyed') return false;
         // An applied decision is verified at the receiver; it cannot manufacture a successful receipt.
         const lookupOnly = decision === 'applied' || this.canceled(id);
@@ -1632,9 +1709,7 @@ export class ExecutionLedger {
         "SELECT mode,nodeId,visit,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
       ).get(id, key);
       if (!op) return false;
-      if (decision === 'retryKeyed' &&
-          (op.mode !== 'keyed' || this.canceled(id) || !this.withinKeyedRetryWindow(id, Number(op.item))))
-        return false;
+      if (decision === 'retryKeyed' && !this.canRetryKeyed(id, key)) return false;
       if (op.operationKey != null && !this.#reconcileOperationEffect(id, key, op, decision, json)) return false;
       if (decision === 'notApplied')
         this.#prepare('UPDATE syncWork SET firstSend=NULL WHERE child=? AND item=?').run(id, Number(op.item));
@@ -1651,7 +1726,7 @@ export class ExecutionLedger {
         'reconciled:' + decision,
         key,
       );
-      this.#prepare("UPDATE runs SET state='queued' WHERE runId=?").run(id);
+      if (!finished) this.#prepare("UPDATE runs SET state='queued' WHERE runId=?").run(id);
       return true;
     });
   }
@@ -1708,6 +1783,129 @@ export class ExecutionLedger {
       ).run(id, String(view.nodeId), Number(view.visit), Number(view.item), key);
     this.#prepare("UPDATE effects SET state='unsent',result=NULL WHERE key=?").run(viewKey);
     return true;
+  }
+
+  /**
+   * Prepares a ledger restored from a backup (ADR 0004 §7). Run it with every host on the
+   * ledger stopped, before any starts. Approvals and host commands need nothing: their
+   * keys are derived, so the host returns what it stored. Effects are another matter,
+   * because the restored ledger does not know what was sent after the backup:
+   *
+   * - every effect not known to have succeeded becomes `unknown`, in `operation_effects`
+   *   and for each run that can still send it (one inside a recorded node or in review, or a
+   *   finished one that can be reopened), and a run sending one goes to review. A shared
+   *   effect is held with its owner's row, so a decision can reach it. A finished run's unknown effect is
+   *   settled by `reconcile` without reopening the run. A run's row for an
+   *   operation-scoped effect it has not claimed stays `unsent`: its operation key is not
+   *   known until the node evaluates it, so the run resumes and the journal holds the shared
+   *   effect for review before any decision can settle the row alone;
+   * - every run that has not finished gets `restoredAt`, so the effects it reserves from
+   *   now on go to review too (see `beginJournal`). So does every finished run that can be
+   *   reopened: a root with confirmed compensation steps not yet compensated (each step's run
+   *   inherits the root's mark), a run that redrive can reopen, with the children it
+   *   reopens, and the child of a failed compensation step, which retryCompensation reopens. Their redrive may already have run after the backup. The mark stays.
+   *
+   * One transaction does it all. Running it again only moves the mark's time.
+   */
+  markRestored() {
+    return this.#transaction(() => {
+      const now = this.#now();
+      let runs = Number(
+        this.#prepare(
+          `UPDATE runs SET restoredAt=? WHERE state NOT IN ('finished','interrupted')
+          OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')
+          OR (runId IN (SELECT root FROM compensationSteps)
+            AND runId NOT IN (SELECT root FROM compensations WHERE state='compensated'))`,
+        ).run(now).changes,
+      );
+      const reopenable = new Set<string>();
+      for (const point of this.#prepare('SELECT runId,child,data FROM recoveryPoints WHERE data IS NOT NULL').all()) {
+        reopenable.add(String(point.runId));
+        if (point.child != null) reopenable.add(String(point.child));
+        const saved = JSON.parse(String(point.data)) as { wave?: { child: string }[] };
+        for (const part of saved.wave ?? []) reopenable.add(part.child);
+      }
+      // retryCompensation requeues a failed step's own child instead of admitting a new one, and
+      // a parallel wave still running keeps its failed children for the redrive point it will
+      // leave once every sibling settles.
+      for (const row of this.#prepare(
+        `SELECT child FROM compensationSteps WHERE status='failed' AND child IS NOT NULL
+        UNION SELECT child FROM parallelWork WHERE status='failed'`,
+      ).all())
+        reopenable.add(String(row.child));
+      const markFinished = this.#prepare(
+        "UPDATE runs SET restoredAt=? WHERE runId=? AND state='finished' AND (restoredAt IS NULL OR restoredAt<>?)",
+      );
+      for (const id of reopenable) runs += Number(markFinished.run(now, id, now).changes);
+      // Only a run that can still send an effect needs it held: one inside a recorded node, which
+      // goes to review below, one already in review, or a finished one redrive can reopen. A run
+      // past the node never sends that row again, and a finished run's row is settled by
+      // reconcile; marking a row no decision can reach would stop the run when it finishes.
+      const inside = new Set(
+        this.#prepare(
+          `SELECT runId FROM runs WHERE state='review' OR (state IN ('queued','running')
+          AND runId IN (SELECT runId FROM continuations WHERE mode='effect'))`,
+        )
+          .all()
+          .map((row) => String(row.runId)),
+      );
+      const scoped = new Map<string, boolean>();
+      const unclaimedScoped = (row: Record<string, unknown>) => {
+        if (row.operationKey != null) return false;
+        const id = JSON.stringify([row.workflowId, row.revision, row.nodeId]);
+        if (!scoped.has(id)) {
+          const node = this.publication(String(row.workflowId), Number(row.revision)).workflow.nodes.find(
+            (n) => n.id === String(row.nodeId),
+          );
+          scoped.set(id, node !== undefined && hasOperationKey(node));
+        }
+        return scoped.get(id)!;
+      };
+      const held = this.#prepare(
+        `SELECT e.key,e.runId,e.nodeId,e.operationKey,r.state,r.workflowId,r.revision
+        FROM effects e JOIN runs r ON r.runId=e.runId WHERE e.state<>'success'`,
+      )
+        .all()
+        .filter(
+          (row) =>
+            (inside.has(String(row.runId)) ||
+              (endedRunStates.includes(String(row.state)) && reopenable.has(String(row.runId)))) &&
+            !unclaimedScoped(row),
+        );
+      const keys = new Set(held.map((row) => String(row.key)));
+      // A shared effect is settled through its owner's row. A finished owner's row is held too,
+      // and reconcile settles it without reopening the run. An owner past the node keeps its
+      // row unsent until it finishes (see finish), so it can end; meanwhile a run reaching the
+      // same request settles the effect through its own row.
+      let operationEffects = 0;
+      const holdShared = this.#prepare("UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE key=?");
+      const ownerRows = this.#prepare("SELECT key FROM effects WHERE runId=? AND operationKey=? AND state<>'success'");
+      for (const shared of this.#prepare(
+        `SELECT o.key,o.runId,r.state FROM operation_effects o JOIN runs r ON r.runId=o.runId
+        WHERE o.state<>'success'`,
+      ).all()) {
+        const owner = String(shared.runId);
+        holdShared.run(String(shared.key));
+        operationEffects += 1;
+        if (endedRunStates.includes(String(shared.state)))
+          for (const view of ownerRows.all(owner, String(shared.key))) keys.add(String(view.key));
+      }
+      const hold = this.#prepare("UPDATE effects SET state='unknown' WHERE key=?");
+      for (const key of keys) hold.run(key);
+      const effects = keys.size;
+      // A run inside a recorded node would resume into the send. A run past it (an effect
+      // an earlier node left unsent) reaches review again only if that node runs again.
+      const review = this.#prepare(
+        `SELECT runId,startedAt FROM runs WHERE state IN ('queued','running')
+        AND runId IN (SELECT runId FROM effects WHERE state='unknown')
+        AND runId IN (SELECT runId FROM continuations WHERE mode='effect')`,
+      ).all();
+      for (const run of review) {
+        this.#prepare("UPDATE runs SET state='review' WHERE runId=?").run(String(run.runId));
+        if (run.startedAt != null) this.#recordPause(String(run.runId));
+      }
+      return { runs, effects, operationEffects: Number(operationEffects), review: review.length };
+    });
   }
 
   waitInfo(id: string) {
@@ -2593,6 +2791,7 @@ export class ExecutionLedger {
       String(step.workflow),
       Number(step.revision),
       this.#compensationPayload(step),
+      root,
     );
     this.#prepare("UPDATE compensationSteps SET child=?,status='running' WHERE source=?").run(
       child,
@@ -2697,6 +2896,12 @@ export class ExecutionLedger {
       // Leave the claim and journal intact so startup can reconcile the external outcome.
       if (this.#prepare("SELECT 1 FROM effects WHERE runId=? AND state='unknown'").get(receipt.runId))
         throw new Error('Cannot finish a run with an uncertain external outcome');
+      // A shared effect markRestored held while this run was past its node (ADR 0004 §7) is
+      // settled through the run's row once the run has finished.
+      this.#prepare(
+        `UPDATE effects SET state='unknown' WHERE runId=? AND state='unsent'
+        AND operationKey IN (SELECT key FROM operation_effects WHERE runId=? AND state='unknown')`,
+      ).run(receipt.runId, receipt.runId);
       // A call reports its child's interruption to the engine as a node failure.
       // The durable receipts retain whether any external result is still uncertain.
       if (

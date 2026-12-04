@@ -424,7 +424,8 @@ test(
     await client.connect();
     t.after(() => client.end());
     await client.query(`DROP TABLE ${schema}.host_commands; DROP TABLE ${schema}.operation_effects;
-      ALTER TABLE ${schema}.effects DROP COLUMN "operationKey"; UPDATE ${schema}.ledger_version SET version=7`);
+      ALTER TABLE ${schema}.effects DROP COLUMN "operationKey"; ALTER TABLE ${schema}.runs DROP COLUMN "restoredAt";
+      UPDATE ${schema}.ledger_version SET version=7`);
 
     const remote = commandHost();
     const host = new NodeHost(':memory:', { organization, registry, shared, commands: remote.port, scheduleClock: fastClock() });

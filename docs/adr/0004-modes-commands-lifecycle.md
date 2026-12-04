@@ -182,7 +182,7 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
     - `unknown` で、`retryRun` がこの run、配信が `keyed`、`fingerprint` が同じなら、`review` にせずに同じキーで送る。成功すれば `success` にし、`retryRun` を消す。結果がまた不明なら、`retryRun` を消して、この run を `review` に戻す。
     - それ以外の `unknown`（ほかの run、許可のない再実行）は、今までどおり `review` にする。自動の再送はしない。
   - **`unsent` で、持ち主がこの run。** 同じキーで送る。ワーカーが予約の後・送信の前に止まって同じ run が checkpoint から再開した場合や、`reconcile(notApplied)` で `unsent` に戻って持ち主の run が再び実行された場合である。run の実行は、既存の claim（lease）で1つのワーカーに限られる。
-  - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消）。** 持ち主をこの run に移し、同じキーで送る。
+  - **`unsent` で、持ち主が別の run で、その run が終わっている（成功、エラー、取消、回復で終わった `interrupted`）。** 持ち主をこの run に移し、同じキーで送る。
   - **`unsent` で、持ち主が別の run で、その run がまだ終わっていない。** `effect_in_progress` で失敗する。2つの run が同じ副作用を同時に送らない。
 - **`reconcile` の規則。** `reconcile` は run ごとの行を指定し、その行が指す `operation_effects` の行に次のことを行う。同じ副作用で `review` にある別の run の行は変えない。その run は再開したときに、行の新しい状態を読む。
   - `applied`：まだ `success` でなければ、与えた結果で `success` にする。既に `success` なら、保存した結果をこの run の出力にする。
@@ -213,7 +213,7 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
 
 ### 5. スキーマの更新
 
-- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。9 で `operation_effects` と `effects.operationKey` を足す（§3）。`runs.restoredAt`（§7）は、それを使う変更で版を1つ上げて足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
+- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。9 で `operation_effects` と `effects.operationKey` を足す（§3）。10 で `runs.restoredAt` を足す（§7）。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
 - **SQLite。**
   - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。
   - 自分より新しい版を見たら、開くのを拒否する。
@@ -262,12 +262,21 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 - **副作用は再送しない。** 復元した台帳には、2種類の危うい副作用がある。
   - `effects` と `operation_effects` で `success` でない行。バックアップの後に送られたかもしれない。
   - 行がない副作用。バックアップの後に予約して送ったものは、復元した台帳に行がない。たとえば、承認を待っていた run が、バックアップの後で再開して HTTP を送った場合である。復元した承認から同じ run が再開すると、§3 の「行がない」規則では送ってしまう。
-- **CLI。** 復元の後、ホストを起動する前に、CLI の `markRestored` を実行する。このコマンドは、1つのトランザクションで次のことを行う。
-  - `success` でない副作用の行をすべて `unknown` にし、その run を `review` にする。
-  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。
-- **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。印は run が終わるまで残る。
+- **CLI。** 復元の後、ホストを起動する前に、`markRestored`（`apps/server/dist/mark-restored.js`）を実行する。このコマンドは、1つのトランザクションで次のことを行い、件数を返す。
+  - `operation_effects` の `success` でない行は、すべて `unknown` にする。照合は持ち主の run の行から行う。持ち主が終わっていれば、その run の行も `unknown` にし、run を開き直さずに確定させる。持ち主がノードを過ぎてまだ動いていれば、run が終われるように行を `unsent` のまま残し、run が終わるときに `unknown` にする。それまでは、同じ要求の別の run が自分の行から照合できる。
+  - その行をまだ送れる run（記録付きのノードの中にいる run、`review` の run、下の開き直せる終わった run）の `effects` で、`success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。ノードを過ぎた run と、ほかの終わった run の `unsent` の行は、もう送られないので変えない。照合できない `unknown` の行が残ると、run が終わるときに止まるからである。
+  - 終わった run（`finished` と、回復で終わった `interrupted`）の `unknown` の行は、`reconcile` の `applied` か `notApplied` で、run を開き直さずに確定できる。運用 UI もこの2つだけを示す。確定するまでは、その run の補償を始められない。
+  - 例外は、operation 単位のノードで、run がまだ取得（claim）していない行である。operation のキーはノードが式を評価するまで分からないので、`unsent` のまま残し、run を `review` にしない。run は再開し、下の規則で共有の行を `unknown` にしてから `review` になる。共有の行がないまま照合で `applied` にすると、別の run が送ってしまうからである。
+  - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
+  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。終わった run でも、開き直せるものには付ける。確定した補償の段を持ち、補償が済んでいない root（`compensations` の行がまだないものを含む）、redrive の地点（`recoveryPoints` の `data` が残るもの）を持つ run、その地点が開き直す子の run、失敗した補償の段の子の run（`retryCompensation` が開き直す）、まだ動いている並列の波の中で失敗した子の run（波が終わると redrive の地点になる）である。補償の各段と redrive が起動する子は印を受け継ぐ。バックアップの後で、既に redrive や補償を行ったかもしれないからである。
+- **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。
+  - 印は消さない。redrive で開き直した run も同じに扱う。
+  - run が起動する子 Workflow と補償の run は、印を受け継ぐ。バックアップの後で、子の run が既に送っているかもしれないからである。
+  - 要求を記録していない行（`markRestored` の前に送っていない行と、印で作った行）には、`retryKeyed` を拒否する。バックアップの後の送信が、別のキーを使ったかもしれないからである。
   - 運用者は、相手側の記録と照らして `reconcile` する（`applied` か `notApplied`）。`notApplied` の後は、今までどおり同じキーで送る。
   - 例外は、`operation_effects` の `keyed` の配信だけである。キーは operation から決まり、バックアップの前後で同じなので、受信側が重複を除く。run 単位のキーは予約のたびに乱数で作るので、例外にしない。
+  - operation 単位の行は、印があっても `unsent` で予約する。`manual` の配信は、まだ取得していなければ、共有の行がないときは `unknown` で作り、`unsent` で持ち主が終わっているときは `unknown` にして自分を持ち主にし、`review` になる。持ち主がまだ終わっていなければ、送信の途中（待機による遅延など）かもしれないので、通常の引き継ぎと同じく行を変えない。印のない run も、照合が済むまで送らない。成功を保存した行なら、その結果を使う。
+  - 印のない run が、印のある run より先に同じ operation の段に届くと、共有の行がまだないので送る。ホストを起動した直後の短い間だけで、印のある run が再開すれば閉じる。
   - 承認の作成と業務コマンドも、キーが決定的なので、印があっても止めない。
 - **README の手順。** 「停止 → 復元 → `markRestored` → 起動 → review の照合」の順に書く。
 

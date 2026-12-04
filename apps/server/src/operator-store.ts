@@ -205,11 +205,14 @@ export class OperatorStore {
 
     if (run.state === 'waiting' && waitMode === 'event' && !detail.eventExpired && !canceled && allowed.includes('resume'))
       actions.push({ op: 'resume' });
-    if (run.state === 'review' && allowed.includes('reconcile')) {
+    // A finished run's effect is unknown only after a restore (ADR 0004 §7). It is settled
+    // without reopening the run, so a keyed retry, which needs the run to send, is not offered.
+    const settling = run.state === 'finished' || run.state === 'interrupted';
+    if ((run.state === 'review' || settling) && allowed.includes('reconcile')) {
       for (const effect of effects) {
         if (effect.state !== 'unknown') continue;
         const decisions = ['applied', 'notApplied'];
-        if (effect.mode === 'keyed' && !canceled && host.withinKeyedRetryWindow(id, Number(effect.item)))
+        if (!settling && !canceled && host.canRetryKeyed(id, String(effect.key)))
           decisions.push('retryKeyed');
         actions.push({ op: 'reconcile', key: String(effect.key), node: String(effect.nodeId), decisions });
       }

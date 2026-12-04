@@ -13,6 +13,7 @@ import { NodeRegistry } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
 import { createWebhookServer } from '../dist/webhook.js';
 import { NodeHost } from '../dist/host.js';
+import { LEDGER_VERSION } from '../dist/sqlite.js';
 import { until } from './fixture.mjs';
 
 const trigger = {
@@ -252,7 +253,7 @@ test(
     const host = new NodeHost(':memory:', { organization, registry, shared, approvals: port });
     t.after(() => host.close());
     const { rows } = await client.query(`SELECT version FROM ${schema}.ledger_version`);
-    assert.equal(rows[0].version, 9);
+    assert.equal(rows[0].version, LEDGER_VERSION);
     host.activate('approval', host.publish(flow));
     const id = start(host, request());
     await until(() => host.receipt(id).state === 'waiting');

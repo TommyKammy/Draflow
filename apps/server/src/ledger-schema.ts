@@ -39,6 +39,7 @@ export const ledgerTables = `CREATE TABLE IF NOT EXISTS publications (
           runId TEXT NOT NULL UNIQUE, workflowId TEXT NOT NULL, revision INTEGER NOT NULL,
           triggerNodeId TEXT NOT NULL, eventKey TEXT, mode TEXT NOT NULL, payload TEXT,
           state TEXT NOT NULL, acceptedAt INTEGER NOT NULL, startedAt INTEGER, stoppedAt INTEGER, outcome TEXT,
+          restoredAt INTEGER,
           FOREIGN KEY(workflowId, revision) REFERENCES publications
         );
         CREATE INDEX IF NOT EXISTS queue ON runs(state);
