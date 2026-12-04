@@ -211,9 +211,9 @@ I1a-04 で、次をキットの契約と case として定める。Prood は、�
 | --- | --- | --- | --- |
 | 1 | **配送キュー（D-I1）。** `dueChange.requested` と `approval.decision.committed` を、outbox と同じトランザクションで積む。Phase 8 と同じ claim・lease・confirm で取り出す。読み直しても `eventId` は変えない | capability `workflowDelivery`：`claim({ tenantId, consumer, leaseMs, limit })` と `confirm({ tenantId, deliveryId, leaseToken, outcome })`。配送は `deliveryId`・`leaseToken`・`eventId`・`eventType`・`attempt`・`payload` を持つ | 業務の確定と同時に積まれ、`beforeCommit` の障害では積まれない。lease 切れで同じ `eventId` が再配送される。lease を失った confirm は効かない。confirm の再送は同じ結果 |
 | 2 | **`delayDays`。** `dueChange.requested` の payload に、プロジェクトのタイムゾーンで換算した整数で入れる | 起動の配送の `payload` に `operationId`・`subjectContentVersion`・`delayDays` を含める | `delayDays` が安全な整数で、申請の期限と申請時の期限の差に一致する |
-| 3 | **委任主体での適用（D-I4）。** Draflow は `actor` を渡さない。Prood が申請記録から固定した主体で、`executeOperation` と `cancelOperation` を実行する | capability `commands`：`commands(tenantId)` が `HostCommandPort`（`@draflow/host-command`）を返す。コマンドの種類は `apply`・`close`・`recordReflection` | 主体を渡さずに適用できる。申請者の権限が失われていれば `forbidden` |
+| 3 | **委任主体での適用（D-I4）。** Draflow は `actor` を渡さない。Prood が申請記録から固定した主体で、`executeOperation` と `cancelOperation` を実行する | capability `commands`：`commands(tenantId)` が `HostCommandPort`（`@draflow/host-command`）を返す。コマンドの種類は `apply`・`close`・`record` | 主体を渡さずに適用できる。申請者の権限が失われていれば `forbidden` |
 | 4 | **`expectedRecordVersion` を求めない。** 適用で照合するのは内容版とタスクの現在の `dueOn` で、期限以外の更新で `recordVersion` が進んだだけなら適用する | `apply` の入力に版を含めない | 別の項目の編集の後でも適用できる。期限の手動変更の後は `stale_subject` で拒否し、業務も成功用の outbox も変えない |
-| 5 | **反映済みの記録（D-I5）。** 外部カレンダーへの反映の結果を、元の `operationId` を参照する別のコマンドで記録する。期限を再 commit しない | `recordReflection` の入力は反映先・結果・外部のキー。観測に `reflections(tenantId, operationId)` を足す | 記録しても `recordVersion` と `subjectContentVersion` が変わらない。同じ `commandId` の再送は保存した結果を返す。適用前の operation には記録できない |
+| 5 | **反映済みの記録（D-I5）。** 外部カレンダーへの反映の結果を、元の `operationId` を参照する別のコマンドで記録する。期限を再 commit しない | `record` の入力は反映先・結果・外部のキー。観測に `reflections(tenantId, operationId)` を足す | 記録しても `recordVersion` と `subjectContentVersion` が変わらない。同じ `commandId` の再送は保存した結果を返す。適用前の operation には記録できない |
 | 6 | **画面と HTTP（D-I6）。** PO の判断に従う | キットの対象外 | — |
 | 7 | **port による取消で operation を閉じる。** | I1a-01b で追加済み（`business.port-cancel-closes`） | 追加済み |
 
