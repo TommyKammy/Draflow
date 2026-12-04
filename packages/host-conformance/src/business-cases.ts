@@ -108,7 +108,7 @@ export const businessCases: readonly ConformanceCase[] = [
           reason: 'receipt_mismatch',
         });
       });
-      const bare = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: 'y' });
+      const bare = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-11' });
       await unchanged(host, scene, async () => {
         assert.deepEqual(await applyAs(host, scene, bare.operationId, 'bare'), {
           status: 'rejected',
@@ -117,7 +117,7 @@ export const businessCases: readonly ConformanceCase[] = [
       });
 
       const other = await approvedRequest(host);
-      const plain = await host.openOperation({ tenantId: other.scene.tenantId, actor: other.scene.requester, value: 'z' });
+      const plain = await host.openOperation({ tenantId: other.scene.tenantId, actor: other.scene.requester, value: '2027-02-12' });
       await unchanged(host, other.scene, async () => {
         assert.deepEqual(
           await applyAs(host, other.scene, plain.operationId, 'borrowed', { receiptRef: other.receipt.receiptId }),
