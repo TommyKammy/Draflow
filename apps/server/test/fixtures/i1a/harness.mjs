@@ -43,13 +43,18 @@ const CAPABILITIES = ['workflowDelivery', 'commands'];
  * Prood, through its own conformance host (`tests/contracts/prood-conformance-host.ts` in
  * the checkout at `PROOD_CHECKOUT`, built). Its database is SQLite, or PostgreSQL at
  * `DATABASE_URL` when `PROOD_TEST_DB=postgres`, as in Prood's own tests. Skipped without a
- * checkout, and until Prood's host has the capabilities the reference flow needs.
+ * checkout, on a Node that cannot strip TypeScript types, and until Prood's host has the
+ * capabilities the reference flow needs.
  */
 export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
   const driver = { name: 'Prood', adapter: testHostAdapter, policies: testHostDriver.policies };
   if (!checkout) return { ...driver, skip: 'PROOD_CHECKOUT is not set' };
   const file = resolve(checkout, 'tests/contracts/prood-conformance-host.ts');
   if (!existsSync(file)) return { ...driver, skip: 'the Prood checkout has no conformance host' };
+  // Prood's host is TypeScript source, which Node loads only with type stripping: on by
+  // default from Node 22.18, and behind --experimental-strip-types from 22.6.
+  if (!process.features.typescript)
+    return { ...driver, skip: 'this Node cannot load TypeScript: use Node 22.18 or later, or set NODE_OPTIONS=--experimental-strip-types' };
   const { openProodConformanceHost } = await import(pathToFileURL(file).href);
   const create = () => openProodConformanceHost({ driver: process.env.PROOD_TEST_DB === 'postgres' ? 'postgres' : 'sqlite' });
   const probe = await create();

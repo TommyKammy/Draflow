@@ -614,5 +614,7 @@ conformance kit's test host adapter are in `test/fixtures/i1a/due-change.mjs`, a
 recovery) run against every host driver in `test/fixtures/i1a/harness.mjs`: the test host,
 and Prood when `PROOD_CHECKOUT` names a built Prood checkout. The Prood driver opens Prood's
 own conformance host (`tests/contracts/prood-conformance-host.ts`), on SQLite, or on
-PostgreSQL at `DATABASE_URL` with `PROOD_TEST_DB=postgres`. Its tests are skipped, with the
-reason, while that host has no `workflowDelivery` or `commands`.
+PostgreSQL at `DATABASE_URL` with `PROOD_TEST_DB=postgres`. That host is TypeScript, so it
+needs Node 22.18 or later, or `NODE_OPTIONS=--experimental-strip-types` from Node 22.6. Its
+tests are skipped, with the reason, on an older Node and while that host has no
+`workflowDelivery` or `commands`.
