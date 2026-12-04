@@ -4,9 +4,10 @@
 // `ConformanceHost`, so the same tests run against any host with a driver (I1a plan 5).
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createTestHost } from '@draflow/host-conformance';
 import { createRuleEvaluateNode } from '@draflow/rule-node';
 import { WorkflowWorker } from '../../../dist/workflow-worker.js';
@@ -22,16 +23,43 @@ export const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + 
 /**
  * A host the I1a tests run against: `create` returns its `ConformanceHost`, and `adapter`
  * the worker's adapters for one of its tenants. `policies` picks the approval policies of
- * the two routes from a scene.
+ * the two routes from a scene. `skip` says why the host cannot run the tests yet, as the
+ * conformance kit skips a case whose capability a host lacks.
  */
 export const testHostDriver = {
   name: 'test host',
+  skip: false,
   // A prefix keeps tenants apart when the tests share one PostgreSQL ledger.
-  create: () => createTestHost({ idPrefix: randomUUID() + ':' }),
+  create: async () => createTestHost({ idPrefix: randomUUID() + ':' }),
   adapter: testHostAdapter,
   // The test host has one single-approver policy; the routes are told apart by the node that ran.
   policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
 };
+
+/** What the reference flow needs of a host beyond approvals (I1a-01a). */
+const CAPABILITIES = ['workflowDelivery', 'commands'];
+
+/**
+ * Prood, through its own conformance host (`tests/contracts/prood-conformance-host.ts` in
+ * the checkout at `PROOD_CHECKOUT`, built). Its database is SQLite, or PostgreSQL at
+ * `DATABASE_URL` when `PROOD_TEST_DB=postgres`, as in Prood's own tests. Skipped without a
+ * checkout, and until Prood's host has the capabilities the reference flow needs.
+ */
+export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
+  const driver = { name: 'Prood', adapter: testHostAdapter, policies: testHostDriver.policies };
+  if (!checkout) return { ...driver, skip: 'PROOD_CHECKOUT is not set' };
+  const file = resolve(checkout, 'tests/contracts/prood-conformance-host.ts');
+  if (!existsSync(file)) return { ...driver, skip: 'the Prood checkout has no conformance host' };
+  const { openProodConformanceHost } = await import(pathToFileURL(file).href);
+  const create = () => openProodConformanceHost({ driver: process.env.PROOD_TEST_DB === 'postgres' ? 'postgres' : 'sqlite' });
+  const probe = await create();
+  const missing = CAPABILITIES.filter((capability) => !probe[capability]);
+  await probe.close?.();
+  return { ...driver, create, skip: missing.length > 0 && `Prood's host has no ${missing.join(' or ')} yet (I1a-01a)` };
+}
+
+/** Every host the I1a tests run against. */
+export const DRIVERS = [testHostDriver, await proodDriver()];
 
 /**
  * Receivers that keep each Idempotency-Key's answer, as keyed receivers do. The calendar
@@ -90,7 +118,7 @@ export function fastClock() {
  * reference workflow stays active in it.
  */
 export async function setup(t, { driver = testHostDriver, adapter: wrap = (adapter) => adapter, business, host = {} } = {}) {
-  const kit = driver.create();
+  const kit = await driver.create();
   const scene = await kit.setup();
   const remote = receivers();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-i1a-'));
