@@ -45,7 +45,7 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
 | 経路から承認者へ（手順2〜3） | Rule Evaluate は出力 0 が Matched、出力 1 が Not matched、invalid は error 出力（ADR 0002）。承認ノードの `policyId` はノードのパラメータ。Prood の `allowedStepIds` の既定は `["manager"]` | 2つの承認ノードを置き、Matched 側は管理者の方針、Not matched 側は依頼者の方針を指す。step は両方 `manager` のままにし、Prood の `allowedStepIds` は変えない | 既存で充足 |
 | 適用コマンドの呼出し（手順5） | Workflow からホストの業務コマンドを呼ぶ手段がない。Phase 8 の `executeBusiness` は業務 run 専用で、引数が自動化ルールの配送に結び付いている | ホスト業務コマンドの port とノードを足す（[D-I3](#d-i3適用コマンドの呼び方)）。設計は ADR-C で決める | 新規 |
 | 取消・取下げ | Prood の取下げは、待っている承認申請と operation を同じトランザクションで閉じ、`canceled` の決定イベントを出す。Draflow の run の取消は ADR 0003 §7 で `ApprovalPort.cancel` を呼ぶが、閉じるのは承認申請だけである。取り消した run は承認の分岐に進まないので、[参照 workflow](#4-参照-workflow) の close も通らない。キットのテスト用ホストも、承認申請の取消では operation を open のまま残す | Prood からの取下げはそのまま使う。Draflow からの取消では、Workflow 由来の承認申請を port で取り消したとき、Prood が同じトランザクションで operation も `canceled` で閉じるよう、ホストの契約を広げる（[第6節](#6-prood-との契約)の7）。キットに case を足し、テスト用ホストで通す | 小さな拡張 |
-| 通知と外部カレンダー mock（手順6） | 記録付き HTTP（Phase 4.3 の `effects`）で、キーと結果不明の照合がある。ただし `beginJournal` は effect を run ID・ノード・visit・item で予約し、キーは予約時の `randomUUID()` である | 同じ run の中の再送はそのまま使える。本番 redrive などで別の run に替わると、同じ反映が新しいキーで送られる（I-03 に反する）。副作用のキーを、論理操作と副作用 step（`operationId` とノード）から決まる値にし、run を越えて同じ予約を使う（企画書第9.2節）。設計は ADR-C で決める。mock サーバーは試験の中に置く。反映結果を Prood に伝えるかは [D-I5](#d-i5失敗時の表示) で決める | 設計判断 |
+| 通知と外部カレンダー mock（手順6） | 記録付き HTTP（Phase 4.3 の `effects`）で、キーと結果不明の照合がある。ただし `beginJournal` は effect を run ID・ノード・visit・item で予約し、キーは予約時の `randomUUID()` である | 同じ run の中の再送はそのまま使える。本番 redrive などで別の run に替わると、同じ反映が新しいキーで送られる（I-03 に反する）。副作用のキーを、論理操作と副作用 step（`operationId` とノード）から決まる値にし、run を越えて同じ予約を使う（企画書第9.2節）。設計は ADR-C で決める。mock サーバーは試験の中に置く。反映結果は [D-I5](#d-i5失敗時の表示) のとおり `record` コマンドで Prood に伝える | 設計判断 |
 | 表示（企画書第11.2節・第13.2節） | Prood の受信箱は Workflow 由来の承認を同じ受信箱に出す（D1）。申請・回答・適用の HTTP API と Web UI は未実装 | 「承認済みだが期限未更新」「期限更新済みだが外部カレンダー未反映」を示す必要がある（[D-I5](#d-i5失敗時の表示)） | Prood に依頼 |
 | 状態機械（S1a） | 未実装。企画書 v0.3 で S1a は I1a に統合され、純粋関数だけを作る | `planTransition` と定義検証を rules の subpath に置く（I1a-02） | 新規 |
 | ADR-C | 企画書第15.1節は「I1a 着手前」に確定するとしている | [ADR 0004](adr/0004-modes-commands-lifecycle.md)（I1a-00）で提案した | 新規 |
@@ -53,7 +53,7 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
 
 ## 3. 決めること
 
-推奨案を先に書く。PO の判断が要るのは D-I5 と D-I6 で、残りは ADR-C と Prood との合意で確定する。
+推奨案を先に書く。PO の判断が要った D-I5 と D-I6 は、2026-12-04 に推奨案で確定した。残りは ADR-C と Prood との合意で確定する。
 
 ### D-I1　Workflow 向けの配送経路
 
@@ -96,7 +96,7 @@ Prood からの完了報告を、Prood リポジトリで次のとおり確か�
   - 後者は、Draflow がカレンダーへの反映を終えた後に、Prood の別のコマンド（元の `operationId` を参照し、別の `commandId`）で反映済みを記録する。Prood はタスク画面にこれを表示する。期限の更新を再 commit しない（企画書 v0.2 第13.2節の手順5と同じ扱い）。
   - Draflow の Workflow の状態一般（承認待ち・外部反映待ちなど）を Prood に配送する仕組みは、I1a では作らない。必要なら I1b で判断する。
 - **代替案：** 後者を Draflow の運用 UI の run 状態だけで示す。Prood 側の作業は減るが、利用者は Prood で未反映に気付けない。
-- **PO の判断が必要。** 企画書第11.2節の「Workflow の状態を Prood に表示するための情報は Prood へ配送する」を、この推奨で満たすとみなしてよいか。
+- **確定（2026-12-04、PO）：** 推奨案で確定した。企画書第11.2節の「Workflow の状態を Prood に表示するための情報は Prood へ配送する」は、この推奨で満たすとみなす。
 
 ### D-I6　申請・回答の画面と HTTP
 
@@ -104,7 +104,7 @@ Prood の報告では、期限変更の申請・承認の回答・適用コマ�
 
 - **推奨：** Draflow と Prood の結線（I1a-01・03）は、インプロセスの呼出しで先に進める。Prood には、申請と回答の HTTP API と画面（U-01）を並行して依頼する。適用コマンドは Draflow がインプロセスで呼ぶので、HTTP にしない。
 - **完了の条件：** I1a の完了判定には U-01 を含める。結線の試験は画面の完成を待たない。
-- **PO の判断が必要。** U-01 を I1a の完了条件に入れるか、I1b に送るか。
+- **確定（2026-12-04、PO）：** 推奨案で確定した。U-01 を I1a の完了条件に含め、I1b には送らない。
 
 ## 4. 参照 workflow
 
@@ -186,14 +186,14 @@ Event(dueChange.requested)
 | I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | Prood でキットの追加 case が `skipped` なしで通る |
 | I1a-01c-P | `prood-worker.mjs` を、I1a-01c-T の構成に Prood の adapter を渡す形にする | Draflow | I1a-01a・01c-T | 既存の Prood 業務試験が同じ結果。参照 workflow が Prood の上で起動から適用まで進む |
 | I1a-01d-P・03-P | I1a-01d-T・03-T の試験を Prood に対して流し、CI の Prood 固定コミットを上げる | Draflow（試験）、Prood（必要な修正） | I1a-01c-P | 同じ試験が Prood で `skipped` なしで通る。H-A の両方担当の項目と P-01 を閉じる |
-| U-01 | Prood：申請・回答の HTTP API と画面（D-I6） | Prood | I1a-01a | D-I6 の判断による |
+| U-01 | Prood：申請・回答の HTTP API と画面（D-I6） | Prood | I1a-01a | 申請と回答を Prood の HTTP API と画面から行える。「承認済みだが期限未更新」と「期限更新済みだが外部カレンダー未反映」を Prood のタスク画面に表示する（D-I5） |
 | I1a-05 | キットの配布を .tgz + `pnpm.overrides` に移す（[第6節](#キットの受け渡し)） | Draflow、Prood | I1a の完了 | 契約の型がほかのパッケージに依存しない。Prood がローカルパッチ0件で取り込める |
 
 ### 完了の定義
 
 - **Draflow の I1a 完了：** 末尾が `T` の Issue と I1a-04 が終わり、受入表のすべての項目がテスト用ホストで、SQLite と PostgreSQL の両方で通る。
-- **I1a の完了：** 末尾が `P` の Issue が終わり、同じ試験が Prood で `skipped` なしで通る。H-A の両方担当の項目、X-09、P-01 を Prood で閉じる。U-01 を含めるかは D-I6 の判断による。
-- 待つしかないものは、Prood 固有の挙動の確認と PO の判断（D-I5・D-I6）だけである。どちらも Draflow の作業を止めない。
+- **I1a の完了：** 末尾が `P` の Issue が終わり、同じ試験が Prood で `skipped` なしで通る。H-A の両方担当の項目、X-09、P-01 を Prood で閉じる。U-01 も終わっている（D-I6）。
+- 待つしかないものは、Prood 固有の挙動の確認だけである。Draflow の作業は止めない。
 
 ### テスト用ホストを甘くしない
 
@@ -214,7 +214,7 @@ I1a-04 で、次をキットの契約と case として定める。Prood は、�
 | 3 | **委任主体での適用（D-I4）。** Draflow は `actor` を渡さない。Prood が申請記録から固定した主体で、`executeOperation` と `cancelOperation` を実行する | capability `commands`：`commands(tenantId)` が `HostCommandPort`（`@draflow/host-command`）を返す。コマンドの種類は `apply`・`close`・`record` | 主体を渡さずに適用できる。申請者の権限が失われていれば `forbidden` |
 | 4 | **`expectedRecordVersion` を求めない。** 適用で照合するのは内容版とタスクの現在の `dueOn` で、期限以外の更新で `recordVersion` が進んだだけなら適用する | `apply` の入力に版を含めない | 別の項目の編集の後でも適用できる。期限の手動変更の後は `stale_subject` で拒否し、業務も成功用の outbox も変えない |
 | 5 | **反映済みの記録（D-I5）。** 外部カレンダーへの反映の結果を、元の `operationId` を参照する別のコマンドで記録する。期限を再 commit しない | `record` の入力は反映先・結果・外部のキー。観測に `reflections(tenantId, operationId)` を足す | 記録しても `recordVersion` と `subjectContentVersion` が変わらない。同じ `commandId` の再送は保存した結果を返す。適用前の operation には記録できない |
-| 6 | **画面と HTTP（D-I6）。** PO の判断に従う | キットの対象外 | — |
+| 6 | **画面と HTTP（D-I6）。** 申請・回答の HTTP API と画面を U-01 として作る。I1a の完了条件に含める | キットの対象外 | — |
 | 7 | **port による取消で operation を閉じる。** | I1a-01b で追加済み（`business.port-cancel-closes`） | 追加済み |
 
 7 の詳細は [ADR 0004](adr/0004-modes-commands-lifecycle.md) §4 のとおりである。`ApprovalPort` と `ApprovalDecision` の型は変えない。Prood の `allowedStepIds` の既定（`["manager"]`）のままで足りる。
@@ -241,7 +241,7 @@ I1a-04 で、次をキットの契約と case として定める。Prood は、�
 | X-10 | Draflow の operator・admin が resume・redrive で承認を成立させられない | I1a-03-T、03-P（H1a の試験を Prood の上で再実行） |
 | S-01・S-04 | 状態機械の定義検証と、guard 未一致で業務更新を起こさないこと（純粋関数分） | I1a-02（完了） |
 | P-01 | SQLite と PostgreSQL で同じ結果 | I1a-01d-T・03-T、01d-P・03-P |
-| U-01 | 申請・回答の画面 | D-I6 による |
+| U-01 | 申請・回答の画面と、未適用・未反映の表示 | U-01（Prood）。I1a の完了条件に含める（D-I6） |
 
 拒否された要求で、業務レコード、承認の確定結果、成功用の outbox、外部 mock の副作用が変化しないことも、各試験で確かめる（企画書第14.2節の末尾）。
 
