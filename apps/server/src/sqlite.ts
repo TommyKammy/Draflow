@@ -1652,8 +1652,13 @@ export class ExecutionLedger {
     const json = JSON.stringify(result);
     if (Buffer.byteLength(json) > 1024 * 1024) throw new Error('Reconciliation data exceeds 1 MiB');
     return this.#transaction(() => {
-      if (this.get(id)?.state !== 'review') return false;
+      // A finished run's effect is unknown only after markRestored (ADR 0004 §7). Settling it
+      // records what the receiver did without reopening the run, so compensation can start.
+      const finished = this.get(id)?.state === 'finished';
+      if (this.get(id)?.state !== 'review' && !finished) return false;
+      if (finished && decision === 'retryKeyed') return false;
       if (this.#businessEnabled && id === key && this.isBusinessRun(id)) {
+        if (finished) return false;
         if (this.canceled(id) && decision === 'retryKeyed') return false;
         // An applied decision is verified at the receiver; it cannot manufacture a successful receipt.
         const lookupOnly = decision === 'applied' || this.canceled(id);
@@ -1692,7 +1697,7 @@ export class ExecutionLedger {
         'reconciled:' + decision,
         key,
       );
-      this.#prepare("UPDATE runs SET state='queued' WHERE runId=?").run(id);
+      if (!finished) this.#prepare("UPDATE runs SET state='queued' WHERE runId=?").run(id);
       return true;
     });
   }
@@ -1757,14 +1762,16 @@ export class ExecutionLedger {
    * keys are derived, so the host returns what it stored. Effects are another matter,
    * because the restored ledger does not know what was sent after the backup:
    *
-   * - every effect not known to have succeeded becomes `unknown`, here and in
-   *   `operation_effects`, and a run sending one goes to review. A run's row for an
+   * - every effect not known to have succeeded becomes `unknown`, in `operation_effects`
+   *   and for each run that can still send it (one that has not finished, or one redrive
+   *   can reopen), and a run sending one goes to review. A finished run's unknown effect is
+   *   settled by `reconcile` without reopening the run. A run's row for an
    *   operation-scoped effect it has not claimed stays `unsent`: its operation key is not
    *   known until the node evaluates it, so the run resumes and the journal holds the shared
    *   effect for review before any decision can settle the row alone;
    * - every run that has not finished gets `restoredAt`, so the effects it reserves from
    *   now on go to review too (see `beginJournal`). So does every finished run that can be
-   *   reopened: the root of a compensation that can still start steps (each step's run
+   *   reopened: a root with confirmed compensation steps not yet compensated (each step's run
    *   inherits the root's mark), and a run that redrive can reopen, with the children it
    *   reopens. Their redrive may already have run after the backup. The mark stays.
    *
@@ -1776,7 +1783,9 @@ export class ExecutionLedger {
       let runs = Number(
         this.#prepare(
           `UPDATE runs SET restoredAt=? WHERE state<>'finished'
-          OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')`,
+          OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')
+          OR (runId IN (SELECT root FROM compensationSteps)
+            AND runId NOT IN (SELECT root FROM compensations WHERE state='compensated'))`,
         ).run(now).changes,
       );
       const reopenable = new Set<string>();
@@ -1790,27 +1799,29 @@ export class ExecutionLedger {
         "UPDATE runs SET restoredAt=? WHERE runId=? AND state='finished' AND (restoredAt IS NULL OR restoredAt<>?)",
       );
       for (const id of reopenable) runs += Number(markFinished.run(now, id, now).changes);
+      // Only a run that can still send an effect needs it held: one that has not finished, or
+      // one redrive can reopen. Another finished run's unsent effect can never be sent.
       const scoped = new Map<string, boolean>();
-      const unclaimed = this.#prepare(
-        `SELECT e.key,e.nodeId,r.workflowId,r.revision FROM effects e JOIN runs r ON r.runId=e.runId
-        WHERE e.state<>'success' AND e.operationKey IS NULL`,
+      const unclaimedScoped = (row: Record<string, unknown>) => {
+        if (row.operationKey != null) return false;
+        const id = JSON.stringify([row.workflowId, row.revision, row.nodeId]);
+        if (!scoped.has(id)) {
+          const node = this.publication(String(row.workflowId), Number(row.revision)).workflow.nodes.find(
+            (n) => n.id === String(row.nodeId),
+          );
+          scoped.set(id, node !== undefined && hasOperationKey(node));
+        }
+        return scoped.get(id)!;
+      };
+      const held = this.#prepare(
+        `SELECT e.key,e.runId,e.nodeId,e.operationKey,r.state,r.workflowId,r.revision
+        FROM effects e JOIN runs r ON r.runId=e.runId WHERE e.state<>'success'`,
       )
         .all()
-        .filter((row) => {
-          const id = JSON.stringify([row.workflowId, row.revision, row.nodeId]);
-          if (!scoped.has(id)) {
-            const node = this.publication(String(row.workflowId), Number(row.revision)).workflow.nodes.find(
-              (n) => n.id === String(row.nodeId),
-            );
-            scoped.set(id, node !== undefined && hasOperationKey(node));
-          }
-          return scoped.get(id);
-        })
-        .map((row) => String(row.key));
-      const marked = this.#prepare("UPDATE effects SET state='unknown' WHERE state<>'success'").run().changes;
-      const hold = this.#prepare("UPDATE effects SET state='unsent' WHERE key=?");
-      for (const key of unclaimed) hold.run(key);
-      const effects = Number(marked) - unclaimed.length;
+        .filter((row) => (row.state !== 'finished' || reopenable.has(String(row.runId))) && !unclaimedScoped(row));
+      const hold = this.#prepare("UPDATE effects SET state='unknown' WHERE key=?");
+      for (const row of held) hold.run(String(row.key));
+      const effects = held.length;
       const operationEffects = this.#prepare(
         "UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE state<>'success'",
       ).run().changes;
@@ -1825,7 +1836,7 @@ export class ExecutionLedger {
         this.#prepare("UPDATE runs SET state='review' WHERE runId=?").run(String(run.runId));
         if (run.startedAt != null) this.#recordPause(String(run.runId));
       }
-      return { runs, effects: Number(effects), operationEffects: Number(operationEffects), review: review.length };
+      return { runs, effects, operationEffects: Number(operationEffects), review: review.length };
     });
   }
 

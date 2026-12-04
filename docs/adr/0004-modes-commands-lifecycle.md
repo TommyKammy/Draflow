@@ -263,10 +263,11 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - `effects` と `operation_effects` で `success` でない行。バックアップの後に送られたかもしれない。
   - 行がない副作用。バックアップの後に予約して送ったものは、復元した台帳に行がない。たとえば、承認を待っていた run が、バックアップの後で再開して HTTP を送った場合である。復元した承認から同じ run が再開すると、§3 の「行がない」規則では送ってしまう。
 - **CLI。** 復元の後、ホストを起動する前に、`markRestored`（`apps/server/dist/mark-restored.js`）を実行する。このコマンドは、1つのトランザクションで次のことを行い、件数を返す。
-  - `effects` と `operation_effects` の `success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。
+  - `operation_effects` と、まだ送れる run（終端でない run と、下の redrive で開き直せる run）の `effects` で、`success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。ほかの終わった run の `unsent` の行は、もう送られないので変えない。
+  - 終わった run の `unknown` の行は、`reconcile` の `applied` か `notApplied` で、run を開き直さずに確定できる。確定するまでは、その run の補償を始められない。
   - 例外は、operation 単位のノードで、run がまだ取得（claim）していない行である。operation のキーはノードが式を評価するまで分からないので、`unsent` のまま残し、run を `review` にしない。run は再開し、下の規則で共有の行を `unknown` にしてから `review` になる。共有の行がないまま照合で `applied` にすると、別の run が送ってしまうからである。
   - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
-  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。終わった run でも、開き直せるものには付ける。補償をまだ始められる root（`compensations` が `compensated` でない）と、redrive の地点（`recoveryPoints` の `data` が残るもの）を持つ run、その地点が開き直す子の run である。補償の各段と redrive が起動する子は印を受け継ぐ。バックアップの後で、既に redrive や補償を行ったかもしれないからである。
+  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。終わった run でも、開き直せるものには付ける。確定した補償の段を持ち、補償が済んでいない root（`compensations` の行がまだないものを含む）と、redrive の地点（`recoveryPoints` の `data` が残るもの）を持つ run、その地点が開き直す子の run である。補償の各段と redrive が起動する子は印を受け継ぐ。バックアップの後で、既に redrive や補償を行ったかもしれないからである。
 - **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。
   - 印は消さない。redrive で開き直した run も同じに扱う。
   - run が起動する子 Workflow と補償の run は、印を受け継ぐ。バックアップの後で、子の run が既に送っているかもしれないからである。
