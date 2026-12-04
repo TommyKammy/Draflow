@@ -243,19 +243,34 @@ export function createTestHost(
       if (!task) return { status: 'unknown' };
       return task.state === 'pending' ? { status: 'pending' } : { status: 'terminal', decision: decision(task) };
     },
+    // Draflow cancels a request when it cancels the run (ADR 0004 §4). The open operation
+    // closes in the same commit, also after a decision, which the cancel never changes.
     async cancel(requestId: string, key: string) {
       const t = tenant(tenantId);
       const task = t?.tasks.get(requestId);
       if (!t || !task) throw new Error('Unknown approval request');
+      const operation = t.operations.get(task.operationId);
+      const close = () => {
+        if (operation?.state !== 'open') return;
+        operation.state = 'canceled';
+        businessEvent(t, 'operation.canceled', operation.operationId, 'approval-cancel:' + key);
+      };
       if (task.state === 'pending') {
         return commit(() => {
           decide(t, task, 'canceled');
           task.cancelKey = key;
+          close();
           return { status: 'canceled' as const };
         });
       }
       if (task.state === 'canceled' && task.cancelKey === key) return { status: 'canceled' };
-      return { status: 'alreadyTerminal', decision: decision(task) };
+      const terminal = { status: 'alreadyTerminal' as const, decision: decision(task) };
+      // Applied first, or already closed: nothing changes.
+      if (operation?.state !== 'open') return terminal;
+      return commit(() => {
+        close();
+        return terminal;
+      });
     },
   });
 

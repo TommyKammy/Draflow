@@ -271,6 +271,37 @@ test("a run's cancel withdraws the host's pending request, and the run takes no 
   assert.deepEqual(await branchesRun(host, id), []);
 });
 
+test("a run canceled after a decision closes the host's open operation and keeps the decision", async (t) => {
+  const { remote, scene, open, start, answer, deliver } = await setup(t);
+  const host = open();
+  // The decided branches wait for an event, as a run on its way to its closing command would.
+  const doc = flow(scene);
+  for (const node of doc.nodes.filter((n) => n.id === 'approved' || n.id === 'rejected'))
+    Object.assign(node, { type: 'draflow.wait', parameters: { mode: 'event', dueAt: Date.now() + 86_400_000 } });
+  host.activate('approval', host.publish(doc));
+  for (const kind of ['approve', 'reject']) {
+    const { id, operationId, requestId } = await start(host);
+    assert.equal((await answer(requestId, kind)).status, 'accepted');
+    await deliver(host);
+    await until(() => host.waitInfo(id)?.mode === 'event');
+    const result = kind === 'approve' ? 'approved' : 'rejected';
+    const receipt = await remote.receipt(scene.tenantId, requestId);
+    assert.equal(receipt.result, result);
+
+    host.cancel(id);
+    await until(() => host.approvalBinding(id)?.cancelState === 'confirmed');
+    await until(() => host.receipt(id).state === 'finished');
+    assert.equal(host.receipt(id).outcome, 'canceled');
+    assert.deepEqual(await remote.receipt(scene.tenantId, requestId), receipt, 'the decision is kept');
+    assert.equal(JSON.parse(host.approvalBinding(id).decision).result, result);
+    const closes = (await remote.businessEvents(scene.tenantId)).filter(
+      (event) => event.operationId === operationId && event.eventType === 'operation.canceled',
+    );
+    assert.equal(closes.length, 1, 'the operation is closed once');
+    assert.ok(host.transitions(id).some((row) => row.reason === 'approval:cancel-terminal:' + result));
+  }
+});
+
 test('a redrive after an approval reuses the host request, and the business update then commits', async (t) => {
   const { remote, scene, calls, open, start, answer, deliver } = await setup(t);
   const host = open();
