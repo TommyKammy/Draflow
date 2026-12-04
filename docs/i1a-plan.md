@@ -179,8 +179,8 @@ Event(dueChange.requested)
 | I1a-01b | ホスト業務コマンドの port とノード、run を越える副作用キー、port による取消で operation を閉じる case | Draflow | I1a-00 | 完了（#84〜#86） |
 | I1a-02 | S1a：`planTransition` と定義検証、Rule guard | Draflow | なし | 完了（#88） |
 | I1a-03（復元） | 復元後の副作用の印付け（ADR 0004 §7） | Draflow | I1a-00 | 完了（#87） |
-| I1a-04 | キットへの契約の追加（[第6節](#6-prood-との契約)の1〜5）と、テスト用ホストでの実装 | Draflow | I1a-01b | 追加した case がテスト用ホストで通る。Prood が未実装の case は Prood の実行で `skipped` になる |
-| I1a-01c-T | ホストの adapter（承認 port、コマンド port、配送）を受け取るワーカーの構成と、参照 workflow。D-I2 の実行レーン | Draflow | I1a-04 | 参照 workflow が、テスト用ホストの上で起動から適用・反映済みの記録まで進む。既存の Prood 業務試験が同じ結果 |
+| I1a-04 | キットへの契約の追加（[第6節](#6-prood-との契約)の1〜5）と、テスト用ホストでの実装 | Draflow | I1a-01b | 完了（#90） |
+| I1a-01c-T | ホストの adapter（承認 port、コマンド port、配送）を受け取るワーカーの構成と、参照 workflow。D-I2 の実行レーン | Draflow | I1a-04 | 完了（#91）。`WorkflowWorker`（`apps/server/src/workflow-worker.ts`）と、参照 workflow・テスト用ホストの adapter（`apps/server/test/fixtures/i1a/due-change.mjs`） |
 | I1a-01d-T | 縦断試験（I-01、Draflow からの取消を含む）を、ホストを引数に取る形で書く | Draflow | I1a-01c-T | 正常・却下・期限切れ・取消が、テスト用ホストで SQLite と PostgreSQL の両方で通る。却下・期限切れ・取消の後で operation が閉じている |
 | I1a-03-T | 障害境界と redrive（I-02・I-03・X-04・X-05・X-07・X-10）を、同じ形で書く | Draflow | I1a-01d-T | 下の受入表のとおり。テスト用ホストで SQLite と PostgreSQL の両方で通る |
 | I1a-01a | Prood：第6節の契約の実装 | Prood | I1a-04 のキット | Prood でキットの追加 case が `skipped` なしで通る |
