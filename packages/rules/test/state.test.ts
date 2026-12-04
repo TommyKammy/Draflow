@@ -155,6 +155,15 @@ describe('state definitions (S-01)', () => {
     expect(issuesOf(resolved(), { stateLimits: { maxTransitions: 6 } })).toEqual([
       { code: 'limit_exceeded', reason: 'too_many_transitions', path: '/transitions' },
     ]);
+    // More guards than transitions cannot be valid; none of them is read or checked.
+    let read = 0;
+    const many = resolved((parts) => {
+      const guard = parts.guards[0]!;
+      parts.guards = Array.from({ length: 2000 }, () => guard);
+    });
+    Object.defineProperty(many.guards, 0, { get: () => (read++, {}) });
+    expect(issuesOf(many)).toEqual([{ code: 'limit_exceeded', reason: 'too_many_guards' }]);
+    expect(read).toBe(0);
     expect(issuesOf(resolved(), { stateLimits: { maxDefinitionBytes: 100 } })).toEqual([
       { code: 'limit_exceeded', reason: 'too_large', path: '' },
     ]);

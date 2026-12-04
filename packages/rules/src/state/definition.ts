@@ -95,7 +95,11 @@ export function checkState(resolved: unknown, rule: RuleLimits, state: StateLimi
 
   const guards = new Map<string, { resolved: ResolvedRuleDefinition; index: number }>();
   const list = ownData(resolved, 'guards');
-  const entries = Array.isArray(list) ? ownEntries(list, issues) : undefined;
+  // A valid definition needs at most one guard per transition, so a longer list is rejected
+  // before any entry is copied or checked.
+  const tooMany = Array.isArray(list) && (ownData(list, 'length') as number) > state.maxTransitions;
+  if (tooMany) issues.add('limit_exceeded', 'too_many_guards');
+  const entries = Array.isArray(list) && !tooMany ? ownEntries(list, issues) : undefined;
   if (!Array.isArray(list)) {
     issues.definition('invalid_type');
   } else if (entries) {

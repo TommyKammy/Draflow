@@ -145,7 +145,7 @@ Event(dueChange.requested)
 | ID の重複、参照先のない状態、終端からの遷移、終端の初期状態、曖昧な遷移、状態が0個 | `invalid_definition`（`duplicate_id`・`unknown_state`・`transition_from_terminal`・`initial_terminal`・`ambiguous_transition`・`no_states`） |
 | guard の Rule が渡されていない、使われていない、同じ revision が2つある | `missing_guard`・`unused_guard`・`duplicate_guard` |
 | guard の Rule 自体の不正 | Rule の検証結果に、`guards` での位置（`guard`）を付けて返す。使われない遷移の guard も検証する |
-| 状態数・遷移数・定義サイズの上限（256・1024・64 KiB） | `limit_exceeded`。ホストが `stateLimits` で設定し、定義からは変えられない |
+| 状態数・遷移数・定義サイズの上限（256・1024・64 KiB） | `limit_exceeded`。ホストが `stateLimits` で設定し、定義からは変えられない。遷移数の上限より多い guard は、1件も読まずに `too_many_guards` で拒否する |
 | 初期状態から届かない状態 | 警告（`unreachable_state`）。guard を無視した静的な到達性で、エラーにしない |
 | 循環、明示的な自己遷移 | 許容 |
 

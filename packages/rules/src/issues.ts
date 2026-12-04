@@ -60,7 +60,8 @@ export type IssueReason =
   | 'unused_guard'
   | 'duplicate_guard'
   | 'too_many_states'
-  | 'too_many_transitions';
+  | 'too_many_transitions'
+  | 'too_many_guards';
 
 export interface DecisionIssue {
   code: IssueCode;
