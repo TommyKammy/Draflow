@@ -1772,8 +1772,8 @@ export class ExecutionLedger {
    * - every run that has not finished gets `restoredAt`, so the effects it reserves from
    *   now on go to review too (see `beginJournal`). So does every finished run that can be
    *   reopened: a root with confirmed compensation steps not yet compensated (each step's run
-   *   inherits the root's mark), and a run that redrive can reopen, with the children it
-   *   reopens. Their redrive may already have run after the backup. The mark stays.
+   *   inherits the root's mark), a run that redrive can reopen, with the children it
+   *   reopens, and the child of a failed compensation step, which retryCompensation reopens. Their redrive may already have run after the backup. The mark stays.
    *
    * One transaction does it all. Running it again only moves the mark's time.
    */
@@ -1795,6 +1795,11 @@ export class ExecutionLedger {
         const saved = JSON.parse(String(point.data)) as { wave?: { child: string }[] };
         for (const part of saved.wave ?? []) reopenable.add(part.child);
       }
+      // retryCompensation requeues a failed step's own child instead of admitting a new one.
+      for (const step of this.#prepare(
+        "SELECT child FROM compensationSteps WHERE status='failed' AND child IS NOT NULL",
+      ).all())
+        reopenable.add(String(step.child));
       const markFinished = this.#prepare(
         "UPDATE runs SET restoredAt=? WHERE runId=? AND state='finished' AND (restoredAt IS NULL OR restoredAt<>?)",
       );
