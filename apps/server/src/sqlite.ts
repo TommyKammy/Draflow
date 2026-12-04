@@ -1763,8 +1763,8 @@ export class ExecutionLedger {
    * because the restored ledger does not know what was sent after the backup:
    *
    * - every effect not known to have succeeded becomes `unknown`, in `operation_effects`
-   *   and for each run that can still send it (one that has not finished, or one redrive
-   *   can reopen), and a run sending one goes to review. A finished run's unknown effect is
+   *   and for each run that can still send it (one inside a recorded node or in review, or a
+   *   finished one that can be reopened), and a run sending one goes to review. A finished run's unknown effect is
    *   settled by `reconcile` without reopening the run. A run's row for an
    *   operation-scoped effect it has not claimed stays `unsent`: its operation key is not
    *   known until the node evaluates it, so the run resumes and the journal holds the shared
@@ -1795,17 +1795,30 @@ export class ExecutionLedger {
         const saved = JSON.parse(String(point.data)) as { wave?: { child: string }[] };
         for (const part of saved.wave ?? []) reopenable.add(part.child);
       }
-      // retryCompensation requeues a failed step's own child instead of admitting a new one.
-      for (const step of this.#prepare(
-        "SELECT child FROM compensationSteps WHERE status='failed' AND child IS NOT NULL",
+      // retryCompensation requeues a failed step's own child instead of admitting a new one, and
+      // a parallel wave still running keeps its failed children for the redrive point it will
+      // leave once every sibling settles.
+      for (const row of this.#prepare(
+        `SELECT child FROM compensationSteps WHERE status='failed' AND child IS NOT NULL
+        UNION SELECT child FROM parallelWork WHERE status='failed'`,
       ).all())
-        reopenable.add(String(step.child));
+        reopenable.add(String(row.child));
       const markFinished = this.#prepare(
         "UPDATE runs SET restoredAt=? WHERE runId=? AND state='finished' AND (restoredAt IS NULL OR restoredAt<>?)",
       );
       for (const id of reopenable) runs += Number(markFinished.run(now, id, now).changes);
-      // Only a run that can still send an effect needs it held: one that has not finished, or
-      // one redrive can reopen. Another finished run's unsent effect can never be sent.
+      // Only a run that can still send an effect needs it held: one inside a recorded node, which
+      // goes to review below, one already in review, or a finished one redrive can reopen. A run
+      // past the node never sends that row again, and a finished run's row is settled by
+      // reconcile; marking a row no decision can reach would stop the run when it finishes.
+      const inside = new Set(
+        this.#prepare(
+          `SELECT runId FROM runs WHERE state='review' OR (state IN ('queued','running','interrupted')
+          AND runId IN (SELECT runId FROM continuations WHERE mode='effect'))`,
+        )
+          .all()
+          .map((row) => String(row.runId)),
+      );
       const scoped = new Map<string, boolean>();
       const unclaimedScoped = (row: Record<string, unknown>) => {
         if (row.operationKey != null) return false;
@@ -1823,7 +1836,11 @@ export class ExecutionLedger {
         FROM effects e JOIN runs r ON r.runId=e.runId WHERE e.state<>'success'`,
       )
         .all()
-        .filter((row) => (row.state !== 'finished' || reopenable.has(String(row.runId))) && !unclaimedScoped(row));
+        .filter(
+          (row) =>
+            (inside.has(String(row.runId)) || (row.state === 'finished' && reopenable.has(String(row.runId)))) &&
+            !unclaimedScoped(row),
+        );
       const hold = this.#prepare("UPDATE effects SET state='unknown' WHERE key=?");
       for (const row of held) hold.run(String(row.key));
       const effects = held.length;

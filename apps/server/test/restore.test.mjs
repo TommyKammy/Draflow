@@ -191,6 +191,12 @@ test('markRestored puts effects not known to have succeeded in review; a reconci
   const keys = [];
   const send = async (k) => (keys.push(k), { sent: true });
 
+  // Run p left a reservation unsent and went past the node (its node failed before sending
+  // and continued). It never sends that row again, so the row is left as it is.
+  const p = accept();
+  assert.equal(state.ledger.claim().receipt.runId, p);
+  journal(p);
+  state.ledger.leaveCheckpoint(p);
   // Run a stopped between reserving its effect and sending it.
   const a = accept();
   assert.equal(state.ledger.claim().receipt.runId, a);
@@ -206,8 +212,10 @@ test('markRestored puts effects not known to have succeeded in review; a reconci
   const [reserved] = state.ledger.effects(a);
   assert.equal(reserved.state, 'unsent');
 
-  assert.deepEqual(reopen(), { runs: 2, effects: 2, operationEffects: 0, review: 2 });
+  assert.deepEqual(reopen(), { runs: 3, effects: 2, operationEffects: 0, review: 2 });
   const { ledger } = state;
+  assert.equal(ledger.get(p).state, 'running');
+  assert.deepEqual(ledger.effects(p).map((row) => row.state), ['unsent']);
   for (const id of [a, b]) {
     assert.equal(ledger.get(id).state, 'review');
     assert.deepEqual(ledger.effects(id).map((row) => row.state), ['unknown']);
@@ -311,9 +319,10 @@ test('a manual operation-scoped reservation the run never claimed holds the shar
 
 test('finished runs that can be reopened are marked, so the runs they start inherit the mark', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
   const { state, accept, reopen, path } = ledgerSetup(t);
-  const names = ['compensating', 'manual', 'compensated', 'pending', 'redrive', 'child', 'wave', 'retry', 'expired', 'plain'];
-  const runs = Object.fromEntries(names.map((name) => [name, accept()]));
-  for (const id of Object.values(runs)) {
+  const names = ['compensating', 'manual', 'compensated', 'pending', 'redrive', 'child', 'wave', 'retry', 'parallel', 'expired', 'plain'];
+  const runs = {};
+  for (const name of names) {
+    const id = (runs[name] = accept());
     const job = state.ledger.claim();
     assert.equal(job.receipt.runId, id);
     state.ledger.finish(
@@ -340,6 +349,8 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
   db.prepare(
     `INSERT INTO compensationSteps(source,root,priority,workflow,revision,auto,input,result,child,status) VALUES(?,?,0,'notify',1,0,'{}','{}',?,'failed')`,
   ).run(failedSource, runs.manual, runs.retry);
+  // A wave still running keeps a failed child for the redrive point it leaves later.
+  db.prepare(`INSERT INTO parallelWork VALUES(?,?,0,1,0,'failed','failed',NULL)`).run(runs.parallel, runs.plain);
   // A redrive point reopens its run, its child and the failed children of its wave.
   const point = db.prepare(
     `INSERT INTO recoveryPoints(failure,runId,node,visit,child,reason,expires,data) VALUES(?,?,'notify',0,?,'failed',?,?)`,
@@ -347,16 +358,17 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
   point.run(randomUUID(), runs.redrive, runs.child, Date.now() + 60_000, JSON.stringify({ point: '', wave: [{ child: runs.wave }] }));
   point.run(randomUUID(), runs.expired, null, Date.now() + 60_000, null);
   // An unsent effect can be sent again only by a run that redrive reopens.
-  const keys = { redrive: randomUUID(), retry: randomUUID(), plain: randomUUID() };
+  const keys = { redrive: randomUUID(), retry: randomUUID(), parallel: randomUUID(), plain: randomUUID() };
   for (const [name, key] of Object.entries(keys)) effect.run(runs[name], key);
   db.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 
-  assert.deepEqual(reopen(), { runs: 7, effects: 2, operationEffects: 0, review: 0 });
+  assert.deepEqual(reopen(), { runs: 8, effects: 3, operationEffects: 0, review: 0 });
   const { ledger } = state;
   assert.deepEqual(ledger.effects(runs.plain).map((row) => row.state), ['unsent']);
   assert.deepEqual(ledger.effects(runs.redrive).map((row) => row.state), ['unknown']);
   assert.deepEqual(ledger.effects(runs.retry).map((row) => row.state), ['unknown']);
+  assert.deepEqual(ledger.effects(runs.parallel).map((row) => row.state), ['unknown']);
   // The finished run's unknown effect is settled without reopening the run, so it can be
   // compensated; a keyed retry would need the run to send.
   assert.equal(ledger.reconcile(runs.redrive, keys.redrive, 'retryKeyed', {}), false);
@@ -368,7 +380,7 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
 
   const check = new DatabaseSync(path);
   const marked = (name) => check.prepare('SELECT restoredAt FROM runs WHERE runId=?').get(runs[name]).restoredAt !== null;
-  assert.deepEqual(names.filter(marked), ['compensating', 'manual', 'pending', 'redrive', 'child', 'wave', 'retry']);
+  assert.deepEqual(names.filter(marked), ['compensating', 'manual', 'pending', 'redrive', 'child', 'wave', 'retry', 'parallel']);
   check.close();
   state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 });
