@@ -307,6 +307,21 @@ describe('planTransition', () => {
     Object.defineProperty(snapshot, 'facts', { enumerable: true, get: () => ((read = true), matching) });
     expect(planTransition(resolved(), snapshot, { type: 'apply' }).status).toBe('invalid');
     expect(read).toBe(false);
+    // A getter on a guard entry could change the definition after it was checked.
+    const state = resolved();
+    const guard = state.guards[0];
+    Object.defineProperty(state.guards, 0, {
+      enumerable: true,
+      get: () => {
+        delete (state.definition.transitions[5] as { guard?: unknown }).guard;
+        return guard;
+      },
+    });
+    expect(planTransition(state, { state: 'Approved', recordVersion: 1, facts: { dueOnUnchanged: false, contentVersionMatches: true } }, { type: 'apply' })).toEqual({
+      status: 'invalid',
+      issues: [{ code: 'invalid_definition', reason: 'not_plain_data', guard: 0 }],
+    });
+    expect(state.definition.transitions[5]).toHaveProperty('guard');
     expect(planTransition(null as never, snapshot, { type: 'apply' })).toEqual({
       status: 'invalid',
       issues: [{ code: 'invalid_definition', reason: 'not_plain_data' }],

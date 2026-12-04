@@ -95,10 +95,11 @@ export function checkState(resolved: unknown, rule: RuleLimits, state: StateLimi
 
   const guards = new Map<string, { resolved: ResolvedRuleDefinition; index: number }>();
   const list = ownData(resolved, 'guards');
+  const entries = Array.isArray(list) ? ownEntries(list, issues) : undefined;
   if (!Array.isArray(list)) {
     issues.definition('invalid_type');
-  } else {
-    list.forEach((guard, index) => {
+  } else if (entries) {
+    entries.forEach((guard, index) => {
       const own = new Collector();
       const checked = checkResolved(guard, rule, own);
       issues.adopt(own.issues, index);
@@ -117,7 +118,7 @@ export function checkState(resolved: unknown, rule: RuleLimits, state: StateLimi
     });
     // A guard whose rule failed its own checks is already reported; only absent ones are missing.
     if (references) {
-      const present = new Set(list.map((guard) => ruleKey(guard)).filter((key) => key !== undefined));
+      const present = new Set(entries.map((guard) => ruleKey(guard)).filter((key) => key !== undefined));
       for (const [key, paths] of references) {
         if (!present.has(key)) for (const path of paths) issues.definition('missing_guard', path);
       }
@@ -126,6 +127,26 @@ export function checkState(resolved: unknown, rule: RuleLimits, state: StateLimi
   return issues.count === before
     ? { definition: definition as StateDefinition, contentDigest: contentDigest as string, guards }
     : undefined;
+}
+
+/**
+ * Copies an array's entries through their property descriptors, so no getter runs and
+ * nothing outside the copy is read again. A hole or an accessor is not plain data.
+ */
+function ownEntries(list: unknown[], issues: Collector): unknown[] | undefined {
+  const length = ownData(list, 'length');
+  if (typeof length !== 'number') return undefined;
+  const entries: unknown[] = [];
+  for (let index = 0; index < length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(list, index);
+    if (!descriptor || !('value' in descriptor)) {
+      const issue = issues.definition('not_plain_data');
+      if (issue) issue.guard = index;
+      return undefined;
+    }
+    entries.push(descriptor.value);
+  }
+  return entries;
 }
 
 /** The `id@revision` a guard rule declares, when it can be read without running a getter. */
