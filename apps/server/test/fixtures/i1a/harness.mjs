@@ -33,58 +33,102 @@ export const testHostDriver = {
   policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
 };
 
-/** Receivers that keep each Idempotency-Key's answer, as keyed receivers do. */
+/**
+ * Receivers that keep each Idempotency-Key's answer, as keyed receivers do. The calendar
+ * can be made to fail: `calendar.fail` answers that many sends with a 503 and keeps
+ * nothing, and `calendar.lose` keeps the entry and then loses that many responses.
+ */
 export function receivers() {
   const sent = [];
   const stored = new Map();
+  const calendar = { fail: 0, lose: 0 };
   let entries = 0;
   const fetch = async (url, init) => {
     const key = new Headers(init.headers).get('idempotency-key');
-    sent.push({ url: String(url), key, body: JSON.parse(init.body) });
-    if (!stored.has(key)) stored.set(key, String(url) === CALENDAR ? { eventId: 'cal-' + ++entries } : { ok: true });
+    const target = String(url);
+    sent.push({ url: target, key, body: JSON.parse(init.body) });
+    if (target === CALENDAR && calendar.fail > 0) {
+      calendar.fail -= 1;
+      return new Response('calendar unavailable', { status: 503 });
+    }
+    if (!stored.has(key)) stored.set(key, target === CALENDAR ? { eventId: 'cal-' + ++entries } : { ok: true });
+    if (target === CALENDAR && calendar.lose > 0) {
+      calendar.lose -= 1;
+      throw new Error('calendar response lost');
+    }
     return Response.json(stored.get(key));
   };
-  return { fetch, sent, to: (url) => sent.filter((entry) => entry.url === url) };
+  return {
+    fetch,
+    sent,
+    calendar,
+    to: (url) => sent.filter((entry) => entry.url === url),
+    /** The distinct Idempotency-Keys a receiver was sent. */
+    keys: (url) => [...new Set(sent.filter((entry) => entry.url === url).map((entry) => entry.key))],
+  };
+}
+
+/** A host clock whose timers fire at once, moving the clock by their delay: retries come quickly. */
+export function fastClock() {
+  let now = Date.now();
+  return {
+    now: () => now,
+    arm(fn, ms) {
+      const timer = setTimeout(() => {
+        now += ms;
+        fn();
+      }, 5);
+      return () => clearTimeout(timer);
+    },
+  };
 }
 
 /**
  * A fresh host tenant and a worker on its adapters, with the reference workflow active.
- * `adapter` may wrap the host's adapters, and `host` adds NodeHost options.
+ * `adapter` may wrap the host's adapters, and `host` adds NodeHost options. `stop` closes
+ * the worker as a process stop would, and `start` opens a new one on the same ledger; the
+ * reference workflow stays active in it.
  */
 export async function setup(t, { driver = testHostDriver, adapter: wrap = (adapter) => adapter, business, host = {} } = {}) {
   const kit = driver.create();
   const scene = await kit.setup();
   const remote = receivers();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-i1a-'));
-  const worker = new WorkflowWorker({
-    ledgerPath: join(dir, 'host.db'),
-    organization: scene.tenantId,
-    adapter: wrap(driver.adapter(kit, scene.tenantId)),
-    start: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
-    nodes: [createRuleEvaluateNode({ resolve: resolveRule })],
-    ...(business && { business }),
-    host: { fetch: remote.fetch, ...host },
-    ...(process.env.DRAFLOW_TEST_POSTGRES && {
-      shared: { connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 },
-    }),
-  });
+  const open = () =>
+    new WorkflowWorker({
+      ledgerPath: join(dir, 'host.db'),
+      organization: scene.tenantId,
+      adapter: wrap(driver.adapter(kit, scene.tenantId)),
+      start: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+      nodes: [createRuleEvaluateNode({ resolve: resolveRule })],
+      ...(business && { business }),
+      host: { fetch: remote.fetch, ...host },
+      ...(process.env.DRAFLOW_TEST_POSTGRES && {
+        shared: { connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 },
+      }),
+    });
+  const context = { kit, scene, remote, tenantId: scene.tenantId, worker: open() };
+  context.stop = async () => {
+    await context.worker?.close();
+    context.worker = undefined;
+  };
+  context.start = () => {
+    context.worker = open();
+    return context.worker;
+  };
   t.after(async () => {
-    await worker.close();
+    await context.worker?.close();
     await kit.close?.();
     rmSync(dir, { recursive: true, force: true });
   });
-  worker.host.activate(
-    WORKFLOW_ID,
-    worker.host.publish(
-      dueChangeWorkflow({
-        ...driver.policies(scene),
-        approvalStepId: scene.approvalStepId,
-        notifyUrl: NOTIFY,
-        calendarUrl: CALENDAR,
-      }),
-    ),
-  );
-  return { kit, scene, worker, remote, tenantId: scene.tenantId };
+  context.workflow = dueChangeWorkflow({
+    ...driver.policies(scene),
+    approvalStepId: scene.approvalStepId,
+    notifyUrl: NOTIFY,
+    calendarUrl: CALENDAR,
+  });
+  context.worker.host.activate(WORKFLOW_ID, context.worker.host.publish(context.workflow));
+  return context;
 }
 
 /** Takes every due delivery, returning what the worker did with each. */
