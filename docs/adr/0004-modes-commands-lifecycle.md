@@ -264,15 +264,17 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
   - 行がない副作用。バックアップの後に予約して送ったものは、復元した台帳に行がない。たとえば、承認を待っていた run が、バックアップの後で再開して HTTP を送った場合である。復元した承認から同じ run が再開すると、§3 の「行がない」規則では送ってしまう。
 - **CLI。** 復元の後、ホストを起動する前に、`markRestored`（`apps/server/dist/mark-restored.js`）を実行する。このコマンドは、1つのトランザクションで次のことを行い、件数を返す。
   - `effects` と `operation_effects` の `success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。
+  - 例外は、operation 単位のノードで、run がまだ取得（claim）していない行である。operation のキーはノードが式を評価するまで分からないので、`unsent` のまま残し、run を `review` にしない。run は再開し、下の規則で共有の行を `unknown` にしてから `review` になる。共有の行がないまま照合で `applied` にすると、別の run が送ってしまうからである。
   - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
-  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。
+  - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。補償をまだ始められる run（`compensations` が `compensated` でない root）にも付ける。補償の各段の run は root から印を受け継ぐからである。
 - **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。
   - 印は消さない。redrive で開き直した run も同じに扱う。
   - run が起動する子 Workflow と補償の run は、印を受け継ぐ。バックアップの後で、子の run が既に送っているかもしれないからである。
   - 要求を記録していない行（`markRestored` の前に送っていない行と、印で作った行）には、`retryKeyed` を拒否する。バックアップの後の送信が、別のキーを使ったかもしれないからである。
   - 運用者は、相手側の記録と照らして `reconcile` する（`applied` か `notApplied`）。`notApplied` の後は、今までどおり同じキーで送る。
   - 例外は、`operation_effects` の `keyed` の配信だけである。キーは operation から決まり、バックアップの前後で同じなので、受信側が重複を除く。run 単位のキーは予約のたびに乱数で作るので、例外にしない。
-  - operation 単位の `manual` の配信は、共有の行がなければ `unknown` で作る。印のない run も、照合が済むまで送らない。成功を保存した行なら、その結果を使う。
+  - operation 単位の行は、印があっても `unsent` で予約する。`manual` の配信は、まだ取得していなければ、共有の行がないときに `unknown` で作って `review` になる。印のない run も、照合が済むまで送らない。成功を保存した行なら、その結果を使う。
+  - 印のない run が、印のある run より先に同じ operation の段に届くと、共有の行がまだないので送る。ホストを起動した直後の短い間だけで、印のある run が再開すれば閉じる。
   - 承認の作成と業務コマンドも、キーが決定的なので、印があっても止めない。
 - **README の手順。** 「停止 → 復元 → `markRestored` → 起動 → review の照合」の順に書く。
 

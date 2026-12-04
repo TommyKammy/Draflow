@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { NodeRegistry } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
@@ -150,7 +151,7 @@ test('a restored run that resumes sends nothing until reconciled, and neither do
  * One SQLite ledger driven directly, so a run can be stopped between reserving an effect
  * and sending it. `reopen` closes it, runs markRestored and opens it again.
  */
-function ledgerSetup(t) {
+function ledgerSetup(t, { scoped = false } = {}) {
   const organization = randomUUID();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-restore-ledger-'));
   const path = join(dir, 'ledger.db');
@@ -159,7 +160,9 @@ function ledgerSetup(t) {
     state.ledger.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const revision = state.ledger.publish(flow('notify', [node('a', 'event'), notify()]));
+  const revision = state.ledger.publish(
+    flow('notify', [node('a', 'event'), notify(scoped ? { operationKey: '={{ $json.operationId }}' } : {})]),
+  );
   const accept = () =>
     state.ledger.accept('notify', 'a', { key: randomUUID(), items: [{ json: {} }] }, 10, null, () => {}, revision);
   const journal = (runId, mode = 'keyed', scoped) =>
@@ -175,7 +178,8 @@ function ledgerSetup(t) {
     state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, organization);
     return counts;
   };
-  return { state, accept, journal, reopen, key: (operationKey) => effectKey(organization, 'notify', operationKey, 'notify') };
+  state.organization = organization;
+  return { state, accept, journal, reopen, path, key: (operationKey) => effectKey(organization, 'notify', operationKey, 'notify') };
 }
 
 const lost = async () => {
@@ -224,7 +228,7 @@ test('markRestored puts effects not known to have succeeded in review; a reconci
 });
 
 test('a restored run sends a keyed operation-scoped effect with its key; a manual one goes to review for every run', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
-  const { state, accept, journal, reopen, key } = ledgerSetup(t);
+  const { state, accept, journal, reopen, key } = ledgerSetup(t, { scoped: true });
   const keys = [];
   const send = (result) => async (k) => (keys.push(k), result);
   const a = accept();
@@ -269,4 +273,68 @@ test('a restored run sends a keyed operation-scoped effect with its key; a manua
   assert.equal(ledger.claim().receipt.runId, c);
   assert.deepEqual(await journal(c, 'manual', true)(0, 'request', send({ from: 'c' }), { operationKey: 'op-2' }), { from: 'b' });
   assert.deepEqual(keys, [key('op-3'), key('op-1'), key('op-2')]);
+});
+
+test('a manual operation-scoped reservation the run never claimed holds the shared effect before any decision', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, journal, reopen } = ledgerSetup(t, { scoped: true });
+  const keys = [];
+  const send = (result) => async (k) => (keys.push(k), result);
+  // Run a stopped after reserving its item, before the node evaluated the operation key.
+  const a = accept();
+  state.ledger.claim();
+  journal(a, 'manual', true);
+  assert.equal(state.ledger.effects(a)[0].state, 'unsent');
+
+  // Its row cannot be settled on its own, so the run is not parked: it resumes.
+  assert.deepEqual(reopen(), { runs: 1, effects: 0, operationEffects: 0, review: 0 });
+  const { ledger } = state;
+  assert.equal(ledger.get(a).state, 'running');
+  await assert.rejects(journal(a, 'manual', true)(0, 'request', send({ from: 'a' }), { operationKey: 'op-2' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(a), 'review');
+  // The shared effect is now held: another run waits for the same decision.
+  const c = accept();
+  assert.equal(ledger.claim().receipt.runId, c);
+  await assert.rejects(journal(c, 'manual', true)(0, 'request', send({ from: 'c' }), { operationKey: 'op-2' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(c), 'review');
+
+  // Applied records the result on the shared effect, so run c takes it without sending.
+  const [pending] = ledger.effects(a);
+  assert.ok(ledger.reconcile(a, pending.key, 'applied', { from: 'receiver' }));
+  const [waiting] = ledger.effects(c);
+  assert.ok(ledger.reconcile(c, waiting.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, a);
+  assert.deepEqual(await journal(a, 'manual', true)(0, 'request', send({ from: 'a' }), { operationKey: 'op-2' }), { from: 'receiver' });
+  assert.equal(ledger.claim().receipt.runId, c);
+  assert.deepEqual(await journal(c, 'manual', true)(0, 'request', send({ from: 'c' }), { operationKey: 'op-2' }), { from: 'receiver' });
+  assert.deepEqual(keys, []);
+});
+
+test('the root of a compensation that can still start steps is marked, so its later steps inherit the mark', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, reopen, path } = ledgerSetup(t);
+  const roots = { compensating: accept(), manual: accept(), compensated: accept() };
+  for (const id of Object.values(roots)) {
+    const job = state.ledger.claim();
+    assert.equal(job.receipt.runId, id);
+    state.ledger.finish(
+      job.receipt,
+      { id, workflowId: 'notify', workflowName: 'notify', mode: 'trigger', startNodeId: 'a', startedAt: 0, stoppedAt: 0, status: 'error', reused: 0, executed: 0 },
+      { workflow: state.ledger.publication('notify', 1).workflow, tasks: [] },
+    );
+  }
+  state.ledger.close();
+  const db = new DatabaseSync(path);
+  for (const [compensation, id] of Object.entries(roots))
+    db.prepare('INSERT INTO compensations VALUES(?,?,?)').run(id, randomUUID(), compensation);
+  db.close();
+  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+
+  assert.equal(reopen().runs, 2);
+  state.ledger.close();
+  const check = new DatabaseSync(path);
+  const marked = (id) => check.prepare('SELECT restoredAt FROM runs WHERE runId=?').get(id).restoredAt !== null;
+  assert.ok(marked(roots.compensating));
+  assert.ok(marked(roots.manual));
+  assert.equal(marked(roots.compensated), false);
+  check.close();
+  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
 });

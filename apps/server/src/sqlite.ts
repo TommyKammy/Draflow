@@ -18,7 +18,7 @@ import {
   type SettledHostCommandOutcome,
 } from '@draflow/host-command';
 import { HOST_COMMAND_BATCH, hostCommandFingerprint, hostCommandId, hostCommandSchema } from './host-command.js';
-import { operationEffectKey, operationEffectSchema } from './operation-effects.js';
+import { hasOperationKey, operationEffectKey, operationEffectSchema } from './operation-effects.js';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
 import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
@@ -1380,9 +1380,10 @@ export class ExecutionLedger {
    * carry: an operation-scoped effect is shared only by requests to the same account.
    *
    * A run restored from a backup (ADR 0004 §7) may have sent effects after the backup that
-   * the ledger no longer has rows for. It reserves new rows as `unknown`, so they go to
-   * review instead of being sent. Only a keyed operation-scoped send is reserved as usual:
-   * its key comes from the operation, so the receiver drops a send it already took.
+   * the ledger no longer has rows for. It reserves new run-scoped rows as `unknown`, so they
+   * go to review instead of being sent. Operation-scoped rows are reserved as usual: a
+   * keyed send goes out, because its key comes from the operation and the receiver drops a
+   * send it already took, and a manual one is held when its item is sent and its key known.
    */
   beginJournal(
     state: Checkpoint,
@@ -1400,7 +1401,7 @@ export class ExecutionLedger {
       const reserve = this.#prepare(
         "INSERT OR IGNORE INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,?,?,?,?,'',?,?)",
       );
-      const reserved = restored && !(operationScoped === true && mode === 'keyed') ? 'unknown' : 'unsent';
+      const reserved = restored && operationScoped !== true ? 'unknown' : 'unsent';
       const count = input.main?.[0]?.length ?? 0;
       for (let index = 0; index < count; index++) {
         reserve.run(runId, nodeId, runIndex, index, randomUUID(), mode, reserved);
@@ -1450,9 +1451,9 @@ export class ExecutionLedger {
       if (operation.state === 'success') return JSON.parse(String(operation.result)) as JsonObject;
       const viewKey = String(operation.key);
       if (operationKey !== undefined) {
-        // A row reserved for review and never claimed: after a restore, the effect may have
-        // been sent with this operation's key although the ledger has no row for it.
-        const unclaimed = operation.state === 'unknown' && operation.operationKey == null && mode === 'manual';
+        // A restored run's manual send it has never claimed: the effect may have been sent with
+        // this operation's key after the backup, although the ledger has no row for it.
+        const unclaimed = restored && mode === 'manual' && operation.operationKey == null;
         const claimed = this.#claimOperationEffect(
           operationKey,
           viewKey,
@@ -1504,9 +1505,9 @@ export class ExecutionLedger {
    * may send, makes the run its owner and marks it `unknown`, all in one transaction.
    * Conditional updates keep two workers from both taking the same effect.
    *
-   * `unclaimed` is a manual send a restored run reserved for review (ADR 0004 §7). It
-   * takes only a stored success. Otherwise the effect, created as `unknown` if it has no
-   * row, goes to review with the run's row, so an operator settles it for every run.
+   * `unclaimed` is a manual send of a restored run that it has never claimed (ADR 0004
+   * §7). It takes only a stored success. Otherwise the effect, created as `unknown` if it has
+   * no row, goes to review with the run's row, so an operator settles it for every run.
    */
   #claimOperationEffect(
     key: string,
@@ -1757,16 +1758,43 @@ export class ExecutionLedger {
    * because the restored ledger does not know what was sent after the backup:
    *
    * - every effect not known to have succeeded becomes `unknown`, here and in
-   *   `operation_effects`, and a run sending one goes to review;
+   *   `operation_effects`, and a run sending one goes to review. A run's row for an
+   *   operation-scoped effect it has not claimed stays `unsent`: its operation key is not
+   *   known until the node evaluates it, so the run resumes and the journal holds the shared
+   *   effect for review before any decision can settle the row alone;
    * - every run that has not finished gets `restoredAt`, so the effects it reserves from
-   *   now on go to review too (see `beginJournal`). The mark stays on the run.
+   *   now on go to review too (see `beginJournal`). So does the root of a compensation that
+   *   can still start steps: each step's run inherits the root's mark. The mark stays.
    *
    * One transaction does it all. Running it again only moves the mark's time.
    */
   markRestored() {
     return this.#transaction(() => {
-      const runs = this.#prepare("UPDATE runs SET restoredAt=? WHERE state<>'finished'").run(this.#now()).changes;
-      const effects = this.#prepare("UPDATE effects SET state='unknown' WHERE state<>'success'").run().changes;
+      const runs = this.#prepare(
+        `UPDATE runs SET restoredAt=? WHERE state<>'finished'
+        OR runId IN (SELECT root FROM compensations WHERE state<>'compensated')`,
+      ).run(this.#now()).changes;
+      const scoped = new Map<string, boolean>();
+      const unclaimed = this.#prepare(
+        `SELECT e.key,e.nodeId,r.workflowId,r.revision FROM effects e JOIN runs r ON r.runId=e.runId
+        WHERE e.state<>'success' AND e.operationKey IS NULL`,
+      )
+        .all()
+        .filter((row) => {
+          const id = JSON.stringify([row.workflowId, row.revision, row.nodeId]);
+          if (!scoped.has(id)) {
+            const node = this.publication(String(row.workflowId), Number(row.revision)).workflow.nodes.find(
+              (n) => n.id === String(row.nodeId),
+            );
+            scoped.set(id, node !== undefined && hasOperationKey(node));
+          }
+          return scoped.get(id);
+        })
+        .map((row) => String(row.key));
+      const marked = this.#prepare("UPDATE effects SET state='unknown' WHERE state<>'success'").run().changes;
+      const hold = this.#prepare("UPDATE effects SET state='unsent' WHERE key=?");
+      for (const key of unclaimed) hold.run(key);
+      const effects = Number(marked) - unclaimed.length;
       const operationEffects = this.#prepare(
         "UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE state<>'success'",
       ).run().changes;
