@@ -1506,8 +1506,9 @@ export class ExecutionLedger {
    * Conditional updates keep two workers from both taking the same effect.
    *
    * `unclaimed` is a manual send of a restored run that it has never claimed (ADR 0004
-   * §7). It takes only a stored success. Otherwise the effect, created as `unknown` if it has
-   * no row, goes to review with the run's row, so an operator settles it for every run.
+   * §7). It takes only a stored success. Otherwise the effect, created or held as `unknown`
+   * if it has no row or an unsent one, goes to review with the run's row, so an operator
+   * settles it for every run.
    */
   #claimOperationEffect(
     key: string,
@@ -1533,6 +1534,12 @@ export class ExecutionLedger {
         return { result: JSON.parse(String(row.result)) as JsonObject };
       }
       if (unclaimed) {
+        // An unsent effect another run reserved after the restore is held too, as a takeover
+        // would take it: otherwise a later run could send it before this one is settled.
+        this.#prepare(
+          `UPDATE operation_effects SET state='unknown',fingerprint=?,mode=?,runId=?,nodeId=?,visit=?,item=?,retryRun=NULL
+          WHERE key=? AND state='unsent'`,
+        ).run(fingerprint, mode, runId, nodeId, visit, item, key);
         this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(viewKey);
         return { error: 'review' as const };
       }

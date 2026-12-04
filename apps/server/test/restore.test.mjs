@@ -435,3 +435,48 @@ test('the operator console offers applied and notApplied for a finished run\'s r
   assert.deepEqual(host.effects(id).map((row) => row.state), ['success']);
   assert.deepEqual(host.operate(admin, { op: 'detail', id }).guidance.actions.filter((action) => action.op === 'reconcile'), []);
 });
+
+test('a restored manual send also holds a shared effect another run left unsent after the restore', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, journal, reopen, path, key } = ledgerSetup(t, { scoped: true });
+  const keys = [];
+  const send = (result) => async (k) => (keys.push(k), result);
+  const a = accept();
+  state.ledger.claim();
+  reopen();
+
+  // After the restore, run f reserved the effect and ended before sending it.
+  const f = accept();
+  const job = state.ledger.claim();
+  assert.equal(job.receipt.runId, f);
+  state.ledger.finish(
+    job.receipt,
+    { id: f, workflowId: 'notify', workflowName: 'notify', mode: 'trigger', startNodeId: 'a', startedAt: 0, stoppedAt: 0, status: 'error', reused: 0, executed: 0 },
+    { workflow: state.ledger.publication('notify', 1).workflow, tasks: [] },
+  );
+  state.ledger.close();
+  const db = new DatabaseSync(path);
+  db.prepare(`INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item) VALUES(?,'other','manual','unsent',?,'notify',0,0)`).run(key('op-4'), f);
+  db.close();
+  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  const { ledger } = state;
+
+  // Run a goes to review and holds the effect, so run g cannot take it over and send.
+  await assert.rejects(journal(a, 'manual', true)(0, 'request', send({ from: 'a' }), { operationKey: 'op-4' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(a), 'review');
+  const g = accept();
+  assert.equal(ledger.claim().receipt.runId, g);
+  await assert.rejects(journal(g, 'manual', true)(0, 'request', send({ from: 'g' }), { operationKey: 'op-4' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(g), 'review');
+  assert.deepEqual(keys, []);
+
+  // Checked against the receiver, run a sends once and run g takes its result.
+  const [pending] = ledger.effects(a);
+  assert.ok(ledger.reconcile(a, pending.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, a);
+  assert.deepEqual(await journal(a, 'manual', true)(0, 'request', send({ from: 'a' }), { operationKey: 'op-4' }), { from: 'a' });
+  const [waiting] = ledger.effects(g);
+  assert.ok(ledger.reconcile(g, waiting.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, g);
+  assert.deepEqual(await journal(g, 'manual', true)(0, 'request', send({ from: 'g' }), { operationKey: 'op-4' }), { from: 'a' });
+  assert.deepEqual(keys, [key('op-4')]);
+});
