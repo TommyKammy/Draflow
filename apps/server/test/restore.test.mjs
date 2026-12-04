@@ -1,0 +1,272 @@
+// I1a-03 (ADR 0004 §7): after a ledger is restored from a backup, markRestored puts every
+// effect not known to have succeeded in review, and marks the runs that have not finished
+// so the effects they reserve from then on go to review too. Nothing is sent until an
+// operator reconciles it, except a keyed operation-scoped send, whose key the receiver
+// already knows. The host-level test also runs on PostgreSQL when DRAFLOW_TEST_POSTGRES is
+// set; the ledger-level tests drive one SQLite ledger directly.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { NodeRegistry } from '@draflow/core';
+import { standardNodes } from '@draflow/nodes';
+import { NodeHost } from '../dist/host.js';
+import { SqliteLedger } from '../dist/sqlite.js';
+import { until } from './fixture.mjs';
+
+const script = fileURLToPath(new URL('../dist/mark-restored.js', import.meta.url));
+const trigger = {
+  type: 'event',
+  version: 1,
+  meta: { category: 'trigger', label: 'Event' },
+  ports: { inputs: [], outputs: [{ type: 'main' }] },
+  parameters: [],
+};
+const registry = new NodeRegistry().registerAll([...standardNodes, trigger]);
+const node = (id, type, parameters = {}, typeVersion = 1) => ({
+  id,
+  name: id,
+  type,
+  typeVersion,
+  parameters,
+  position: { x: 0, y: 0 },
+});
+const flow = (id, nodes) => ({
+  schema: 'draflow/v1',
+  id,
+  name: id,
+  settings: {},
+  nodes,
+  connections: nodes.slice(1).map((n, i) => ({
+    id: 'e' + i,
+    from: { node: nodes[i].id, port: 'main', index: 0 },
+    to: { node: n.id, port: 'main', index: 0 },
+  })),
+});
+const notify = (parameters = {}) =>
+  node(
+    'notify',
+    'draflow.httpRequest',
+    { method: 'POST', url: 'https://receiver.test/notify', body: { note: '={{ $json.note }}' }, delivery: 'keyed', ...parameters },
+    2,
+  );
+const wait = () => node('wait', 'draflow.wait', { mode: 'event', dueAt: Date.now() + 86_400_000 });
+
+/** A keyed receiver: it keeps each Idempotency-Key's answer. */
+function receiver() {
+  const sent = [];
+  const stored = new Map();
+  const fetch = async (_url, init) => {
+    const key = new Headers(init.headers).get('idempotency-key');
+    sent.push(key);
+    if (!stored.has(key)) stored.set(key, { delivered: stored.size + 1 });
+    return Response.json(stored.get(key));
+  };
+  return { fetch, sent };
+}
+
+/** Runs the offline command as an operator would, against the stopped ledger. */
+function markRestored(path, organization) {
+  const url = process.env.DRAFLOW_TEST_POSTGRES;
+  const env = { ...process.env, DRAFLOW_ORGANIZATION: organization };
+  delete env.DRAFLOW_POSTGRES_URL;
+  if (url) env.DRAFLOW_POSTGRES_URL = url;
+  return JSON.parse(execFileSync(process.execPath, [script, ...(url ? [] : [path])], { env, encoding: 'utf8' }));
+}
+
+const effectKey = (organization, workflowId, operationKey, step) =>
+  createHash('sha256').update(JSON.stringify(['effect', organization, workflowId, operationKey, step])).digest('hex');
+
+test('a restored run that resumes sends nothing until reconciled, and neither does its child', async (t) => {
+  const remote = receiver();
+  const organization = randomUUID();
+  const dir = mkdtempSync(join(tmpdir(), 'draflow-restore-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'host.db');
+  const open = () => {
+    return new NodeHost(path, {
+      organization,
+      registry,
+      fetch: remote.fetch,
+      ...(process.env.DRAFLOW_TEST_POSTGRES && {
+        shared: { organization, connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 },
+      }),
+    });
+  };
+
+  let host = open();
+  host.activate('direct', host.publish(flow('direct', [node('a', 'event'), wait(), notify()])));
+  const child = host.publish(
+    flow('child', [node('input', 'draflow.childInput', { callers: ['parent'] }), notify(), node('return', 'draflow.return')]),
+  );
+  host.activate(
+    'parent',
+    host.publish(flow('parent', [node('a', 'event'), wait(), node('call', 'draflow.call', { workflowId: 'child', revision: child })])),
+  );
+  const direct = host.accept('direct', 'a', { key: randomUUID(), items: [{ json: { note: 'direct' } }] });
+  const parent = host.accept('parent', 'a', { key: randomUUID(), items: [{ json: { note: 'parent' } }] });
+  await until(() => host.waitInfo(direct)?.mode === 'event' && host.waitInfo(parent)?.mode === 'event');
+  await host.close();
+
+  // The backup is the ledger as it is now. Before the failure, both runs resumed and sent;
+  // the restored ledger has no row for those sends.
+  assert.deepEqual(markRestored(path, organization), { runs: 2, effects: 0, operationEffects: 0, review: 0 });
+  host = open();
+  t.after(() => host.close());
+  for (const id of [direct, parent]) assert.ok(host.resolveWait(id, host.waitInfo(id).token, 'event'));
+  await until(() => host.receipt(direct).state === 'review');
+  await until(() => host.relations(parent).length === 1);
+  const called = host.relations(parent)[0].child;
+  await until(() => host.receipt(called).state === 'review');
+  assert.deepEqual(remote.sent, []);
+
+  // The new rows record no request, so a keyed retry is refused: the lost send may have used
+  // another key. Checked against the receiver, notApplied sends once.
+  for (const id of [direct, called]) {
+    const [pending] = host.effects(id);
+    assert.equal(pending.state, 'unknown');
+    assert.equal(host.reconcile(id, pending.key, 'retryKeyed'), false);
+    assert.ok(host.reconcile(id, pending.key, 'notApplied'));
+  }
+  await until(() => host.receipt(direct).state === 'finished' && host.receipt(parent).state === 'finished');
+  assert.equal(host.receipt(direct).outcome, 'success');
+  assert.equal(host.receipt(parent).outcome, 'success');
+  assert.equal(remote.sent.length, 2);
+
+  // A run accepted after the restore is not marked: it sends as usual.
+  const fresh = host.accept('direct', 'a', { key: randomUUID(), items: [{ json: { note: 'fresh' } }] });
+  await until(() => host.waitInfo(fresh)?.mode === 'event');
+  assert.ok(host.resolveWait(fresh, host.waitInfo(fresh).token, 'event'));
+  await until(() => host.receipt(fresh).state === 'finished');
+  assert.equal(host.receipt(fresh).outcome, 'success');
+  assert.equal(remote.sent.length, 3);
+});
+
+/**
+ * One SQLite ledger driven directly, so a run can be stopped between reserving an effect
+ * and sending it. `reopen` closes it, runs markRestored and opens it again.
+ */
+function ledgerSetup(t) {
+  const organization = randomUUID();
+  const dir = mkdtempSync(join(tmpdir(), 'draflow-restore-ledger-'));
+  const path = join(dir, 'ledger.db');
+  const state = { ledger: new SqliteLedger(path, 4_000_000, 8, undefined, organization) };
+  t.after(() => {
+    state.ledger.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const revision = state.ledger.publish(flow('notify', [node('a', 'event'), notify()]));
+  const accept = () =>
+    state.ledger.accept('notify', 'a', { key: randomUUID(), items: [{ json: {} }] }, 10, null, () => {}, revision);
+  const journal = (runId, mode = 'keyed', scoped) =>
+    state.ledger.beginJournal(
+      { runId, stack: [{ nodeId: 'notify', runIndex: 0, input: { main: [[{ json: {} }]] } }] },
+      mode,
+      undefined,
+      scoped,
+    );
+  const reopen = () => {
+    state.ledger.close();
+    const counts = markRestored(path, organization);
+    state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, organization);
+    return counts;
+  };
+  return { state, accept, journal, reopen, key: (operationKey) => effectKey(organization, 'notify', operationKey, 'notify') };
+}
+
+const lost = async () => {
+  throw new Error('response lost');
+};
+
+test('markRestored puts effects not known to have succeeded in review; a reconciled run sends with its old key', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, journal, reopen } = ledgerSetup(t);
+  const keys = [];
+  const send = async (k) => (keys.push(k), { sent: true });
+
+  // Run a stopped between reserving its effect and sending it.
+  const a = accept();
+  assert.equal(state.ledger.claim().receipt.runId, a);
+  journal(a);
+  // Run b's send was lost, and an operator allowed it a keyed retry.
+  const b = accept();
+  assert.equal(state.ledger.claim().receipt.runId, b);
+  await assert.rejects(journal(b)(0, 'request', async (k) => (keys.push(k), lost())), /response lost/);
+  assert.equal(state.ledger.endJournal(b), 'review');
+  const [lostSend] = state.ledger.effects(b);
+  assert.ok(state.ledger.reconcile(b, lostSend.key, 'retryKeyed', {}));
+  assert.equal(state.ledger.get(b).state, 'queued');
+  const [reserved] = state.ledger.effects(a);
+  assert.equal(reserved.state, 'unsent');
+
+  assert.deepEqual(reopen(), { runs: 2, effects: 2, operationEffects: 0, review: 2 });
+  const { ledger } = state;
+  for (const id of [a, b]) {
+    assert.equal(ledger.get(id).state, 'review');
+    assert.deepEqual(ledger.effects(id).map((row) => row.state), ['unknown']);
+  }
+  assert.ok(!ledger.claim(), 'no run in review is claimed');
+
+  // Run a's row records no request, so only applied or notApplied settle it. After
+  // notApplied it sends with the key it reserved before the backup.
+  assert.equal(ledger.reconcile(a, reserved.key, 'retryKeyed', {}), false);
+  assert.ok(ledger.reconcile(a, reserved.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, a);
+  assert.deepEqual(await journal(a)(0, 'request', send), { sent: true });
+  // Run b recorded its request, so a keyed retry with the same key is still possible.
+  assert.ok(ledger.reconcile(b, lostSend.key, 'retryKeyed', {}));
+  assert.equal(ledger.claim().receipt.runId, b);
+  assert.deepEqual(await journal(b)(0, 'request', send), { sent: true });
+  assert.deepEqual(keys, [lostSend.key, reserved.key, lostSend.key]);
+});
+
+test('a restored run sends a keyed operation-scoped effect with its key; a manual one goes to review for every run', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+  const { state, accept, journal, reopen, key } = ledgerSetup(t);
+  const keys = [];
+  const send = (result) => async (k) => (keys.push(k), result);
+  const a = accept();
+  const b = accept();
+  state.ledger.claim();
+  state.ledger.claim();
+  // Run d lost a keyed operation-scoped send and was allowed one retry.
+  const d = accept();
+  state.ledger.claim();
+  await assert.rejects(journal(d, 'keyed', true)(0, 'request', async (k) => (keys.push(k), lost()), { operationKey: 'op-3' }), /response lost/);
+  assert.equal(state.ledger.endJournal(d), 'review');
+  const [retried] = state.ledger.effects(d);
+  assert.ok(state.ledger.reconcile(d, retried.key, 'retryKeyed', {}));
+
+  assert.deepEqual(reopen(), { runs: 3, effects: 1, operationEffects: 1, review: 1 });
+  const { ledger } = state;
+  // markRestored withdrew run d's retry: it is back in review.
+  assert.equal(ledger.get(d).state, 'review');
+
+  // Keyed: the key comes from the operation, so a send after the backup is deduplicated.
+  assert.deepEqual(await journal(a, 'keyed', true)(0, 'request', send({ from: 'a' }), { operationKey: 'op-1' }), { from: 'a' });
+  assert.deepEqual(keys, [key('op-3'), key('op-1')]);
+
+  // Manual: the restored run goes to review, and so does a run that did not exist before.
+  await assert.rejects(journal(b, 'manual', true)(0, 'request', send({ from: 'b' }), { operationKey: 'op-2' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(b), 'review');
+  const c = accept();
+  assert.equal(ledger.claim().receipt.runId, c);
+  await assert.rejects(journal(c, 'manual', true)(0, 'request', send({ from: 'c' }), { operationKey: 'op-2' }), /requires reconciliation/);
+  assert.equal(ledger.endJournal(c), 'review');
+  assert.equal(keys.length, 2);
+
+  // A manual send cannot be retried by key. notApplied lets run b send; run c then takes
+  // its stored result without sending.
+  const [pending] = ledger.effects(b);
+  assert.equal(ledger.reconcile(b, pending.key, 'retryKeyed', {}), false);
+  assert.ok(ledger.reconcile(b, pending.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, b);
+  assert.deepEqual(await journal(b, 'manual', true)(0, 'request', send({ from: 'b' }), { operationKey: 'op-2' }), { from: 'b' });
+  const [waiting] = ledger.effects(c);
+  assert.ok(ledger.reconcile(c, waiting.key, 'notApplied', {}));
+  assert.equal(ledger.claim().receipt.runId, c);
+  assert.deepEqual(await journal(c, 'manual', true)(0, 'request', send({ from: 'c' }), { operationKey: 'op-2' }), { from: 'b' });
+  assert.deepEqual(keys, [key('op-3'), key('op-1'), key('op-2')]);
+});

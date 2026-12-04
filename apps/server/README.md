@@ -305,14 +305,36 @@ against the upstream receipt before authorizing another attempt.
 Restore backups into an isolated database. Inspect receipts with an intake
 process before connecting live traffic or starting any execution roles.
 Compare downstream receipts since the backup with the restored ledger,
-especially irreversible deliveries and compensations. The physical failover
+especially irreversible deliveries and compensations.
+
+A restored ledger does not know what was sent after the backup, so mark it
+before any host starts on it (ADR 0004 §7):
+
+1. Stop every host on the ledger.
+2. Restore the backup.
+3. Run `node apps/server/dist/mark-restored.js /path/to/ledger.db` with the same
+   `DRAFLOW_ORGANIZATION` as the hosts (for PostgreSQL, set
+   `DRAFLOW_POSTGRES_URL` and omit the path). In one transaction it marks every
+   recorded send not known to have succeeded as unknown, puts the runs about to
+   send one in review, and marks every run that has not finished. It prints the
+   counts as JSON.
+4. Start the hosts.
+5. Reconcile each run in review against the receiver's records: `applied` or
+   `notApplied`. A send whose request the ledger never recorded cannot be
+   retried by key.
+
+A marked run, and any child workflow it starts, puts each new recorded send in
+review instead of sending it, because it may have sent it after the backup.
+Only a keyed send with an operation key goes out: its key comes from the
+operation, so the receiver drops a repeat. Approvals and host commands are sent
+again as usual; their keys are derived, so the host returns what it stored. The physical failover
 and isolated backup drill can be run with `node apps/server/test/postgres-ha.mjs`
 on a Docker host. The contract and worker process tests use a disposable
 database identified by `DRAFLOW_TEST_POSTGRES`.
 
 ## Operator API and console
 
-Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table and version 9 the operation-scoped effect table; SQLite records its version in `PRAGMA user_version` from version 8 on). Before upgrading, stop every host on the ledger and take a backup; then start one new binary, check that it starts cleanly, and start the rest (ADR 0004 §5). The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
+Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table and version 10 the restore mark `runs.restoredAt`; SQLite records its version in `PRAGMA user_version` from version 8 on). Before upgrading, stop every host on the ledger and take a backup; then start one new binary, check that it starts cleanly, and start the rest (ADR 0004 §5). The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
 
 The account file is a JSON array. For each person and organization, provision a separate high-entropy bearer token (e.g. 32 random bytes encoded as base64url). Store its lowercase SHA-256 hex digest in the file and deliver the token to the operator privately. Each request authenticates against the current file and then checks the organization's ledger policy inside the same transaction as the operation. Removing the token revokes access on the next request. Browser tokens are held in memory until logout or reload.
 

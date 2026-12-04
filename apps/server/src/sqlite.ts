@@ -87,7 +87,7 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
  * binary is refused.
  */
-export const LEDGER_VERSION = 9;
+export const LEDGER_VERSION = 10;
 
 /** Run states that have not ended: a run in one may still send its effects. */
 const unfinishedRunStates = ['queued', 'running', 'waiting', 'review', 'interrupted'];
@@ -148,6 +148,9 @@ export class ExecutionLedger {
         // Version 9 (ADR 0004 §3): a run's effect row may point at an operation-scoped effect.
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('effects') WHERE name='operationKey'").get())
           this.#db.exec('ALTER TABLE effects ADD COLUMN operationKey TEXT');
+        // Version 10 (ADR 0004 §7): the mark markRestored leaves on runs restored from a backup.
+        if (!this.#prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='restoredAt'").get())
+          this.#db.exec('ALTER TABLE runs ADD COLUMN restoredAt INTEGER');
         this.#db.exec(operationEffectSchema);
         if (organization) {
           this.#db.exec(
@@ -387,22 +390,27 @@ export class ExecutionLedger {
     ).all(id, id);
   }
 
-  #admitChild(id: string, revision: number, payload: string) {
+  /**
+   * Admits a child run for `parent`. The child inherits the parent's restore mark (ADR
+   * 0004 §7): a restored parent may already have run a child after the backup, whose
+   * effects the restored ledger no longer knows.
+   */
+  #admitChild(id: string, revision: number, payload: string, parent: string) {
     const entry = this.publication(id, revision).workflow.nodes.find(
       (n) => !n.disabled && n.type === 'draflow.childInput',
     )!;
     const child = randomUUID();
     this.#prepare(
-      `INSERT INTO runs(runId,workflowId,revision,triggerNodeId,mode,payload,state,acceptedAt)
-      VALUES(?,?,?,?,'subworkflow',?,'queued',?)`,
-    ).run(child, id, revision, entry.id, payload, this.#now());
+      `INSERT INTO runs(runId,workflowId,revision,triggerNodeId,mode,payload,state,acceptedAt,restoredAt)
+      VALUES(?,?,?,?,'subworkflow',?,'queued',?,(SELECT restoredAt FROM runs WHERE runId=?))`,
+    ).run(child, id, revision, entry.id, payload, this.#now(), parent);
     return child;
   }
 
   #spawn(parent: Receipt, node: WorkflowNode, visit: number, batch: number, items: Item[]) {
     const id = String(node.parameters.workflowId);
     const revision = Number(node.parameters.revision);
-    const child = this.#admitChild(id, revision, JSON.stringify(items));
+    const child = this.#admitChild(id, revision, JSON.stringify(items), parent.runId);
     if (node.type === 'draflow.pages' && pageConfig(node).scope) {
       const scope = this.syncScope(parent.runId)!;
       const insert = this.#prepare('INSERT INTO syncWork VALUES(?,?,?,?,?,?,NULL)');
@@ -1370,6 +1378,11 @@ export class ExecutionLedger {
    * that evaluates empty fails instead of falling back to a run-scoped send. `binding`
    * names the node's authentication and credential binding, which the request does not
    * carry: an operation-scoped effect is shared only by requests to the same account.
+   *
+   * A run restored from a backup (ADR 0004 §7) may have sent effects after the backup that
+   * the ledger no longer has rows for. It reserves new rows as `unknown`, so they go to
+   * review instead of being sent. Only a keyed operation-scoped send is reserved as usual:
+   * its key comes from the operation, so the receiver drops a send it already took.
    */
   beginJournal(
     state: Checkpoint,
@@ -1381,14 +1394,16 @@ export class ExecutionLedger {
     const json = encodeCheckpoint(state);
     const { runId } = state;
     const { nodeId, runIndex, input } = state.stack[0]!;
+    const restored = this.#prepare('SELECT restoredAt FROM runs WHERE runId=?').get(runId)?.restoredAt != null;
     this.#transaction(() => {
       this.#prepare("INSERT OR REPLACE INTO continuations VALUES(?,?, '', 'effect',0,NULL)").run(runId, json);
       const reserve = this.#prepare(
-        "INSERT OR IGNORE INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,?,?,?,?,'',?,'unsent')",
+        "INSERT OR IGNORE INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,?,?,?,?,'',?,?)",
       );
+      const reserved = restored && !(operationScoped === true && mode === 'keyed') ? 'unknown' : 'unsent';
       const count = input.main?.[0]?.length ?? 0;
       for (let index = 0; index < count; index++) {
-        reserve.run(runId, nodeId, runIndex, index, randomUUID(), mode);
+        reserve.run(runId, nodeId, runIndex, index, randomUUID(), mode, reserved);
         const item = input.main![0]![index]!.json;
         if (spec && (!spec.when || item[spec.when.field] === spec.when.equals)) {
           this.#prepare(
@@ -1435,7 +1450,20 @@ export class ExecutionLedger {
       if (operation.state === 'success') return JSON.parse(String(operation.result)) as JsonObject;
       const viewKey = String(operation.key);
       if (operationKey !== undefined) {
-        const claimed = this.#claimOperationEffect(operationKey, viewKey, fingerprint, mode, runId, nodeId, runIndex, index);
+        // A row reserved for review and never claimed: after a restore, the effect may have
+        // been sent with this operation's key although the ledger has no row for it.
+        const unclaimed = operation.state === 'unknown' && operation.operationKey == null && mode === 'manual';
+        const claimed = this.#claimOperationEffect(
+          operationKey,
+          viewKey,
+          fingerprint,
+          mode,
+          runId,
+          nodeId,
+          runIndex,
+          index,
+          unclaimed,
+        );
         if ('result' in claimed) return claimed.result;
         const mark = (state: 'unsent' | 'unknown') =>
           this.#transaction(() => {
@@ -1475,6 +1503,10 @@ export class ExecutionLedger {
    * Decides what a run does with an operation-scoped effect (ADR 0004 §3) and, when it
    * may send, makes the run its owner and marks it `unknown`, all in one transaction.
    * Conditional updates keep two workers from both taking the same effect.
+   *
+   * `unclaimed` is a manual send a restored run reserved for review (ADR 0004 §7). It
+   * takes only a stored success. Otherwise the effect, created as `unknown` if it has no
+   * row, goes to review with the run's row, so an operator settles it for every run.
    */
   #claimOperationEffect(
     key: string,
@@ -1485,18 +1517,23 @@ export class ExecutionLedger {
     nodeId: string,
     visit: number,
     item: number,
+    unclaimed = false,
   ): { result: JsonObject } | { from: 'unsent' | 'unknown' } {
     const outcome = this.#transaction(() => {
       this.#prepare('UPDATE effects SET operationKey=?,fingerprint=? WHERE key=?').run(key, fingerprint, viewKey);
       this.#prepare(
         `INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item)
-        VALUES(?,?,?,'unsent',?,?,?,?) ON CONFLICT(key) DO NOTHING`,
-      ).run(key, fingerprint, mode, runId, nodeId, visit, item);
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO NOTHING`,
+      ).run(key, fingerprint, mode, unclaimed ? 'unknown' : 'unsent', runId, nodeId, visit, item);
       const row = this.#prepare('SELECT * FROM operation_effects WHERE key=?').get(key)!;
       if (row.state === 'success') {
         if (row.fingerprint !== fingerprint) return { error: 'idempotency_conflict' as const };
         this.#prepare("UPDATE effects SET state='success',result=? WHERE key=?").run(String(row.result), viewKey);
         return { result: JSON.parse(String(row.result)) as JsonObject };
+      }
+      if (unclaimed) {
+        this.#prepare("UPDATE effects SET state='unknown' WHERE key=?").run(viewKey);
+        return { error: 'review' as const };
       }
       const take = (from: 'unsent' | 'unknown', condition: string, ...values: (string | number)[]) => {
         const taken = this.#prepare(
@@ -1632,8 +1669,11 @@ export class ExecutionLedger {
         "SELECT mode,nodeId,visit,item,fingerprint,operationKey FROM effects WHERE runId=? AND key=? AND state='unknown'",
       ).get(id, key);
       if (!op) return false;
+      // A row with no recorded request (ADR 0004 §7: reserved by a restored run, or marked by
+      // markRestored before it was sent) has a key the lost send may not have used.
       if (decision === 'retryKeyed' &&
-          (op.mode !== 'keyed' || this.canceled(id) || !this.withinKeyedRetryWindow(id, Number(op.item))))
+          (op.mode !== 'keyed' || op.fingerprint === '' || this.canceled(id) ||
+            !this.withinKeyedRetryWindow(id, Number(op.item))))
         return false;
       if (op.operationKey != null && !this.#reconcileOperationEffect(id, key, op, decision, json)) return false;
       if (decision === 'notApplied')
@@ -1708,6 +1748,41 @@ export class ExecutionLedger {
       ).run(id, String(view.nodeId), Number(view.visit), Number(view.item), key);
     this.#prepare("UPDATE effects SET state='unsent',result=NULL WHERE key=?").run(viewKey);
     return true;
+  }
+
+  /**
+   * Prepares a ledger restored from a backup (ADR 0004 §7). Run it with every host on the
+   * ledger stopped, before any starts. Approvals and host commands need nothing: their
+   * keys are derived, so the host returns what it stored. Effects are another matter,
+   * because the restored ledger does not know what was sent after the backup:
+   *
+   * - every effect not known to have succeeded becomes `unknown`, here and in
+   *   `operation_effects`, and a run sending one goes to review;
+   * - every run that has not finished gets `restoredAt`, so the effects it reserves from
+   *   now on go to review too (see `beginJournal`). The mark stays on the run.
+   *
+   * One transaction does it all. Running it again only moves the mark's time.
+   */
+  markRestored() {
+    return this.#transaction(() => {
+      const runs = this.#prepare("UPDATE runs SET restoredAt=? WHERE state<>'finished'").run(this.#now()).changes;
+      const effects = this.#prepare("UPDATE effects SET state='unknown' WHERE state<>'success'").run().changes;
+      const operationEffects = this.#prepare(
+        "UPDATE operation_effects SET state='unknown',retryRun=NULL WHERE state<>'success'",
+      ).run().changes;
+      // A run inside a recorded node would resume into the send. A run past it (an effect
+      // an earlier node left unsent) reaches review again only if that node runs again.
+      const review = this.#prepare(
+        `SELECT runId,startedAt FROM runs WHERE state IN ('queued','running','interrupted')
+        AND runId IN (SELECT runId FROM effects WHERE state='unknown')
+        AND runId IN (SELECT runId FROM continuations WHERE mode='effect')`,
+      ).all();
+      for (const run of review) {
+        this.#prepare("UPDATE runs SET state='review' WHERE runId=?").run(String(run.runId));
+        if (run.startedAt != null) this.#recordPause(String(run.runId));
+      }
+      return { runs: Number(runs), effects: Number(effects), operationEffects: Number(operationEffects), review: review.length };
+    });
   }
 
   waitInfo(id: string) {
@@ -2593,6 +2668,7 @@ export class ExecutionLedger {
       String(step.workflow),
       Number(step.revision),
       this.#compensationPayload(step),
+      root,
     );
     this.#prepare("UPDATE compensationSteps SET child=?,status='running' WHERE source=?").run(
       child,

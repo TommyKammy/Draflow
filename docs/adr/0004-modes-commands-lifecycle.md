@@ -213,7 +213,7 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
 
 ### 5. スキーマの更新
 
-- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。9 で `operation_effects` と `effects.operationKey` を足す（§3）。`runs.restoredAt`（§7）は、それを使う変更で版を1つ上げて足す。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
+- **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。9 で `operation_effects` と `effects.operationKey` を足す（§3）。10 で `runs.restoredAt` を足す（§7）。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
 - **SQLite。**
   - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。
   - 自分より新しい版を見たら、開くのを拒否する。
@@ -262,12 +262,17 @@ I1a では削除の仕組みを足さない。次の行は、run の終了後も
 - **副作用は再送しない。** 復元した台帳には、2種類の危うい副作用がある。
   - `effects` と `operation_effects` で `success` でない行。バックアップの後に送られたかもしれない。
   - 行がない副作用。バックアップの後に予約して送ったものは、復元した台帳に行がない。たとえば、承認を待っていた run が、バックアップの後で再開して HTTP を送った場合である。復元した承認から同じ run が再開すると、§3 の「行がない」規則では送ってしまう。
-- **CLI。** 復元の後、ホストを起動する前に、CLI の `markRestored` を実行する。このコマンドは、1つのトランザクションで次のことを行う。
-  - `success` でない副作用の行をすべて `unknown` にし、その run を `review` にする。
+- **CLI。** 復元の後、ホストを起動する前に、`markRestored`（`apps/server/dist/mark-restored.js`）を実行する。このコマンドは、1つのトランザクションで次のことを行い、件数を返す。
+  - `effects` と `operation_effects` の `success` でない行をすべて `unknown` にする。`retryKeyed` で与えた再送の許可も取り消す。
+  - 記録付きのノードの中で止まった run（checkpoint が `effect`）のうち、`unknown` の行を持つものを `review` にする。そのノードを過ぎた run は、ノードを再び実行するときに `review` になる。
   - 復元した台帳で終端でない run すべてに、復元の印（`runs.restoredAt`）を付ける。
-- **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。印は run が終わるまで残る。
+- **復元の印を持つ run の新しい副作用。** `beginJournal` が行を新しく作るとき、`unsent` ではなく `unknown` で作り、送らずに run を `review` にする。
+  - 印は消さない。redrive で開き直した run も同じに扱う。
+  - run が起動する子 Workflow と補償の run は、印を受け継ぐ。バックアップの後で、子の run が既に送っているかもしれないからである。
+  - 要求を記録していない行（`markRestored` の前に送っていない行と、印で作った行）には、`retryKeyed` を拒否する。バックアップの後の送信が、別のキーを使ったかもしれないからである。
   - 運用者は、相手側の記録と照らして `reconcile` する（`applied` か `notApplied`）。`notApplied` の後は、今までどおり同じキーで送る。
   - 例外は、`operation_effects` の `keyed` の配信だけである。キーは operation から決まり、バックアップの前後で同じなので、受信側が重複を除く。run 単位のキーは予約のたびに乱数で作るので、例外にしない。
+  - operation 単位の `manual` の配信は、共有の行がなければ `unknown` で作る。印のない run も、照合が済むまで送らない。成功を保存した行なら、その結果を使う。
   - 承認の作成と業務コマンドも、キーが決定的なので、印があっても止めない。
 - **README の手順。** 「停止 → 復元 → `markRestored` → 起動 → review の照合」の順に書く。
 
