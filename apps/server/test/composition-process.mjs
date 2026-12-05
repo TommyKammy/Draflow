@@ -48,6 +48,11 @@ const options = {
     },
   }),
   fetch: async (url, init) => {
+    // A real response arrives through I/O. Without this turn of the event loop a whole batch of
+    // sends, each with synchronous PostgreSQL journal writes, runs as one microtask chain and
+    // starves the lease heartbeat. Past the 1500 ms lease, recovery requeues the live run and
+    // the item in flight is sent a second time.
+    await new Promise(setImmediate);
     if (new URL(url).hostname === 'source.example.test') {
       const at = Number(new URL(url).searchParams.get('cursor') ?? 0);
       if (incremental && new URL(url).searchParams.get('since') === 'watermark') {
