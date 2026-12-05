@@ -215,8 +215,8 @@ R2 の到達点は次のとおり。
 | R2-06 | Rule Evaluate ノードの決定表対応（完了） | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
 | R2-07 | キットの公開契約（kit 0.4.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
 | R2-08 | 縦断試験（完了） | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
-| R2-P1 | Prood の定義の保存と公開（依頼書：[r2-p1-handoff.md](r2-p1-handoff.md)） | Prood（`draflow-adapter.ts` の定数を置き換える） | kit 0.4.0 の `rulePublication` の case に、SQLite と PostgreSQL で合格する。新しい公開の digest は規約どおり。既存2ルールの扱いは D-R2-4 の決定に従う |
-| R2-P2 | Prood での縦断 | Draflow の `prood-integration` | R2-08 の縦断試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
+| R2-P1 | Prood の定義の保存と公開（依頼書：[r2-p1-handoff.md](r2-p1-handoff.md)）（完了：Prood #48・`1a90f32`） | Prood（`draflow-adapter.ts` の定数を置き換える） | kit 0.4.0 の `rulePublication` の case に、SQLite と PostgreSQL で合格する。新しい公開の digest は規約どおり。既存2ルールの扱いは D-R2-4 の決定に従う |
+| R2-P2 | Prood での縦断（完了） | Draflow の `prood-integration` | R2-08 の縦断試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
 
 **順序：**
 - R2-00 は最初に出し、PO の決定が出たら更新する。
@@ -360,3 +360,26 @@ R2 の到達点は次のとおり。
 - **依頼書：** [r2-p1-handoff.md](r2-p1-handoff.md)。Prood が実装する範囲（ワークスペースごとの保存、`checkPublication` を通す公開の use case、固定した revision だけの解決、既存2ルールの D-R2-4 の扱い）、合格の基準（kit 0.4.0 の `rule-publication` の5件と既存の case）、取り込む tarball、指示文をまとめた。
 - **tarball：** kit 0.4.0 と `@draflow/rules` 0.1.0。Prood は公開の use case で `checkPublication` を使うので、`@draflow/rules` も取り込む。sha256 は依頼書の第5節にある。
 - **pack の再現性：** `pnpm pack` は `workspace:` の範囲を置き換えるときに依存の並びを変えることがあり、tarball のバイト列が実行ごとに変わった。`.pnpmfile.cjs` の `beforePacking` で依存の並びを固定し、2回の pack ですべての tarball が同じバイト列になることを確かめた。
+
+### R2-P1（Prood の実装、完了）
+
+Prood #48 が `1a90f32` で main に入った（2026-12-05）。Draflow は報告を Prood の main で確かめ、R2-P2 で CI の固定コミットにした。
+
+- **取り込み：** kit 0.4.0 と `@draflow/rules` 0.1.0。tarball の sha256 は依頼書と同じ（`35e5e9e0…`・`fae61243…`）で、ローカルパッチは0件。`UPSTREAM.json` は Draflow `0f92430`（#115）を記録する。
+- **キット：** SQLite・PostgreSQL 16・PostgreSQL 18 で 66 件すべてが通り、`skipped` はない（Prood の報告）。
+- **Prood が決めたこと（依頼書の第8節）：**
+  - 保存先は `published_rule_revisions`（`UNIQUE (workspace_id, rule_id, revision)`）。更新と削除の手段を持たず、`runExpiry` と保持期間の処理の対象外。保存テストは同じ行に保存する。
+  - 公開できるのは、無効化されていないワークスペースの `admin` だけ。
+  - 同じ ID の公開は、PostgreSQL では advisory lock、SQLite では `BEGIN IMMEDIATE` と一意制約で直列にする。公開は同じトランザクションで outbox に `rule.definition.published` として記録する。
+  - 既存の2ルールは定数を読む経路を残し、今の digest のまま全ワークスペースから解決できる（D-R2-4）。revision 2 の公開では revision 1 を `previous` にする。
+- **変わった型：** Prood の `resolveRule` は Promise を返すようになった。Rule Evaluate ノードの `RuleResolver` は Promise を受け付けるので、ワーカーは変えずに動く。
+
+### R2-P2（Prood での縦断）
+
+- **CI：** `prood-integration` の Prood の固定コミットを `1a90f32` に上げ、SQLite と PostgreSQL の両方の実行に `r2.test.mjs` を足した。
+- **試験の変更：** `prood-worker.test.mjs` は Prood の `resolveRule` の結果を `await` する（R2-P1 で Promise になった）。
+- **確かめたこと：** Prood `1a90f32` の上で、CI の `prood-integration` と同じ組み合わせを手元で実行した。
+  - SQLite：I1a・I1b・R2 の縦断と障害の試験、ワーカーの試験、業務の試験。73 件 pass、`skipped` なし。
+  - PostgreSQL 18（ホストと Draflow の台帳の両方）：同じ試験と業務の試験。73 件 pass、`skipped` なし。
+  - Playwright：Prood の画面の試験（SQLite で7件、PostgreSQL で U-01・U-02 の5件）が通る。
+  - R2 の3件は、テスト用ホストと Prood の両方で `skipped` なしで通る。

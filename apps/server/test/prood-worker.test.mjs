@@ -145,9 +145,9 @@ test('the Prood worker runs a due-date change and an agent\'s change set on Proo
 
   // Both reference workflows, pinned to the rules Prood publishes, active in the worker's ledger.
   const adapter = createDraflowHostAdapter(deps, workspace);
-  const rule = adapter.resolveRule({ id: PROOD_RULE.id, revision: PROOD_RULE.revision });
+  const rule = await adapter.resolveRule({ id: PROOD_RULE.id, revision: PROOD_RULE.revision });
   assert.equal(rule?.contentDigest, PROOD_RULE.contentDigest);
-  const setRule = adapter.resolveRule({ id: PROOD_CHANGE_SET_RULE.id, revision: PROOD_CHANGE_SET_RULE.revision });
+  const setRule = await adapter.resolveRule({ id: PROOD_CHANGE_SET_RULE.id, revision: PROOD_CHANGE_SET_RULE.revision });
   assert.equal(setRule?.contentDigest, PROOD_CHANGE_SET_RULE.contentDigest);
   const routes = {
     'task.dueChange': { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
