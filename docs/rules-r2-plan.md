@@ -164,14 +164,14 @@ R2 の到達点は次のとおり。
     "schemaVersion": 1,
     "target": { "id": "due-change.approval-route" },
     "cases": [
-      { "id": "two-weeks", "input": { "delayDays": 14 }, "expect": { "status": "matched", "hit": "long-delay", "output": { "approvalRoute": "workspaceAdmin" } } },
-      { "id": "no-delay", "input": { "delayDays": 0 }, "expect": { "status": "matched", "hit": "default" } },
+      { "id": "two-weeks", "input": { "delayDays": 14 }, "expect": { "status": "matched", "hit": { "kind": "row", "id": "long-delay" }, "output": { "approvalRoute": "workspaceAdmin" } } },
+      { "id": "no-delay", "input": { "delayDays": 0 }, "expect": { "status": "matched", "hit": { "kind": "default" } } },
       { "id": "negative", "input": { "delayDays": -1.5 }, "expect": { "status": "invalid", "issueCode": "invalid_input" } }
     ]
   }
   ```
 
-  - **期待値：** `status` は必須。`output`・`hit`（行の `id` か `default`）・`issueCode` は書いたものだけを比べる。
+  - **期待値：** `status` は必須。`output`・`hit`・`issueCode` は書いたものだけを比べる。`hit` は結果と同じ形（`{ kind: 'row', id }` か `{ kind: 'default' }`）で書く。行の `id` が `default` でも、その行と既定値を取り違えない。
   - **実行：** `runSavedTests` は各 case を評価し、合否と実際の結果（`conditions` の trace 付き）を返す。`checkPublication` はこれを実行し、1件でも不合格なら `publishable: false` にする。
   - **revision との関係：** テストは `target.id` だけを指し、revision は指さない。定義の revision をまたいで使い続け、意味が変わったところでテストを直す。テストを直しても定義の digest は変わらない。
   - **上限：** case 数と1件の入力の大きさに上限を置く。入力は R1a の入力の上限で検査する。
