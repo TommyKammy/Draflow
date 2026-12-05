@@ -237,6 +237,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
 import { evaluateRule, RULES_BUILD, validateRuleDefinition } from '@draflow/rules';
 import { planTransition, validateStateDefinition } from '@draflow/rules/state';
 import { evaluateDecisionTable, validateDecisionTable } from '@draflow/rules/table';
+import { canonicalJson, computeContentDigest } from '@draflow/rules/manage';
 
 /** The due-date change rule from the extension proposal (6.3). @type {import('@draflow/rules').ResolvedRuleDefinition} */
 const resolved = {
@@ -317,6 +318,14 @@ if (fallback.status !== 'matched' || fallback.hit.kind !== 'default' || 'trace' 
 const conflict = evaluateDecisionTable({ ...table, definition: { ...table.definition, hitPolicy: 'unique' } }, { delayDays: 20 });
 if (conflict.status !== 'invalid' || conflict.issues[0]?.code !== 'conflict') throw new Error('Expected a UNIQUE conflict');
 console.log('rules: @draflow/rules/table checks and evaluates decision tables alone in Node (row, default, conflict)');
+
+// The manage subpath computes the content digest by the published rule (ADR 0005 section 3).
+const canonical = canonicalJson({ b: 1, a: [true, null] });
+if (!canonical.ok || canonical.json !== '{"a":[true,null],"b":1}') throw new Error('Expected canonical JSON');
+const digest = await computeContentDigest({ b: 1, a: [true, null] });
+// The SHA-256 of that text, computed with node:crypto.
+if (!digest.ok || digest.contentDigest !== 'sha256:51705a2c9eb3e7e410a58f696a770c3ac3885a0cf43eb7fc88f5e47c11d4d30d') throw new Error('Expected the SHA-256 of the canonical JSON');
+console.log('rules: @draflow/rules/manage computes content digests alone in Node');
 `);
   // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
   writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');
