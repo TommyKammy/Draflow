@@ -200,11 +200,26 @@ describe('approval node', () => {
     }
   });
 
+  it('routes a send-back to Rejected with json.approval.reason (ADR 0003 §10)', async () => {
+    const workflow = flow();
+    const { saved } = await suspend(workflow);
+    const done = await resume(workflow, saved[0]!.state, { reason: 'result', data: { ...decision({ result: 'rejected', reason: 'returned' }) } });
+    expect(done.status).toBe('success');
+    expect(ran(done)).toEqual([sinks[1]]);
+    const approval = done.runData[sinks[1]!]![0]!.output!.main![0]![0]!.json.approval as Record<string, unknown>;
+    expect(approval).toMatchObject({ result: 'rejected', reason: 'returned' });
+    // A plain rejection has no reason key at all.
+    const plain = await resume(workflow, saved[0]!.state, { reason: 'result', data: { ...decision({ result: 'rejected' }) } });
+    expect(Object.hasOwn(plain.runData[sinks[1]!]![0]!.output!.main![0]![0]!.json.approval as object, 'reason')).toBe(false);
+  });
+
   it('takes no branch on a host failure, an invalid decision, or a decision for another request', async () => {
     const cases: [WaitResult, RegExp][] = [
       [{ reason: 'result', data: {}, failure: 'Approval request rejected by the host: no approver' }, /no approver/],
       [{ reason: 'result', data: { ...decision(), result: 'maybe' } }, /^Invalid approval decision: result /],
       [{ reason: 'result', data: { ...decision(), approver: 'u1' } }, /Unknown approval decision field "approver"/],
+      [{ reason: 'result', data: { ...decision(), reason: 'returned' } }, /reason returned belongs to a rejected decision/],
+      [{ reason: 'result', data: { ...decision({ result: 'rejected' }), reason: 'resubmit' } }, /reason must be one of returned/],
       [{ reason: 'result', data: { ...decision({ operationId: 'op-2' }) } }, /another request/],
       [{ reason: 'result', data: { ...decision({ approvalStepId: 'director' }) } }, /another request/],
       [{ reason: 'result', data: { ...decision({ occurrence: 2 }) } }, /another request/],

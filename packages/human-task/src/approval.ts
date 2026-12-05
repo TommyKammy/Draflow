@@ -42,6 +42,12 @@ export interface ApprovalCreateRequest extends ApprovalWaitRequest {
 export type ApprovalResult = 'approved' | 'rejected' | 'expired' | 'canceled';
 
 /**
+ * Why a decision ended as it did, beyond its result (ADR 0003 §10). A closed set:
+ * `returned` is a send-back, a `rejected` decision asking the requester to revise.
+ */
+export type ApprovalReason = 'returned';
+
+/**
  * A terminal decision the host has committed. It decides which branch a run takes.
  * It is never evidence that permits a business update: the host verifies its own
  * approval record when it applies the operation.
@@ -56,6 +62,8 @@ export interface ApprovalDecision {
   decidedAt: number;
   /** Reference to the host's approval record. */
   recordRef: string;
+  /** Only on `rejected`. Absent means a plain decision of its result. */
+  reason?: ApprovalReason;
 }
 
 /**
@@ -89,9 +97,13 @@ export type ParsedApprovalWaitRequest = { ok: true; request: ApprovalWaitRequest
 export type ParsedApprovalDecision = { ok: true; decision: ApprovalDecision } | { ok: false; reason: string };
 
 const REQUEST_FIELDS = ['operationId', 'approvalStepId', 'occurrence', 'policyId', 'policyRevision'] as const;
-const DECISION_FIELDS = ['requestId', 'operationId', 'approvalStepId', 'occurrence', 'result', 'decidedAt', 'recordRef'] as const;
+const DECISION_FIELDS = ['requestId', 'operationId', 'approvalStepId', 'occurrence', 'result', 'decidedAt', 'recordRef', 'reason'] as const;
+/** Every field a decision may have. `reason` is the only optional one. */
+export const APPROVAL_DECISION_FIELDS: readonly string[] = DECISION_FIELDS;
 /** The results in the order of the approval node's outputs. */
 export const APPROVAL_RESULTS: readonly ApprovalResult[] = ['approved', 'rejected', 'expired', 'canceled'];
+/** Every reason a decision may carry, and the result each one belongs to. */
+export const APPROVAL_REASONS: Readonly<Record<ApprovalReason, ApprovalResult>> = { returned: 'rejected' };
 
 /** Whether `value` is an ID the contract accepts: a non-empty, bounded string. */
 export function isApprovalId(value: unknown): value is string {
@@ -145,9 +157,10 @@ export function parseApprovalWaitRequest(value: unknown): ParsedApprovalWaitRequ
 }
 
 /**
- * Checks a terminal decision: a plain object with exactly the seven fields of
- * `ApprovalDecision`, read without running getters. Returns a copy. A valid decision
- * still has to be matched to its binding before a run may take its branch.
+ * Checks a terminal decision: a plain object with the seven required fields of
+ * `ApprovalDecision` and, on a `rejected` decision, an optional `reason`, read without
+ * running getters. Returns a copy, with no `reason` key when there is none. A valid
+ * decision still has to be matched to its binding before a run may take its branch.
  */
 export function parseApprovalDecision(value: unknown): ParsedApprovalDecision {
   const read = readFields(value, DECISION_FIELDS, 'Approval decision', 'approval decision');
@@ -162,6 +175,15 @@ export function parseApprovalDecision(value: unknown): ParsedApprovalDecision {
   }
   if (typeof decision.decidedAt !== 'number' || !Number.isSafeInteger(decision.decidedAt) || decision.decidedAt < 0) {
     return { ok: false, reason: 'decidedAt must be epoch milliseconds' };
+  }
+  if (decision.reason === undefined) {
+    delete (decision as { reason?: unknown }).reason;
+  } else {
+    if (typeof decision.reason !== 'string' || !Object.hasOwn(APPROVAL_REASONS, decision.reason)) {
+      return { ok: false, reason: `reason must be one of ${Object.keys(APPROVAL_REASONS).join(', ')}` };
+    }
+    const result = APPROVAL_REASONS[decision.reason as ApprovalReason];
+    if (decision.result !== result) return { ok: false, reason: `reason ${decision.reason} belongs to a ${result} decision` };
   }
   return { ok: true, decision: decision as unknown as ApprovalDecision };
 }

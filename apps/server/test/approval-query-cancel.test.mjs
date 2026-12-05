@@ -228,6 +228,31 @@ test('a terminal answer to the query resumes the run once, into its branch (H-A1
   assert.equal(late.status, 'duplicate');
 });
 
+test('a send-back answer to the query resumes into Rejected with its reason, and a cancel keeps it (ADR 0003 §10)', async (t) => {
+  const { open, remote, clock } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  const id = await waiting(host, operationId);
+  const returned = decisionFor(operationId, { result: 'rejected', reason: 'returned' });
+  remote.script.query.push({ status: 'terminal', decision: returned });
+  clock.advance(QUERY_MS);
+  await until(() => host.receipt(id).state === 'finished');
+  assert.deepEqual(await branchesRun(host, id), ['rejected']);
+  const run = await host.history.get('approval', id);
+  assert.equal(run.tasks.find((task) => task.nodeId === 'rejected').task.input.main[0][0].json.approval.reason, 'returned');
+
+  // A cancel the host answers with an earlier send-back keeps the reason with the decision.
+  const other = 'op-' + randomUUID();
+  const canceled = await waiting(host, other);
+  remote.script.cancel.push({ status: 'alreadyTerminal', decision: decisionFor(other, { result: 'rejected', reason: 'returned' }) });
+  host.cancel(canceled);
+  await until(() => host.approvalBinding(canceled)?.cancelState === 'confirmed');
+  assert.equal(JSON.parse(host.approvalBinding(canceled).decision).reason, 'returned');
+  await until(() => host.receipt(canceled).state === 'finished');
+  assert.deepEqual(await branchesRun(host, canceled), []);
+});
+
 test('unknown and mismatched answers take no branch and are recorded on the run', async (t) => {
   const { open, remote, clock } = setup(t);
   const host = open();

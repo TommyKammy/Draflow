@@ -222,6 +222,36 @@ test('mismatched and conflicting decisions resume nothing and are recorded', asy
   assert.equal(audit.find((row) => row.reason === 'decision_conflict').target, id);
 });
 
+test('a send-back resumes into Rejected with its reason, and a decision differing only in reason conflicts (ADR 0003 §10)', async (t) => {
+  const { open, organization, admin } = setup(t);
+  const host = open();
+  host.activate('approval', host.publish(flow));
+  const operationId = 'op-' + randomUUID();
+  const id = await waiting(host, operationId);
+  const returned = decisionFor(operationId, { result: 'rejected', reason: 'returned' });
+  assert.deepEqual(host.acceptApprovalDecision(event(organization, returned)), { status: 'resumed', runId: id });
+  await until(() => host.receipt(id).state === 'finished');
+  assert.deepEqual(await executed(host, id), ['rejected']);
+  const run = await host.history.get('approval', id);
+  const routed = run.tasks.find((task) => task.nodeId === 'rejected').task.input.main[0][0].json;
+  assert.equal(routed.approval.reason, 'returned');
+  assert.equal(host.approvalBinding(id).decision, JSON.stringify(returned));
+
+  // The same send-back again is a duplicate; a plain rejection of the same request conflicts.
+  assert.equal(host.acceptApprovalDecision(event(organization, returned)).status, 'duplicate');
+  const plain = decisionFor(operationId, { result: 'rejected' });
+  assert.deepEqual(host.acceptApprovalDecision(event(organization, plain)), { status: 'ignored', reason: 'decision_conflict' });
+  const audit = host.operate(admin, { op: 'audit' }).filter((row) => row.action === 'approvalDecision' && row.reason === 'resumed');
+  assert.equal(JSON.parse(audit[0].changeinfo).reason, 'returned', 'the audit keeps the reason with the result');
+
+  // A plain rejection keeps no reason anywhere.
+  const other = 'op-' + randomUUID();
+  const second = await waiting(host, other);
+  host.acceptApprovalDecision(event(organization, decisionFor(other, { result: 'rejected' })));
+  await until(() => host.receipt(second).state === 'finished');
+  assert.equal(JSON.parse(host.approvalBinding(second).decision).reason, undefined);
+});
+
 test('a decision that arrives before the wait is held, then resumes it without a create (H-A13)', async (t) => {
   const { open, organization, remote } = setup(t);
   const host = open();
@@ -294,6 +324,8 @@ test('malformed events throw, and a host without approvals takes no decisions', 
     { ...valid, decision: null },
     { ...valid, decision: { ...valid.decision, result: 'maybe' } },
     { ...valid, decision: { ...valid.decision, decidedAt: undefined } },
+    { ...valid, decision: { ...valid.decision, reason: 'returned' } },
+    { ...valid, decision: { ...valid.decision, result: 'rejected', reason: 'resubmit' } },
   ]) {
     assert.throws(() => host.acceptApprovalDecision(bad), TypeError, JSON.stringify(bad));
   }

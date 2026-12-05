@@ -8,7 +8,9 @@
  */
 
 export {
+  APPROVAL_DECISION_FIELDS,
   APPROVAL_NODE_TYPE,
+  APPROVAL_REASONS,
   APPROVAL_RESULTS,
   APPROVAL_WAIT_KIND,
   MAX_APPROVAL_ID_LENGTH,
@@ -22,6 +24,7 @@ export type {
   ApprovalCreateRequest,
   ApprovalDecision,
   ApprovalPort,
+  ApprovalReason,
   ApprovalResult,
   ApprovalWaitRequest,
   ParsedApprovalDecision,

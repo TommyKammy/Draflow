@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APPROVAL_RESULTS, MAX_APPROVAL_ID_LENGTH, parseApprovalDecision, parseApprovalWaitRequest } from '../src/index.js';
+import { APPROVAL_REASONS, APPROVAL_RESULTS, MAX_APPROVAL_ID_LENGTH, parseApprovalDecision, parseApprovalWaitRequest } from '../src/index.js';
 
 const valid = { operationId: 'op-1', approvalStepId: 'manager', occurrence: 1, policyId: 'due-change', policyRevision: 2 };
 
@@ -92,5 +92,27 @@ describe('parseApprovalDecision', () => {
       expect(parseApprovalDecision({ ...decision, ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false });
     }
     expect(parseApprovalDecision([decision])).toMatchObject({ ok: false });
+  });
+
+  it('accepts a send-back reason on a rejected decision only (ADR 0003 §10)', () => {
+    const returned = { ...decision, result: 'rejected', reason: 'returned' };
+    const parsed = parseApprovalDecision(returned);
+    expect(parsed).toEqual({ ok: true, decision: returned });
+    for (const result of APPROVAL_RESULTS.filter((r) => r !== 'rejected')) {
+      expect(parseApprovalDecision({ ...returned, result }), result).toEqual({
+        ok: false,
+        reason: 'reason returned belongs to a rejected decision',
+      });
+    }
+    for (const reason of ['RETURNED', 'resubmit', '', 1, null, 'toString', '__proto__']) {
+      expect(parseApprovalDecision({ ...returned, reason }), String(reason)).toEqual({ ok: false, reason: 'reason must be one of returned' });
+    }
+  });
+
+  it('leaves no reason key on a decision without one', () => {
+    const parsed = parseApprovalDecision({ ...decision, reason: undefined });
+    expect(parsed).toEqual({ ok: true, decision });
+    if (parsed.ok) expect(Object.hasOwn(parsed.decision, 'reason')).toBe(false);
+    expect(Object.keys(APPROVAL_REASONS)).toEqual(['returned']);
   });
 });
