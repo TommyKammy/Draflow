@@ -213,7 +213,7 @@ R2 の到達点は次のとおり。
 | R2-04 | 差分（完了） | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
 | R2-05 | 保存テストと公開前の検証（完了） | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
 | R2-06 | Rule Evaluate ノードの決定表対応（完了） | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
-| R2-07 | キットの公開契約（kit 0.4.0） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
+| R2-07 | キットの公開契約（kit 0.4.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
 | R2-08 | 縦断試験 | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
 | R2-P1 | Prood の定義の保存と公開 | Prood（`draflow-adapter.ts` の定数を置き換える） | kit 0.4.0 の `rulePublication` の case に、SQLite と PostgreSQL で合格する。新しい公開の digest は規約どおり。既存2ルールの扱いは D-R2-4 の決定に従う |
 | R2-P2 | Prood での縦断 | Draflow の `prood-integration` | R2-08 の縦断試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
@@ -317,3 +317,27 @@ R2 の到達点は次のとおり。
 - **上限：** ホストは `tableLimits`（`maxRows`）をノードの作成時に渡せる。条件と入出力の上限は `limits` を共有する。
 - **依存：** rule-node が import する rules の subpath は `./table` だけで、境界試験がそれを検査する。`./manage` と `./state` は import しない。
 - **確かめたこと：** vitest（`packages/rule-node/test/node.test.ts` に決定表の 8 件を追加。既存の規則の試験は変えずに通る）、`pnpm typecheck`、サーバーの試験（`apps/server/test/rule-node.test.mjs` に、`NodeHost` の再起動後に同じ revision の決定表で行と既定値に振り分ける試験と、UNIQUE の競合で run が失敗する試験を追加）、`pnpm size`、`pnpm package:check`（tarball から決定表の行に振り分ける）。
+
+### R2-07（キットの公開契約、kit 0.4.0）
+
+- **能力：** `ConformanceHost.rulePublication`（`RulePublication`）を足した。ない host では、新しい case は `skipped` になる。契約の種類に `rule-publication` を足した。
+  - `prepare(scene)`：公開してよい利用者（`publisher`）をテナントに用意する。scene のほかの利用者は公開できない。
+  - `publish({ tenantId, actor, definition, tests? })`：wrapper のない定義の文書を公開する。結果は `published`（`id`・`revision`・`contentDigest`）か `refused`（`reasons`）。理由は `forbidden` と `checkPublication` の理由である。
+  - `resolve({ tenantId, id, revision })`：その revision だけを、Rule Evaluate ノードの resolver が返す形（`definition`・`contentDigest`・`dependencies`）で返す。なければ `undefined`。
+  - `revisions({ tenantId, id })`：各 revision の `contentDigest`・`publishedBy`・`publishedAt`（監査）。
+- **ホストへの求め：** 公開の前に、同じ `id` の最新の revision を `previous` にして `checkPublication` を実行し、`publishable` のときだけ、その digest で保存する。同じ `id` の公開は直列にする。テナントごとに持つ（Prood の `createDraflowHostAdapter` は組織ごとに resolver を作る）。
+- **case（5件）：**
+
+  | case | 確かめること |
+  | --- | --- |
+  | `rule-publication.publish-resolve` | 決定表と規則が同じ内容と規約の digest で解決できる、別テナントからは解決できない、解決の結果は複写である、公開者と時刻が記録される |
+  | `rule-publication.immutable` | 同じ revision の別の内容（`revision_conflict`）、同じ内容（`already_published`）、小さい revision（`revision_not_newer`）を拒否する。同じ revision の同時の公開は1つだけが保存される |
+  | `rule-publication.exact` | 頼んだ revision だけを返す。ない revision（0・負・小数・大きな値を含む）と ID は `undefined` |
+  | `rule-publication.retained` | 新しい revision の公開、時間の経過、ホストの sweep のあとも、古い revision が同じ内容と記録で解決できる |
+  | `rule-publication.checked` | 公開者でない利用者と別テナントの利用者は `forbidden`。検証に通らない定義、保存テストの誤り・不合格では何も保存しない。保存テストは候補に対して実行される |
+
+- **依存なし：** キットは実行時の依存を持たないまま（I1a-05）。digest は、キットの中の `canonicalDigest`（`node:crypto` を使う規約の写し）で確かめる。キットの試験で、R2-03 の test vector とキットの定義について `computeContentDigest` と一致することを確かめる。キットの定義はキーを規約の順に並べていないので、`JSON.stringify` をハッシュするホストは不合格になる。
+- **テスト用ホスト：** `createTestHost({ checkPublication })` のときだけ `rulePublication` を持つ。`checkPublication` は呼ぶ側が `@draflow/rules/manage` から渡す。公開は1つずつ処理し、検証と保存を1つの手順にする。
+- **型：** `PublishRefusal` から `forbidden` を除いたものが `PublicationReason` と同じであること、`checkPublication` がそのまま `PublicationChecker` に合うことを型の試験で確かめる。
+- **確かめたこと：** vitest（キットの試験に、digest の一致、`checkPublication` なしでの `skipped`、契約を破るホスト4種の検出を追加）、`pnpm typecheck`、`pnpm package:check`（キットの tarball だけでは公開の case だけが `skipped` になり、rules の tarball の `checkPublication` を渡すと 66 件すべてが通る）。
+- **Prood への引き渡し：** R2-P1 の依頼は、本 issue のマージ後に kit 0.4.0 の tarball と依頼書で渡す。

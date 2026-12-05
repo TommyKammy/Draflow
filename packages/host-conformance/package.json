@@ -1,8 +1,8 @@
 {
   "name": "@draflow/host-conformance",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Conformance kit and minimal test host for the host approval, business update, workflow delivery and business command contracts. Not published to npm: hosts vendor its tarball. No runtime dependencies.",
+  "description": "Conformance kit and minimal test host for the host approval, business update, workflow delivery and business command and rule publication contracts. Not published to npm: hosts vendor its tarball. No runtime dependencies.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -30,6 +30,7 @@
   "devDependencies": {
     "@draflow/host-command": "workspace:*",
     "@draflow/human-task": "workspace:*",
+    "@draflow/rules": "workspace:*",
     "@types/node": "22",
     "vitest": "^3.2.4"
   }
