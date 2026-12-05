@@ -26,6 +26,11 @@
       "draflow-source": "./src/table/index.ts",
       "types": "./dist/table/index.d.ts",
       "import": "./dist/table/index.js"
+    },
+    "./manage": {
+      "draflow-source": "./src/manage/index.ts",
+      "types": "./dist/manage/index.d.ts",
+      "import": "./dist/manage/index.js"
     }
   },
   "files": [

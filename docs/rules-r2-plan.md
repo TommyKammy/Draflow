@@ -209,7 +209,7 @@ R2 の到達点は次のとおり。
 | R2-00 | 本書の決定の記録（完了） | `docs/adr/0005-decision-tables-publication.md`、`docs/adr/0001-rules-package.md` | D-R2-1〜D-R2-10 と PO の決定が記録される。ADR 0001 の subpath の一覧と依存の向きを更新する |
 | R2-01 | 決定表の型と検証、`table` subpath の骨組み（完了） | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
 | R2-02 | 決定表の評価（完了） | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
-| R2-03 | digest の規約 | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
+| R2-03 | digest の規約（完了） | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
 | R2-04 | 差分 | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
 | R2-05 | 保存テストと公開前の検証 | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
 | R2-06 | Rule Evaluate ノードの決定表対応 | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
@@ -243,6 +243,7 @@ R2 の到達点は次のとおり。
 - **サイズ：** `table` と `manage` を単独でバンドルして計測し、計測値 +20% を予算にする。rule-node の予算は R2-06 で見直す。root の予算 6.3 KB は変えない。
   - **R2-01：** `table`（型と検証だけ）は 4.51 KB（4,622 B）gzip で、予算を 5.4 KB にした。
   - **R2-02：** 評価器を足して 6.03 KB（6,178 B）gzip になり、予算を 7.3 KB に改めた。root は 5,496 B。
+  - **R2-03：** `manage`（digest の規約だけ）は 2.25 KB（2,301 B）gzip で、予算を 2.7 KB にした。R2-05 で差分・保存テスト・公開前の検証を足したら計測し直す。root と `table` は変わらない。
   - **root：** main（`0fecf69`）で 5,437 B。R2-01 で検査の共通部分（版・見出し・出力・条件の検査と、`checkResolved` の文書の検査）を `table` から使えるように切り出し、5,499 B（+62 B）になった。予算 6.3 KB の範囲内である。
 
 ## 7. 実施の記録
@@ -273,3 +274,13 @@ R2 の到達点は次のとおり。
 - **競合の issue：** `{ code: 'conflict', reason: 'multiple_rows_matched', path: '/rows', rows: [...] }`。`DecisionIssue` に `rows`（当たった行の `id`、定義順）を足した。入力値は持たない。
 - **fixture：** `packages/rules/test/fixtures/table-evaluation.json`（18 件）。FIRST の順序と並べ替え、既定値の有無、UNIQUE の単一一致・全行評価・競合（既定値があっても競合）、行の `invalid` が後ろの行を `skipped` にすること、入力の誤り、検証の失敗、`default` という `id` の行、trace の3種類、未知の trace を含む。vitest と Chromium（`apps/demo/test/rules-equivalence.spec.mjs`）で同じ結果になることを確かめる。
 - **確かめたこと：** vitest 609 件、Playwright の同値試験 3 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から行・既定値・競合を評価する）、`pnpm bench:rules`。
+
+### R2-03（digest の規約）
+
+- **入口：** `@draflow/rules/manage` が `canonicalJson` と `computeContentDigest` を公開する。どちらも定義の誤りを例外にせず、`{ ok: false, issues }` で返す。`computeContentDigest` が reject するのは WebCrypto がない環境だけである。
+- **規約の実装：** plain data の検査（定義の検証と同じ上限）を通してから、キーを UTF-16 のコード単位の順に並べ、プリミティブは `JSON.stringify` で書く。RFC 8785 の数値の表記と文字列のエスケープは、ECMAScript の `JSON.stringify` と同じである。対になっていないサロゲートは `lone_surrogate` で拒否する。
+- **境界：** WebCrypto を読むのは `src/manage/webcrypto.ts` の1か所だけで、型も rules の中に持つ。境界試験は、その1か所を除いてホストのグローバルの参照がないこと、root・`state`・`table` の入口から `manage` に import で届かないこと（R-12）を検査する。UTF-8 の符号化は自前で、Node の `Buffer` と同じバイト列になることを試験で確かめる。
+- **test vector：** `packages/rules/test/fixtures/digest-vectors.json`（10 件）。digest は `node:crypto` で計算し、試験する WebCrypto の経路とは独立させた。キーの順序、入れ子、RFC 8785 の数値と UTF-16 のキー順の例、文字列のエスケープ、空の入れ物、決定表の fixture とキーを逆順にした同じ表（同じ digest）、`agent-change.route@1`、定数を1つ変えた定義（別の digest）を含む。
+- **ブラウザ：** `crypto.subtle` は安全なコンテキストでしか使えない。Chromium の同値試験は HTTPS のページで vector を計算する。
+- **Prood の digest との違い：** Prood の公開済みの2ルールの digest は、定数の書き順のままの `JSON.stringify` の結果をハッシュしたものである。キーが並べ替えられていないので、規約の digest とは一般に一致しない（vector の `agent-change.route@1` は `sha256:5e58dea4…`）。D-R2-4 のとおり、公開済みの revision は保存した digest のまま使う。
+- **確かめたこと：** vitest 629 件、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から canonical JSON と digest を計算する）。

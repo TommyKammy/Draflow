@@ -54,7 +54,7 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
   - 空白は入れない。
   - 数値は ECMAScript の `Number.prototype.toString` の表記（`-0` は `0`）。
   - 文字列は JSON の最小限のエスケープ。
-- **先に検査する。** ADR 0001 の4（plain data）を通らない定義は、digest を出さずに拒否する。
+- **先に検査する。** ADR 0001 の4（plain data）を通らない定義は、digest を出さずに拒否する。対になっていないサロゲートを含む文字列とキーも拒否する（`lone_surrogate`）。RFC 8785 は I-JSON を前提とし、I-JSON はこれを表せないためである。
 - **対象。** `definition` の文書全体（`title`・`description`・`metadata` を含む）。`dependencies` は含めない。依存先は自分の digest を持ち、参照の側で固定するためである。`draflow.rule`、`draflow.decisionTable`、`draflow.state` のどれにも同じ規約を使う。
 - **認可には使わない。** digest は参照の情報であり、認可の根拠にはしない（企画書 6.3）。
 - **評価器では扱わない。** root と `table` の評価器は、今までどおり digest を算出も照合もしない（ADR 0001 の7）。
@@ -71,8 +71,8 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
 - **Draflow が配る API（`@draflow/rules/manage`）。**
 
   ```ts
-  canonicalJson(definition): string;                       // 同期
-  computeContentDigest(definition): Promise<string>;       // WebCrypto
+  canonicalJson(definition, { limits? }): { ok: true; json } | { ok: false; issues };                    // 同期
+  computeContentDigest(definition, { limits? }): Promise<{ ok: true; contentDigest } | { ok: false; issues }>; // WebCrypto
   diffDefinitions(before, after): DefinitionChange[];
   runSavedTests(resolved, tests, options?): SavedTestReport;
   checkPublication({ candidate, previous?, tests? }): Promise<PublicationCheck>; // publishable、理由、digest、差分、テスト結果
@@ -119,7 +119,7 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
 - **`./manage`。** digest・差分・保存テスト・公開前の検証。`./table` を import する。
   - **例外は1つだけ。** `globalThis.crypto.subtle.digest` の参照だけを許す。境界試験で、`manage` のこの1か所以外にハッシュ・WebCrypto・ホストのグローバルの参照がないことを検査する。型は rules の中に最小限の宣言を持ち、`lib` に DOM を足さない。
   - **UTF-8 は自前。** `TextEncoder` は使わず、rules の中で符号化する（ADR 0001 の5 と同じ考え方）。
-  - **WebCrypto がない環境。** `computeContentDigest` は例外で拒否する（Promise を reject する）。`canonicalJson` は環境によらず使える。
+  - **WebCrypto がない環境。** `computeContentDigest` は例外で拒否する（Promise を reject する）。定義の誤りは例外にせず `issues` で返す。ブラウザでは、安全なコンテキスト（HTTPS か localhost）でなければ `crypto.subtle` がない。`canonicalJson` は環境によらず使える。
 - **依存の向き。** rules の subpath を import してよいのは、ADR 0001・0002 の規則のとおり rule-node（`./table` まで）と、試験・apps/server の試験だけである。rule-node は `./manage` を import しない。
 - **サイズ。** `./table` と `./manage` は単独でバンドルした値を計測し、計測値 +20% を予算にする。
 

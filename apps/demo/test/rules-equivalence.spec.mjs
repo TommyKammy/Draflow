@@ -112,3 +112,30 @@ test('Chromium decides every decision table fixture exactly as Node does', async
     for (const key of fixture.absent ?? []) expect(Object.hasOwn(result, key), `${fixture.name}: ${key}`).toBe(false);
   });
 });
+
+test('Chromium computes every content digest vector exactly as Node does', async ({ page }) => {
+  const { computeContentDigest } = await import('../../../packages/rules/dist/manage/index.js');
+  const vectorText = readFileSync(new URL('packages/rules/test/fixtures/digest-vectors.json', root), 'utf8');
+  const vectors = JSON.parse(vectorText);
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('packages/rules/dist/manage/index.js', root))],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'DraflowManage',
+    platform: 'browser',
+    target: 'es2022',
+    minify: true,
+  });
+  // Browsers offer crypto.subtle only in secure contexts, so the page is served over HTTPS.
+  await page.route('https://rules.draflow.test/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>digest equivalence</title>' }));
+  await page.goto('https://rules.draflow.test/');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const inBrowser = await page.evaluate(
+    (text) => Promise.all(JSON.parse(text).map(async (v) => JSON.stringify(await globalThis.DraflowManage.computeContentDigest(JSON.parse(v.value))))),
+    vectorText,
+  );
+  const inNode = await Promise.all(vectors.map(async (v) => JSON.stringify(await computeContentDigest(JSON.parse(v.value)))));
+  expect(inBrowser).toEqual(inNode);
+  vectors.forEach((vector, index) => expect(JSON.parse(inBrowser[index]), vector.name).toEqual({ ok: true, contentDigest: vector.contentDigest }));
+});

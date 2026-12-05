@@ -1,0 +1,62 @@
+[
+  {
+    "name": "keys are sorted and no whitespace is written",
+    "value": "{ \"b\": 1, \"a\": [3, 1, 2] }",
+    "canonical": "{\"a\":[3,1,2],\"b\":1}",
+    "contentDigest": "sha256:c35614dff4239c844f2aba7b99dcf76087221bf13f20fa1fefbe4a4173a7ad12"
+  },
+  {
+    "name": "nested objects are sorted at every level; arrays keep their order",
+    "value": "{\"z\":{\"y\":true,\"x\":null},\"a\":[{\"d\":\"\",\"c\":false}]}",
+    "canonical": "{\"a\":[{\"c\":false,\"d\":\"\"}],\"z\":{\"x\":null,\"y\":true}}",
+    "contentDigest": "sha256:ad278f6f38583e3a1d01646bd94bdcbc4408dd7423ba56223fdb0ad934c9e597"
+  },
+  {
+    "name": "numbers as ECMAScript writes them (RFC 8785 appendix B)",
+    "value": "[1e30, 4.50, 2e-3, 0.000000000000000000000000001, -0, 100, 1e21, 1.5e-7, 333333333.33333329, 9007199254740991]",
+    "canonical": "[1e+30,4.5,0.002,1e-27,0,100,1e+21,1.5e-7,333333333.3333333,9007199254740991]",
+    "contentDigest": "sha256:6878986300670ae326ee077a76c63de4d0c1ad2bd05b7bc33c1e071233ca1cf9"
+  },
+  {
+    "name": "strings escape only quote, backslash and control characters",
+    "value": "{\"s\":\"\\\"\\\\\\b\\f\\n\\r\\t\\u0001\\u001f/é€😀\\u2028\\u007f\"}",
+    "canonical": "{\"s\":\"\\\"\\\\\\b\\f\\n\\r\\t\\u0001\\u001f/é€😀 \"}",
+    "contentDigest": "sha256:7b1ea2eef7f789f12523aa889b79444ba4959330cb9775afedd7f647a23dad54"
+  },
+  {
+    "name": "keys sort by UTF-16 code units (RFC 8785 3.2.3)",
+    "value": "{\"\\u20ac\":\"Euro\",\"\\r\":\"CR\",\"\\ufb33\":\"Hebrew\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Smiley\",\"\\u0080\":\"Control\",\"\\u00f6\":\"o\"}",
+    "canonical": "{\"\\r\":\"CR\",\"1\":\"One\",\"\":\"Control\",\"ö\":\"o\",\"€\":\"Euro\",\"😀\":\"Smiley\",\"דּ\":\"Hebrew\"}",
+    "contentDigest": "sha256:6542df9552f1b27fbfcb8748e36ef71c3fc390c538e6b0e1f9f086cdb2595d78"
+  },
+  {
+    "name": "an empty object and an empty array",
+    "value": "{\"o\":{},\"a\":[]}",
+    "canonical": "{\"a\":[],\"o\":{}}",
+    "contentDigest": "sha256:9bee7ebfc94b459dacb8cbc72cb2900e61f0aa42189df18329f84f92568f4f89"
+  },
+  {
+    "name": "the approval route table fixture",
+    "value": "{\"schema\":\"draflow.decisionTable\",\"schemaVersion\":1,\"id\":\"due-change.approval-route\",\"revision\":1,\"semanticsVersion\":\"strict/1\",\"title\":\"Approval route for a due-date change\",\"hitPolicy\":\"first\",\"inputSchema\":{\"id\":\"due-change.approval-facts\",\"revision\":1,\"fields\":{\"delayDays\":{\"type\":\"number\",\"integer\":true,\"required\":true,\"nullable\":false},\"targetCount\":{\"type\":\"number\",\"integer\":true,\"required\":false,\"nullable\":false}}},\"outputSchema\":{\"id\":\"due-change.approval-route\",\"revision\":1,\"type\":\"object\",\"fields\":{\"approvalRoute\":{\"type\":\"string\",\"required\":true,\"nullable\":false}}},\"rows\":[{\"id\":\"long-delay\",\"when\":{\"all\":[{\"field\":\"delayDays\",\"op\":\"gte\",\"value\":14}]},\"then\":{\"approvalRoute\":\"workspaceAdmin\"}},{\"id\":\"short-delay\",\"when\":{\"all\":[{\"field\":\"delayDays\",\"op\":\"gte\",\"value\":1}]},\"then\":{\"approvalRoute\":\"projectLead\"}}],\"default\":{\"then\":{\"approvalRoute\":\"none\"}}}",
+    "canonical": "{\"default\":{\"then\":{\"approvalRoute\":\"none\"}},\"hitPolicy\":\"first\",\"id\":\"due-change.approval-route\",\"inputSchema\":{\"fields\":{\"delayDays\":{\"integer\":true,\"nullable\":false,\"required\":true,\"type\":\"number\"},\"targetCount\":{\"integer\":true,\"nullable\":false,\"required\":false,\"type\":\"number\"}},\"id\":\"due-change.approval-facts\",\"revision\":1},\"outputSchema\":{\"fields\":{\"approvalRoute\":{\"nullable\":false,\"required\":true,\"type\":\"string\"}},\"id\":\"due-change.approval-route\",\"revision\":1,\"type\":\"object\"},\"revision\":1,\"rows\":[{\"id\":\"long-delay\",\"then\":{\"approvalRoute\":\"workspaceAdmin\"},\"when\":{\"all\":[{\"field\":\"delayDays\",\"op\":\"gte\",\"value\":14}]}},{\"id\":\"short-delay\",\"then\":{\"approvalRoute\":\"projectLead\"},\"when\":{\"all\":[{\"field\":\"delayDays\",\"op\":\"gte\",\"value\":1}]}}],\"schema\":\"draflow.decisionTable\",\"schemaVersion\":1,\"semanticsVersion\":\"strict/1\",\"title\":\"Approval route for a due-date change\"}",
+    "contentDigest": "sha256:51bbbda0d635d98217040a3c1a9872baade4480f0ae9c7997cf61fd4ff30999a"
+  },
+  {
+    "name": "the same table with every key in reverse order has the same digest",
+    "value": "{\"default\":{\"then\":{\"approvalRoute\":\"none\"}},\"rows\":[{\"then\":{\"approvalRoute\":\"workspaceAdmin\"},\"when\":{\"all\":[{\"value\":14,\"op\":\"gte\",\"field\":\"delayDays\"}]},\"id\":\"long-delay\"},{\"then\":{\"approvalRoute\":\"projectLead\"},\"when\":{\"all\":[{\"value\":1,\"op\":\"gte\",\"field\":\"delayDays\"}]},\"id\":\"short-delay\"}],\"outputSchema\":{\"fields\":{\"approvalRoute\":{\"nullable\":false,\"required\":true,\"type\":\"string\"}},\"type\":\"object\",\"revision\":1,\"id\":\"due-change.approval-route\"},\"inputSchema\":{\"fields\":{\"targetCount\":{\"nullable\":false,\"required\":false,\"integer\":true,\"type\":\"number\"},\"delayDays\":{\"nullable\":false,\"required\":true,\"integer\":true,\"type\":\"number\"}},\"revision\":1,\"id\":\"due-change.approval-facts\"},\"hitPolicy\":\"first\",\"title\":\"Approval route for a due-date change\",\"semanticsVersion\":\"strict/1\",\"revision\":1,\"id\":\"due-change.approval-route\",\"schemaVersion\":1,\"schema\":\"draflow.decisionTable\"}",
+    "canonical": "{\"default\":{\"then\":{\"approvalRoute\":\"none\"}},\"hitPolicy\":\"first\",\"id\":\"due-change.approval-route\",\"inputSchema\":{\"fields\":{\"delayDays\":{\"integer\":true,\"nullable\":false,\"required\":true,\"type\":\"number\"},\"targetCount\":{\"integer\":true,\"nullable\":false,\"required\":false,\"type\":\"number\"}},\"id\":\"due-change.approval-facts\",\"revision\":1},\"outputSchema\":{\"fields\":{\"approvalRoute\":{\"nullable\":false,\"required\":true,\"type\":\"string\"}},\"id\":\"due-change.approval-route\",\"revision\":1,\"type\":\"object\"},\"revision\":1,\"rows\":[{\"id\":\"long-delay\",\"then\":{\"approvalRoute\":\"workspaceAdmin\"},\"when\":{\"all\":[{\"field\":\"delayDays\",\"op\":\"gte\",\"value\":14}]}},{\"id\":\"short-delay\",\"then\":{\"approvalRoute\":\"projectLead\"},\"when\":{\"all\":[{\"field\":\"delayDays\",\"op\":\"gte\",\"value\":1}]}}],\"schema\":\"draflow.decisionTable\",\"schemaVersion\":1,\"semanticsVersion\":\"strict/1\",\"title\":\"Approval route for a due-date change\"}",
+    "contentDigest": "sha256:51bbbda0d635d98217040a3c1a9872baade4480f0ae9c7997cf61fd4ff30999a"
+  },
+  {
+    "name": "agent-change.route revision 1 as Prood publishes it",
+    "value": "{\"schema\":\"draflow.rule\",\"schemaVersion\":1,\"id\":\"agent-change.route\",\"revision\":1,\"semanticsVersion\":\"strict/1\",\"inputSchema\":{\"id\":\"agent-change.approval-facts\",\"revision\":1,\"fields\":{\"targetCount\":{\"type\":\"number\",\"integer\":true,\"required\":true,\"nullable\":false}}},\"outputSchema\":{\"id\":\"agent-change.approval-route\",\"revision\":1,\"type\":\"object\",\"fields\":{\"approvalRoute\":{\"type\":\"string\",\"required\":true,\"nullable\":false}}},\"when\":{\"all\":[{\"field\":\"targetCount\",\"op\":\"gte\",\"value\":5}]},\"then\":{\"approvalRoute\":\"workspaceAdmin\"}}",
+    "canonical": "{\"id\":\"agent-change.route\",\"inputSchema\":{\"fields\":{\"targetCount\":{\"integer\":true,\"nullable\":false,\"required\":true,\"type\":\"number\"}},\"id\":\"agent-change.approval-facts\",\"revision\":1},\"outputSchema\":{\"fields\":{\"approvalRoute\":{\"nullable\":false,\"required\":true,\"type\":\"string\"}},\"id\":\"agent-change.approval-route\",\"revision\":1,\"type\":\"object\"},\"revision\":1,\"schema\":\"draflow.rule\",\"schemaVersion\":1,\"semanticsVersion\":\"strict/1\",\"then\":{\"approvalRoute\":\"workspaceAdmin\"},\"when\":{\"all\":[{\"field\":\"targetCount\",\"op\":\"gte\",\"value\":5}]}}",
+    "contentDigest": "sha256:5e58dea4739e8422d9a3f50ef4d200d471b30e38fd11ab59afb057991f5d4a6d"
+  },
+  {
+    "name": "one changed constant changes the digest",
+    "value": "{\"schema\":\"draflow.rule\",\"schemaVersion\":1,\"id\":\"agent-change.route\",\"revision\":1,\"semanticsVersion\":\"strict/1\",\"inputSchema\":{\"id\":\"agent-change.approval-facts\",\"revision\":1,\"fields\":{\"targetCount\":{\"type\":\"number\",\"integer\":true,\"required\":true,\"nullable\":false}}},\"outputSchema\":{\"id\":\"agent-change.approval-route\",\"revision\":1,\"type\":\"object\",\"fields\":{\"approvalRoute\":{\"type\":\"string\",\"required\":true,\"nullable\":false}}},\"when\":{\"all\":[{\"field\":\"targetCount\",\"op\":\"gte\",\"value\":5}]},\"then\":{\"approvalRoute\":\"projectLead\"}}",
+    "canonical": "{\"id\":\"agent-change.route\",\"inputSchema\":{\"fields\":{\"targetCount\":{\"integer\":true,\"nullable\":false,\"required\":true,\"type\":\"number\"}},\"id\":\"agent-change.approval-facts\",\"revision\":1},\"outputSchema\":{\"fields\":{\"approvalRoute\":{\"nullable\":false,\"required\":true,\"type\":\"string\"}},\"id\":\"agent-change.approval-route\",\"revision\":1,\"type\":\"object\"},\"revision\":1,\"schema\":\"draflow.rule\",\"schemaVersion\":1,\"semanticsVersion\":\"strict/1\",\"then\":{\"approvalRoute\":\"projectLead\"},\"when\":{\"all\":[{\"field\":\"targetCount\",\"op\":\"gte\",\"value\":5}]}}",
+    "contentDigest": "sha256:08214e474b33d9f4ae23084a2156c2131a3254e840c52410171a7f99370dc372"
+  }
+]

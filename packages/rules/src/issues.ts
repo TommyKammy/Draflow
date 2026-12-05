@@ -68,7 +68,9 @@ export type IssueReason =
   | 'unknown_hit_policy'
   | 'no_rows'
   | 'too_many_rows'
-  | 'multiple_rows_matched';
+  | 'multiple_rows_matched'
+  // Content digests (@draflow/rules/manage)
+  | 'lone_surrogate';
 
 export interface DecisionIssue {
   code: IssueCode;
