@@ -1,6 +1,7 @@
 // The I1a reference workflow (I1a plan 4): a due-date change request routed by the
 // long-delay rule, approved once, applied by the host, then notified and reflected to a
-// calendar whose result the host records. Synthetic data only.
+// calendar whose result the host records. It reads the request as kit 0.3.0 delivers it
+// (I1b plan D-B3): the delay from `facts`, the dates from `subject`. Synthetic data only.
 import { RULE_EVALUATE_NODE_TYPE } from '@draflow/rule-node';
 
 export const WORKFLOW_ID = 'due-change';
@@ -60,7 +61,8 @@ function send(id, url, body) {
  * approval policies for the two routes (Prood: `due-change.project-admin` and
  * `due-change.task-requester`); `approvalStepId` is the host's step (Prood: `manager`).
  * `rule` is the route rule as the host publishes it, whose digest the route pins (the
- * test host's by default).
+ * test host's by default). `i1aPayload` reads a request as I1a delivered it (`delayDays`
+ * and `requestedSubject` at the top), for a host that still sends that; I1b-03-P removes it.
  *
  * request → route ─┬ matched     → approve-admin     ─┐
  *                  └ not matched → approve-requester ─┤ (a rule error stops the run)
@@ -69,7 +71,17 @@ function send(id, url, body) {
  *   rejected / expired / canceled → close ─┬ succeeded → notify-closed
  *                                          └ refused   → close-refused
  */
-export function dueChangeWorkflow({ adminPolicy, requesterPolicy, approvalStepId, notifyUrl, calendarUrl, rule = longDelayRoute }) {
+export function dueChangeWorkflow({
+  adminPolicy,
+  requesterPolicy,
+  approvalStepId,
+  notifyUrl,
+  calendarUrl,
+  rule = longDelayRoute,
+  i1aPayload = false,
+}) {
+  const delayDays = i1aPayload ? '={{ $json.delayDays }}' : '={{ $json.facts.delayDays }}';
+  const dueOn = i1aPayload ? "={{ $('request').first().json.requestedSubject }}" : "={{ $('request').first().json.subject.requestedDueOn }}";
   const approval = (id, policy) =>
     node(id, 'draflow.approval', {
       operationId: '={{ $json.operationId }}',
@@ -91,17 +103,18 @@ export function dueChangeWorkflow({ adminPolicy, requesterPolicy, approvalStepId
         ruleId: rule.definition.id,
         revision: rule.definition.revision,
         contentDigest: rule.contentDigest,
+        inputs: { delayDays },
       }),
       approval('approve-admin', adminPolicy),
       approval('approve-requester', requesterPolicy),
       command('apply', 'apply', {}),
       command('close', 'close', { reason: '={{ $json.approval.result }}' }),
-      send('notify-applied', notifyUrl, { operationId: operation, result: 'applied', dueOn: "={{ $('request').first().json.requestedSubject }}" }),
+      send('notify-applied', notifyUrl, { operationId: operation, result: 'applied', dueOn }),
       send('notify-refused', notifyUrl, { operationId: operation, result: 'notApplied', reason: '={{ $json.hostCommand.reason }}' }),
       send('notify-closed', notifyUrl, { operationId: operation, result: '={{ $json.approval.result }}' }),
       send('calendar', calendarUrl, {
         resourceId: "={{ $('request').first().json.resourceId }}",
-        dueOn: "={{ $('request').first().json.requestedSubject }}",
+        dueOn,
       }),
       command('record-calendar', 'record', { target: 'calendar', status: 'reflected', reference: '={{ $json.eventId }}' }),
       node('close-refused', 'draflow.noOp'),

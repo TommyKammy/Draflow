@@ -146,7 +146,7 @@ I1a と同じく、末尾が `T` の Issue はテスト用ホストに対して�
 | --- | --- | --- | --- | --- |
 | I1b-00 | 本計画 | Draflow | なし | レビューで合意される。D-B1 は PO が案 A に決定済み（2026-12-05） |
 | I1b-01 | ワーカーの一般化：`delayDays` の必須を外し、D-B2 の `routes` を足す。業務語彙の境界試験 | Draflow | I1b-00 | 既存の I1a・ワーカー・Phase 8 の試験が同じ結果で通る。公開パッケージと `apps/server/src` に期限変更の語彙がないことを試験で確かめる。例外は `prood-worker.mjs` の移行用の既定値だけで、その例外も試験に明記する。**完了。** `WorkflowWorker` の `routes`（`start` は種類のない配送用で省略可）、`prood-worker.mjs` の `DRAFLOW_WORKFLOW_ROUTES`、`apps/server/test/business-vocabulary.test.mjs`、`i1a-worker.test.mjs` の経路の試験 |
-| I1b-02 | キット 0.3.0（D-B3）と、テスト用ホストでの実装。第二業務の合成版（複数対象、対象ごとの版の照合）を含む | Draflow | I1b-01 | 期限変更の case が新しい形で通る。第二業務の case（どれか1件が変われば `stale_subject` で何も適用しない、同じ `commandId` の再送、委任元の権限の喪失）がテスト用ホストで通る。欠陥のあるホストの試験を足す。`package:check` が 0.3.0 の tarball を作る |
+| I1b-02 | キット 0.3.0（D-B3）と、テスト用ホストでの実装。第二業務の合成版（複数対象、対象ごとの版の照合）を含む | Draflow | I1b-01 | 期限変更の case が新しい形で通る。第二業務の case（どれか1件が変われば `stale_subject` で何も適用しない、同じ `commandId` の再送、委任元の権限の喪失）がテスト用ホストで通る。欠陥のあるホストの試験を足す。`package:check` が 0.3.0 の tarball を作る。**完了。** キット 0.3.0：`OperationRequested` は `operationType`・`subject`・`facts` を持つ。capability `changeSets` と 6 件の case（`change-set-cases.ts`）。参照 workflow は `facts.delayDays` と `subject.requestedDueOn` を読む。Prood がまだ I1a の形で送る間は、試験の Prood driver（`i1aRequestsAsCurrent`）と `prood-worker.test.mjs`（`i1aPayload`）が読み替える。どちらも I1b-03-P で消す |
 | I1b-03-T | 第二業務の参照 workflow と、縦断・障害試験。I1a の試験を新しい payload に合わせる | Draflow | I1b-02 | 第7節の B-01〜B-03 と B-05 が、SQLite と PostgreSQL の両方でテスト用ホストに対して通る |
 | I1b-04 | Prood：第6節の契約の実装と、キット 0.3.0 の取り込み | Prood | I1b-02 のキット | キット 0.3.0 の case が Prood で `skipped` なしで通る。tarball はローカルパッチ0件 |
 | U-02 | Prood：変更セットの承認画面（承認者が見た内容を表示し、snapshot を残す） | Prood | I1b-04 | 承認者が対象ごとの変更を確認して回答できる。I1b の完了条件に含める |
@@ -160,7 +160,12 @@ I1a と同じく、末尾が `T` の Issue はテスト用ホストに対して�
 
 ## 6. Prood との契約
 
-I1b-02 でキットの契約と case にしてから、Prood（Antigravity）と合意する。
+I1b-02 でキットの契約と case にした（キット 0.3.0）。これから Prood（Antigravity）と合意する。
+
+- **型と case の分け方：** キットの契約の型（`OperationRequested`・`ChangeSets` など）は業務を名指ししない。業務の名前は、参照業務の case とテスト用ホストだけが持つ（`REFERENCE_OPERATIONS`：`task.dueChange`・`agent.taskChangeSet`）。B-04 は、この分け方で満たす。
+- **変更セットの形：** 変更は対象ごとの `{ resourceId, value }` で、`value` は対象の subject である（Prood でどの項目に当てるかは Prood が決める）。1回に 1〜20 件で、同じ対象を2回含めない。配送の `subject` は `{ agent, changes: [{ resourceId, previous, requested }] }`、`facts` は `targetCount` を含む。
+- **観測の手段：** `changeSets.prepare(scene)` が、エージェントと4件以上の対象を用意する。`changeSets.edit` は対象1件の直接の編集、`changeSets.records` は対象の今の状態である。
+- **適用：** 変更セットはコマンド port の `apply` で適用する。章9の `execute`（版を指定する人の操作）では扱わない。
 
 | # | 契約 | キットでの形 |
 | --- | --- | --- |

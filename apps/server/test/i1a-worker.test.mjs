@@ -183,7 +183,7 @@ test('deliveries that can start or resume nothing are confirmed with the reason,
   for (const key of ['e-0', 'e-1', 'e-2']) assert.equal(worker.host.byEvent(WORKFLOW_ID, TRIGGER_ID, key), undefined, 'no run started');
 });
 
-/** The host's adapters, with an operation type added to each requested operation it delivers. */
+/** The host's adapters, with each requested operation's type replaced (left out when undefined). */
 const typed = (operationType) => (adapter) => ({
   ...adapter,
   delivery: {
@@ -228,7 +228,7 @@ test('a requested operation with no route is confirmed as ignored, and starts no
   const routes = { 'task.dueChange': { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID } };
   for (const [name, options] of [
     ['an unrouted type', { routes, adapter: typed('agent.taskChangeSet') }],
-    ['no type and no start', { routes, start: null }],
+    ['no type and no start', { routes, adapter: typed(undefined) }],
   ]) {
     const { kit, worker, scene, tenantId } = await setup(t, options);
     const before = await kit.record(tenantId);
@@ -245,10 +245,10 @@ test('a requested operation with no route is confirmed as ignored, and starts no
 test('a worker needs a valid route or start', async (t) => {
   const start = { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID };
   for (const options of [
-    { start: null },
-    { start: null, routes: {} },
-    { start: null, routes: { '': start } },
-    { start: null, routes: { 'task.dueChange': { workflowId: WORKFLOW_ID } } },
+    { routes: null },
+    { routes: {} },
+    { routes: { '': start } },
+    { routes: { 'task.dueChange': { workflowId: WORKFLOW_ID } } },
     { start: { workflowId: '', triggerNodeId: TRIGGER_ID } },
   ]) {
     await assert.rejects(setup(t, options), TypeError, JSON.stringify(options));

@@ -1,6 +1,6 @@
 {
   "name": "@draflow/host-conformance",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Conformance kit and minimal test host for the host approval, business update, workflow delivery and business command contracts. Not published to npm: hosts vendor its tarball. No runtime dependencies.",
   "type": "module",

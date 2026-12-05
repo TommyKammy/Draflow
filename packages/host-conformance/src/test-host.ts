@@ -5,6 +5,7 @@ import type {
   ApprovalMode,
   BusinessEvent,
   CancelOperationCommand,
+  Change,
   CancelOperationOutcome,
   CancelTaskOutcome,
   CommandOutcome,
@@ -23,9 +24,14 @@ import type {
   ResourceState,
   Scene,
 } from './contract.js';
+import { MAX_CHANGE_SET_SIZE, REFERENCE_OPERATIONS } from './kit.js';
 
 const RESOURCE_TYPE = 'task';
 const PURPOSE = 'change-due-date';
+const CHANGE_SET_TYPE = 'changeSet';
+const CHANGE_SET_PURPOSE = 'apply-change-set';
+/** How many resources `changeSets.prepare` gives a tenant. */
+const CHANGE_SET_RESOURCES = 4;
 const APPROVAL_STEP = 'manager';
 /** How long an approval request stays open, from the host's policy. */
 export const TEST_HOST_APPROVAL_MS = 3 * 86_400_000;
@@ -54,13 +60,19 @@ interface Task {
 
 interface Operation {
   operationId: string;
+  /** The person the operation runs as: who requested it, or who delegated to the agent. */
   requester: string;
-  value: string;
-  /** The subject when the request was made. */
-  previous: string;
+  /** What the approval record names: the task, or the change set itself. */
+  resourceType: string;
+  resourceId: string;
+  purpose: string;
   /** The subject version the request was made against. Fixed for the operation's life. */
   subjectContentVersion: number;
   state: 'open' | 'committed' | 'canceled';
+  /** A due-date change: the requested subject of the tenant's task. */
+  value?: string;
+  /** A change set: each resource's requested subject and the subject version it was asked against. */
+  changes?: (Change & { subjectContentVersion: number })[];
 }
 
 interface Policy {
@@ -88,6 +100,10 @@ interface Tenant {
   users: Map<string, { active: boolean }>;
   policies: Map<string, Policy>;
   resource: ResourceState;
+  /** The resources change sets act on, in order, once `changeSets.prepare` made them. */
+  resources: Map<string, ResourceState>;
+  /** Agent to the person who delegated to it. */
+  agents: Map<string, string>;
   operations: Map<string, Operation>;
   tasks: Map<string, Task>;
   keys: Map<string, string>;
@@ -153,14 +169,15 @@ export function createTestHost(
   });
   /** Ends a task: the result, its receipt and its decision event, together. */
   const decide = (t: Tenant, task: Task, result: ApprovalResult) => {
+    const operation = t.operations.get(task.operationId)!;
     task.state = result;
     task.receipt = {
       receiptId: next('receipt'),
       requestId: task.requestId,
       tenantId: t.id,
-      resourceType: RESOURCE_TYPE,
-      resourceId: t.resource.resourceId,
-      purpose: PURPOSE,
+      resourceType: operation.resourceType,
+      resourceId: operation.resourceId,
+      purpose: operation.purpose,
       operationId: task.operationId,
       approvalStepId: task.approvalStepId,
       occurrence: task.occurrence,
@@ -183,21 +200,34 @@ export function createTestHost(
       payload: structuredClone(event),
     });
   };
-  const businessEvent = (t: Tenant, eventType: string, operationId: string, causationId: string) => {
+  /**
+   * Records a business event about `resource`. An event about a change set names the set,
+   * whose content never changes: its record version stays 1.
+   */
+  const businessEvent = (
+    t: Tenant,
+    eventType: string,
+    operationId: string,
+    causationId: string,
+    resource: Pick<ResourceState, 'resourceType' | 'resourceId' | 'recordVersion'> = t.resource,
+  ) => {
     t.businessEvents.push({
       tenantId: t.id,
       eventId: next('event'),
       eventType,
       eventSchemaVersion: 1,
-      resourceType: RESOURCE_TYPE,
-      resourceId: t.resource.resourceId,
-      recordVersion: t.resource.recordVersion,
+      resourceType: resource.resourceType,
+      resourceId: resource.resourceId,
+      recordVersion: resource.recordVersion,
       operationId,
       causationId,
       correlationId: operationId,
       occurredAt: now,
     });
   };
+  /** What an event about an operation as a whole names: its task, or its change set. */
+  const subjectOf = (t: Tenant, operation: Operation) =>
+    operation.changes ? { resourceType: operation.resourceType, resourceId: operation.resourceId, recordVersion: 1 } : t.resource;
   const taskFor = (t: Tenant, operationId: string) =>
     [...t.tasks.values()].find((task) => task.operationId === operationId && task.approvalStepId === APPROVAL_STEP);
   /** Expires an overdue task. Only for a call whose sole write this is. */
@@ -281,7 +311,7 @@ export function createTestHost(
       const close = () => {
         if (operation?.state !== 'open') return;
         operation.state = 'canceled';
-        businessEvent(t, 'operation.canceled', operation.operationId, 'approval-cancel:' + key);
+        businessEvent(t, 'operation.canceled', operation.operationId, 'approval-cancel:' + key, subjectOf(t, operation));
       };
       if (task.state === 'pending') {
         return commit(() => {
@@ -320,7 +350,7 @@ export function createTestHost(
     causation: string,
     expected: number | undefined,
     receiptRef: string | undefined,
-  ): { refuse: RejectReason } | { retryable: true } | { apply: () => number } => {
+  ): { refuse: RejectReason } | { retryable: true } | { apply: () => { [key: string]: number } } => {
     const operation = t.operations.get(operationId);
     if (!operation) return { refuse: 'not_found' };
     if (operation.state === 'committed') return { refuse: 'already_committed' };
@@ -336,21 +366,41 @@ export function createTestHost(
     const receipt = task.receipt!;
     if (
       receipt.operationId !== operation.operationId ||
-      receipt.purpose !== PURPOSE ||
-      receipt.resourceId !== t.resource.resourceId ||
+      receipt.purpose !== operation.purpose ||
+      receipt.resourceId !== operation.resourceId ||
       receipt.subjectContentVersion !== operation.subjectContentVersion
     )
       return { refuse: 'receipt_mismatch' };
+    const changes = operation.changes;
+    if (changes) {
+      // Every resource as it was asked against, or nothing is applied.
+      const resources = changes.map((change) => t.resources.get(change.resourceId)!);
+      if (changes.some((change, index) => resources[index]!.subjectContentVersion !== change.subjectContentVersion))
+        return { refuse: 'stale_subject' };
+      return {
+        apply: () => {
+          changes.forEach((change, index) => {
+            const resource = resources[index]!;
+            resource.subject = change.value;
+            resource.subjectContentVersion += 1;
+            resource.recordVersion += 1;
+            businessEvent(t, 'task.changed', operation.operationId, causation, resource);
+          });
+          operation.state = 'committed';
+          return { applied: changes.length };
+        },
+      };
+    }
     if (t.resource.subjectContentVersion !== operation.subjectContentVersion) return { refuse: 'stale_subject' };
     if (expected !== undefined && t.resource.recordVersion !== expected) return { refuse: 'stale_version' };
     return {
       apply: () => {
-        t.resource.subject = operation.value;
+        t.resource.subject = operation.value!;
         t.resource.subjectContentVersion += 1;
         t.resource.recordVersion += 1;
         operation.state = 'committed';
         businessEvent(t, 'task.dueDateChanged', operation.operationId, causation);
-        return t.resource.recordVersion;
+        return { recordVersion: t.resource.recordVersion };
       },
     };
   };
@@ -374,7 +424,7 @@ export function createTestHost(
     operation.state = 'canceled';
     // Withdrawing ends the pending request too; its decision event tells Draflow.
     if (task?.state === 'pending') decide(t, task, 'canceled');
-    businessEvent(t, 'operation.canceled', operation.operationId, causation);
+    businessEvent(t, 'operation.canceled', operation.operationId, causation, subjectOf(t, operation));
     return { status: 'canceled', replayed: false };
   };
 
@@ -395,7 +445,7 @@ export function createTestHost(
       const checked = checkApply(t, operation.operationId, command.commandId, undefined, undefined);
       if ('retryable' in checked) return { status: 'retryable' };
       if ('refuse' in checked) return refused(checked.refuse);
-      return { status: 'succeeded', data: { recordVersion: checked.apply() }, replayed: false };
+      return { status: 'succeeded', data: checked.apply(), replayed: false };
     }
     if (command.type === 'close') {
       const reason = plainInput(input) ? input['reason'] : undefined;
@@ -481,6 +531,8 @@ export function createTestHost(
           recordVersion: 1,
           subjectContentVersion: 1,
         },
+        resources: new Map(),
+        agents: new Map(),
         operations: new Map(),
         tasks: new Map(),
         keys: new Map(),
@@ -592,8 +644,10 @@ export function createTestHost(
         t.operations.set(operationId, {
           operationId,
           requester: input.actor,
+          resourceType: t.resource.resourceType,
+          resourceId: t.resource.resourceId,
+          purpose: PURPOSE,
           value: input.value,
-          previous,
           subjectContentVersion: t.resource.subjectContentVersion,
           state: 'open',
         });
@@ -606,12 +660,12 @@ export function createTestHost(
           payload: {
             tenantId: t.id,
             operationId,
+            operationType: REFERENCE_OPERATIONS.dueChange,
             resourceType: t.resource.resourceType,
             resourceId: t.resource.resourceId,
-            previousSubject: previous,
-            requestedSubject: input.value,
+            subject: { previousDueOn: previous, requestedDueOn: input.value },
             subjectContentVersion: t.resource.subjectContentVersion,
-            delayDays: days(previous, input.value),
+            facts: { delayDays: days(previous, input.value) },
           },
         });
         return { operationId };
@@ -627,12 +681,14 @@ export function createTestHost(
         return stored.fingerprint === fingerprint
           ? (replay(stored.outcome) as CommandOutcome)
           : { status: 'rejected', reason: 'conflict' };
+      // A change set has no one record version to name: it is applied with the `apply` command.
+      if (t.operations.get(command.operationId)?.changes) return { status: 'rejected', reason: 'not_found' };
       const checked = checkApply(t, command.operationId, command.commandId, command.expectedRecordVersion, command.receiptRef);
       if ('retryable' in checked) return { status: 'retryable' };
       if ('refuse' in checked)
         return commit(() => remember(t, key, fingerprint, { status: 'rejected' as const, reason: checked.refuse }));
       return commit(() => {
-        const recordVersion = checked.apply();
+        const { recordVersion } = checked.apply() as { recordVersion: number };
         return remember(t, key, fingerprint, { status: 'committed' as const, recordVersion, replayed: false });
       });
     },
@@ -705,6 +761,96 @@ export function createTestHost(
       port: commandPort,
       async reflections(tenantId: string, operationId: string) {
         return structuredClone(tenant(tenantId)?.reflections.get(operationId) ?? []);
+      },
+    },
+    changeSets: {
+      async prepare(scene: Scene) {
+        const t = tenant(scene.tenantId);
+        if (!t) throw new Error('Unknown tenant');
+        const agent = t.id + '-agent';
+        t.agents.set(agent, scene.requester);
+        for (let index = t.resources.size + 1; index <= CHANGE_SET_RESOURCES; index++) {
+          const resourceId = `${t.id}-task-${index}`;
+          t.resources.set(resourceId, {
+            resourceType: RESOURCE_TYPE,
+            resourceId,
+            subject: 'open',
+            note: '',
+            recordVersion: 1,
+            subjectContentVersion: 1,
+          });
+        }
+        return { agent, resourceIds: [...t.resources.keys()] };
+      },
+      async open(input) {
+        const t = tenant(input.tenantId);
+        if (!t || !active(t, input.actor)) throw new Error('Forbidden');
+        if (t.agents.get(input.agent) !== input.actor) throw new Error('The agent does not act for this person');
+        const changes = input.changes;
+        if (changes.length === 0 || changes.length > MAX_CHANGE_SET_SIZE) throw new Error('A change set holds 1 to 20 changes');
+        if (new Set(changes.map((change) => change.resourceId)).size !== changes.length)
+          throw new Error('A change set changes each resource once');
+        if (changes.some((change) => !t.resources.has(change.resourceId) || typeof change.value !== 'string' || change.value === ''))
+          throw new Error('A change names an unknown resource or an empty value');
+        return commit(() => {
+          const operationId = next('operation');
+          const held = changes.map(({ resourceId, value }) => ({
+            resourceId,
+            value,
+            subjectContentVersion: t.resources.get(resourceId)!.subjectContentVersion,
+          }));
+          t.operations.set(operationId, {
+            operationId,
+            requester: input.actor,
+            resourceType: CHANGE_SET_TYPE,
+            resourceId: operationId,
+            purpose: CHANGE_SET_PURPOSE,
+            subjectContentVersion: 1,
+            state: 'open',
+            changes: held,
+          });
+          t.deliveries.push({
+            deliveryId: next('delivery'),
+            eventId: next('requested'),
+            attempt: 0,
+            eventType: 'operation.requested',
+            payload: {
+              tenantId: t.id,
+              operationId,
+              operationType: REFERENCE_OPERATIONS.changeSet,
+              resourceType: CHANGE_SET_TYPE,
+              resourceId: operationId,
+              subject: {
+                agent: input.agent,
+                changes: held.map(({ resourceId, value }) => ({
+                  resourceId,
+                  previous: t.resources.get(resourceId)!.subject,
+                  requested: value,
+                })),
+              },
+              subjectContentVersion: 1,
+              facts: { targetCount: held.length },
+            },
+          });
+          return { operationId };
+        });
+      },
+      async edit(input) {
+        const t = tenant(input.tenantId);
+        const resource = t?.resources.get(input.resourceId);
+        if (!t || !resource || !active(t, input.actor)) return { status: 'rejected', reason: 'forbidden' };
+        if (resource.recordVersion !== input.expectedRecordVersion) return { status: 'rejected', reason: 'stale_version' };
+        return commit(() => {
+          resource[input.field] = input.value;
+          resource.recordVersion += 1;
+          if (input.field === 'subject') resource.subjectContentVersion += 1;
+          const edit = next('edit');
+          businessEvent(t, 'task.edited', edit, edit, resource);
+          return { status: 'saved' as const, recordVersion: resource.recordVersion };
+        });
+      },
+      async records(tenantId: string) {
+        return [...(tenant(tenantId)?.resources.values() ?? [])].map((resource) => ({ ...resource }));
       },
     },
     faults: {
