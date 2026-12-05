@@ -18,6 +18,7 @@
 - [I1a plan](./i1a-plan.md) — the due-date change flow on Prood: P1 check, gaps, delivery and command decisions, issue split
 - [I1b plan](./i1b-plan.md) — reuse check with a second business: what I1a left due-change-specific, kit 0.3.0, routing, the `state` package decision
 - [Rules R2 plan](./rules-r2-plan.md) — Rules Management: FIRST/UNIQUE decision tables, the digest rule, diffs, saved tests, host-owned publication, issue split
+- [Prood R2-P1 handoff](./r2-p1-handoff.md) — what Prood implements to store and publish rule definitions, kit 0.4.0 `rule-publication` as its pass criteria, the tarballs to vendor
 
 ## Decisions
 
