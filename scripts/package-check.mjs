@@ -237,7 +237,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
 import { evaluateRule, RULES_BUILD, validateRuleDefinition } from '@draflow/rules';
 import { planTransition, validateStateDefinition } from '@draflow/rules/state';
 import { evaluateDecisionTable, validateDecisionTable } from '@draflow/rules/table';
-import { canonicalJson, computeContentDigest, diffDefinitions } from '@draflow/rules/manage';
+import { canonicalJson, checkPublication, computeContentDigest, diffDefinitions } from '@draflow/rules/manage';
 
 /** The due-date change rule from the extension proposal (6.3). @type {import('@draflow/rules').ResolvedRuleDefinition} */
 const resolved = {
@@ -328,7 +328,16 @@ if (!digest.ok || digest.contentDigest !== 'sha256:51705a2c9eb3e7e410a58f696a770
 const revised = { ...table.definition, revision: 2, rows: [...table.definition.rows].reverse() };
 const changes = diffDefinitions(table.definition, revised);
 if (!changes.ok || changes.changes.map((change) => change.part + ':' + change.change).join() !== 'header:changed,row:moved') throw new Error('Expected a revision and a moved row');
-console.log('rules: @draflow/rules/manage computes content digests and diffs alone in Node');
+/** @type {import('@draflow/rules/manage').SavedTests} */
+const saved = {
+  schema: 'draflow.ruleTests', schemaVersion: 1, target: { id: table.definition.id },
+  cases: [{ id: 'two-weeks', input: { delayDays: 14 }, expect: { status: 'matched', hit: { kind: 'row', id: 'long-delay' } } }],
+};
+const ready = await checkPublication({ candidate: { ...table.definition, revision: 2 }, previous: table, tests: saved });
+if (!ready.publishable || ready.tests?.passed !== true || ready.changes?.length !== 1 || !ready.contentDigest?.startsWith('sha256:')) throw new Error('Expected revision 2 to be publishable');
+const refused = await checkPublication({ candidate: revised, previous: table, tests: saved });
+if (refused.publishable || refused.reasons.join() !== 'tests_failed') throw new Error('Expected the reordered rows to fail the saved test');
+console.log('rules: @draflow/rules/manage computes digests and diffs, runs saved tests and checks publication alone in Node');
 `);
   // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
   writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');
