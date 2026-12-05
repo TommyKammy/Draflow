@@ -5,6 +5,10 @@
 // (I1a-01c-P): its approval records, business commands and workflow delivery queue are the
 // worker's adapters, and both kinds of run share one ledger and its `all` lane (D-I2). The
 // workflow an `operation.requested` event starts must be published and active in the ledger.
+// DRAFLOW_WORKFLOW_ROUTES names it for each operation type as JSON,
+// `{ "<operationType>": { "workflowId": "…", "triggerNodeId": "…" } }` (I1b plan D-B2).
+// DRAFLOW_WORKFLOW_ID and DRAFLOW_TRIGGER_NODE_ID name the one an operation without a type
+// starts, while Prood still sends I1a's payload; I1b-03-P removes them and their defaults.
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -22,6 +26,7 @@ const { selectDatabaseClient } = await load('apps/server/dist/index.js');
 const { createWorkUseCases, createSystemIdGenerator, deliverNext, createDraflowHostAdapter } = await load(
   'packages/application/dist/index.js',
 );
+const routes = process.env.DRAFLOW_WORKFLOW_ROUTES ? JSON.parse(process.env.DRAFLOW_WORKFLOW_ROUTES) : undefined;
 const db = selectDatabaseClient();
 let host;
 let worker;
@@ -51,6 +56,7 @@ try {
       organization,
       adapter,
       nodes,
+      ...(routes && { routes }),
       start: {
         workflowId: process.env.DRAFLOW_WORKFLOW_ID ?? 'due-change',
         triggerNodeId: process.env.DRAFLOW_TRIGGER_NODE_ID ?? 'request',
