@@ -1,0 +1,243 @@
+# Rules R2 計画　Rules Management
+
+対象は Draflow main `2a2b610`（I1b-05 のマージ後）と Prood `5b9908a`（CI の `prood-integration` の固定コミット）。機能拡張企画書 v0.3 の R2（第13.1節「決定表FIRST/UNIQUE、公開管理、差分、保存テスト」、第6.3節、第6.5節、受入ケース R-10）を実装単位に分解する。
+
+R2 の到達点は次のとおり。
+
+- **決定表：** FIRST または UNIQUE の決定表を、R1a と同じ純粋評価器の意味論（`strict/1`）で評価できる。一致・既定値・未一致・競合・評価エラーの区別が結果の形で明示される（R-10）。
+- **digest の規約：** 公開時に定義本体から算出する digest の規約を固定する。Draflow は参照実装と test vector を配る。評価器は今までどおり digest を算出も検査もしない（企画書 6.2、R-12）。
+- **公開管理：** 不変 revision の公開に要るもの（公開前の検証、digest、前の revision との差分、保存テストの実行）を headless API として揃える。ホストは自分のストアと画面からこれを使う。
+- **既存への影響なし：** `draflow.rule` の `strict/1` の挙動、`@draflow/rules` の root のサイズ予算（6.3 KB）、Rule Evaluate ノードの既存の契約は変わらない（P-02）。
+
+**担当の分け方は I1a・I1b と同じである。**
+- **Prood：** 定義の保存と公開を持つ（PO 決定 D1 と企画書 6.3「初期はホストのJSON配置でよく」の延長）。
+- **Draflow：** 決定表の AST と評価器、digest の規約、差分、保存テスト、公開前の検証、キットの公開契約、テスト用ホストでの縦断試験を受け持つ。
+- **進め方：** Prood に求めることは、キットの契約と case として Draflow 側で先に定め、テスト用ホストで完了させる。その後、同じ試験を Prood に流す（I1a 計画の第5節）。
+
+## 1. 着手時点の確認（2026-12-05）
+
+| 対象 | 状態 |
+| --- | --- |
+| `@draflow/rules` | `RULES_BUILD` `0.1.0`。`draflow.rule` の `schemaVersion: 1`、`semanticsVersion: 'strict/1'` だけを受ける。結果は `matched`・`notMatched`・`invalid` の3つ（`packages/rules/src/evaluate.ts`）。I1b の間、`packages/rules/src` に変更はない |
+| subpath | `@draflow/rules/state`（I1a-02、D-B4 で subpath のまま）。root は 5.25 KB gzip（予算 6.3 KB）、`state` は予算 8.8 KB（`scripts/size-report.mjs`） |
+| 上限 | `DEFAULT_RULE_LIMITS`：深さ 16、条件数 256、`in` 256、文字列 4096、入力 field 128、定義 64 KiB、入力 64 KiB、出力 16 KiB（`packages/rules/src/limits.ts`） |
+| digest | 評価器は受け取った `contentDigest` を証跡に複写するだけ（R1a）。算出規約は決まっていない。テスト用ホストの digest は `sha256:agent-change-route-1` のような固定文字列である |
+| Rule Evaluate ノード | `@draflow/rule-node`。`ruleId`・`revision`・`contentDigest` で固定参照し、Matched / Not matched の2出力に振り分ける。`invalid` はノードの失敗（`packages/rule-node/src/node.ts`） |
+| キット | 0.3.0。ルールの解決・公開についての契約と case はない。ルールはワーカーの `resolveRule` で、ホストのアダプターから受け取る |
+| Prood のルール | `due-change.long-delay-route@1` と `agent-change.route@1` を `packages/application/src/draflow-adapter.ts` に定数で持つ（`PUBLISHED_PROOD_RULES`）。保存・公開の仕組みはない。digest は試験で `"sha256:" + sha256(JSON.stringify(definition))` として確かめており、キーの順序に依存する |
+| Prood の自動化ルール | Phase 8.4 の自動化ルール（`packages/application/src/automation.ts`）は Prood 独自の形式で、`draflow.rule` ではない。R1b-04 で、R1b では置き換えないと決めた |
+
+## 2. 決めること
+
+推奨案を先に書く。**PO の判断が要るのは D-R2-5（公開の持ち主）、D-R2-6（管理画面の置き場所）、D-R2-4（既存 digest の移行）である。** それ以外は推奨案で進め、異論があればレビューで直す。
+
+### D-R2-1　決定表の文書の形
+
+- **推奨（案 A）：** 別の文書 `draflow.decisionTable`（`schemaVersion: 1`）にする。
+  - **共通部分：** `id`・`revision`・`semanticsVersion`・`title`・`description`・`metadata`・`inputSchema`・`outputSchema` は `draflow.rule` と同じ形と意味である。行の条件は `strict/1` の `Condition` をそのまま使う。ホストへの渡し方も同じ `{ definition, contentDigest, dependencies }` である。
+  - **決定表に固有の部分：**
+
+    ```json
+    {
+      "schema": "draflow.decisionTable",
+      "schemaVersion": 1,
+      "id": "due-change.approval-route",
+      "revision": 1,
+      "semanticsVersion": "strict/1",
+      "hitPolicy": "first",
+      "inputSchema": { "id": "...", "revision": 1, "fields": { "delayDays": { "type": "number", "integer": true, "required": true, "nullable": false } } },
+      "outputSchema": { "id": "...", "revision": 1, "type": "object", "fields": { "approvalRoute": { "type": "string", "required": true, "nullable": false } } },
+      "rows": [
+        { "id": "long-delay", "when": { "all": [{ "field": "delayDays", "op": "gte", "value": 14 }] }, "then": { "approvalRoute": "workspaceAdmin" } },
+        { "id": "short-delay", "when": { "all": [{ "field": "delayDays", "op": "gte", "value": 1 }] }, "then": { "approvalRoute": "projectLead" } }
+      ],
+      "default": { "then": { "approvalRoute": "none" } }
+    }
+    ```
+
+  - **規則：**
+    - `hitPolicy` は `first` か `unique` のどちらか。
+    - `outputSchema` は必須。どの行の `then` も `default.then` も、公開前の検証で `outputSchema` に合うことを確かめる。
+    - `rows` は1行以上。行の `id` は必須で、表の中で一意。trace・差分・保存テストは行を `id` で指す。
+    - `default` は省略できる。省略は「既定値なし」を明示する（未一致は `notMatched` になる）。
+- **理由：**
+  - **schemaVersion の意味：** `schemaVersion` は同じ文書の構造の契約である（企画書 6.3）。決定表は別の種類の文書であって、`draflow.rule` の新しい版ではない。
+  - **古い consumer の扱い：** `evaluateRule` に決定表を渡すと、今の検証で `not_a_rule` の `invalid` になる。黙って誤評価しない（R-09 の趣旨）。
+- **案 B（不採用）：** `draflow.rule` の `schemaVersion: 2` で、`when`/`then` の代わりに `rows` を持てるようにする。`draflow.rule` の既存 consumer に、どちらの形でも読める実装を求めることになる。
+
+### D-R2-2　決定表の結果
+
+- **推奨：** 結果の状態は `RuleResult` と同じ3つ（`matched`・`notMatched`・`invalid`）のままにする。何に当たったかは `hit` で明示する。
+  - **`matched`：** `hit` は `{ kind: 'row', id, index }`（当たった行）か `{ kind: 'default' }`（既定値）。`output` はその `then` の複写。
+  - **`notMatched`：** どの行にも当たらず、`default` もない。`output` は持たない。
+  - **`invalid`：** 定義・入力・上限の誤りは R1a と同じ。UNIQUE で2行以上に当たった場合も `invalid` にする。issue の code は新しい `conflict`、reason は `multiple_rows_matched` で、当たった行の `id` を全部持つ。入力値は持たない。
+- **評価の順序：**
+  - **FIRST：** `rows` を配列の順に評価し、最初に当たった行で止める。後ろの行は trace で `skipped` になる。
+  - **UNIQUE：** 競合を見つけるため、全行を評価する（行をまたいだ短絡はしない）。行の中の `all`・`any` の短絡は R1a と同じである。
+- **trace：** 行ごとに `{ row, result, conditions }` を持つ。`conditions` は R1a の `TraceEntry` で、path は表の中の JSON Pointer（`/rows/0/when/all/1` など）。
+- **理由：**
+  - **ノードとの互換：** 3状態のままにすれば、Rule Evaluate ノードの2出力と `invalid` の扱いをそのまま使える（D-R2-7）。
+  - **R-10 の区別：** 既定値は `hit.kind`、未一致は `notMatched`、競合と評価エラーは `invalid` の code で区別できる。
+  - **競合は誤り：** 企画書 6.5 は「UNIQUEでは複数一致を競合エラーとする」としている。どれか1行を選んで返すことはしない。
+
+### D-R2-3　digest の算出規約
+
+- **推奨：** `contentDigest = "sha256:" + 小文字16進(SHA-256(UTF-8(canonical(definition))))`。
+  - **canonical：** RFC 8785（JCS）に合わせる。
+    - オブジェクトのキーは UTF-16 のコード単位の順に並べる。
+    - 空白は入れない。
+    - 数値は ECMAScript の `Number.prototype.toString` の表記。
+    - 文字列は JSON の最小限のエスケープ。
+    - 定義は R1a の plain data の検査を先に通す。通らないもの（getter・循環・非有限数・危険なキー）は digest を出さずに拒否する。
+  - **対象：** `definition` の文書全体（`title`・`description`・`metadata` を含む）。`dependencies` は含めない。依存先は自分の digest を持ち、参照の側で固定するためである。
+  - **置き場所：** 新しい subpath `@draflow/rules/manage` の2つの関数。
+    - `canonicalJson(definition): string`：同期。自分のハッシュ実装を使うホスト向け。
+    - `computeContentDigest(definition): Promise<string>`：WebCrypto（`crypto.subtle.digest`）を使う。Node 20 以降とブラウザで同じ結果になる。
+  - **検査の仕方：** test vector（`packages/rules/test/fixtures/digest-vectors.json`）を Node（vitest）と Chromium（Playwright）で計算し、一致を確かめる。キーの順序だけが違う定義が同じ digest になる vector と、値の違いで digest が変わる vector を含める。
+- **理由：**
+  - **評価器に入れない：** root と `table` の評価器に同期のハッシュを入れると、サイズ予算を壊す（企画書 6.2）。digest は公開時と、ホストが解決時に任意で検査するものとして、別の subpath に置く。
+  - **キーの順序に依存しない：** Prood の今の算出（`JSON.stringify`）は、定数の書き方を変えただけで digest が変わる。保存先を変えたり DB の JSON 型を通したりすれば、キーの順序は保たれない。
+  - **認可には使わない：** digest は参照の情報であって、認可の根拠にはしない（企画書 6.3）。本書の規約もこれを変えない。
+
+### D-R2-4　既存 digest の移行（PO）
+
+- **推奨（案 A）：** 公開済みの revision は、保存した digest のまま使う。新しい規約は、次に公開する revision から適用する。
+  - **理由：** digest は revision とともに固定された参照である。Workflow の Rule Evaluate ノードは `contentDigest` を固定して持つ。算出し直すと、公開済みの Workflow と実行中の run の参照が一致しなくなり、ノードがエラーで止まる（R1b の固定参照）。
+  - **影響：** Prood の `due-change.long-delay-route@1` と `agent-change.route@1` は今の digest のまま残る。規約に合わない digest であることは、R2-P1 で Prood の記録に注記する。
+- **案 B：** 両ルールを、規約どおりの digest で revision 2 として公開し直し、Workflow の参照も revision 2 に上げる。規約がすべての revision でそろう代わりに、Workflow の公開と、実行中の run の扱い（旧 revision の保持）が必要になる。
+
+### D-R2-5　公開の持ち主（PO）
+
+- **推奨（案 A）：** ホスト（Prood）が定義を保存し、公開する。Draflow は headless の API とキットの契約を配る。
+  - **Draflow が配るもの（`@draflow/rules/manage`）：**
+    - `canonicalJson` と `computeContentDigest`（D-R2-3）
+    - `diffDefinitions(before, after)`（D-R2-8）
+    - `runSavedTests(resolved, tests, options)`（D-R2-9）
+    - `checkPublication({ candidate, previous, tests })`：検証・digest・差分・保存テストをまとめて実行する。公開してよいか（`publishable`）、その理由の一覧、算出した digest を返す。保存はしない。
+  - **ホストが持つもの：**
+    - revision の保存。公開後は内容を変えない（同じ `id`・`revision` に違う内容を書かない）。
+    - 公開の操作と、その権限・監査。
+    - 実行中の run・タスク・業務記録・監査期間が参照する revision の保持（企画書 6.3）。
+    - `resolveRule` が `latest` に解決しないこと（R1a からの責務）。
+  - **キットの契約（kit 0.4.0）：** 上のホストの責務を case にする（R2-07）。
+- **理由：**
+  - **正本を1つにする：** 業務記録・承認記録と同じく、業務の定義もホストが正本を持つ（D1）。Draflow のサーバーに保存すると、Prood との同期と二重の正本が生じる。
+  - **企画書 6.3 の延長：** 「初期はホストのJSON配置でよく、管理UIはR2」。保存先をホストに置いたまま、公開に要る部品を足す。
+- **案 B：** Draflow のサーバー（`apps/server`）に定義のストアと管理 API を持たせ、ホストはそこから解決する。Draflow 単体でも公開管理が完結する代わりに、上の二重の正本を抱える。
+
+### D-R2-6　管理画面の置き場所（PO）
+
+- **推奨：** R2 は headless の API とキットの契約までとする。画面は扱わない。
+  - **Draflow の画面：** revision の一覧、差分の表示、保存テストの実行と結果、決定表の編集は、R1c の `rule-designer`（Designer／Simulator、企画書 6.4）で作る。R1c は同じ validator・evaluator・`manage` の API を使う。
+  - **Prood の画面：** 公開の操作をどの画面に置くかは Prood が決める。Draflow の計画の範囲外である。
+- **理由：** 企画書は、編集と往復保存の受入（R-09）を R1c に置いている。R2 で画面を作ると、R1c の Designer と重複するか、先取りになる。headless の API が先にあれば、R1c と Prood の画面はどちらもその上に作れる。
+- **案：** R2 で、差分と保存テストの結果だけを表示する最小の画面を demo に置く。R1c を待たずに確かめられる代わりに、R1c で作り直す可能性が高い。
+
+### D-R2-7　Rule Evaluate ノードでの決定表
+
+- **推奨：** R2 でノードに決定表を受けさせる。
+  - **解決：** パラメーターは変えない（`ruleId`・`revision`・`contentDigest`）。解決した文書の `schema` で、`evaluateRule` と `evaluateDecisionTable` を使い分ける。
+  - **出力：** 2出力のまま。`matched`（行か既定値）は Matched へ、`notMatched` は Not matched へ流す。`json.rule.hit` に当たったものを載せる。`invalid`（UNIQUE の競合を含む）はノードの失敗である。
+  - **依存：** ノードは `@draflow/rules/table` を import する。ノード自身のコード（rules を外部にした値）の予算は、計測して見直す。
+- **理由：** 承認経路の選択（企画書 13.2 の最初の用途）は、2つ以上の経路を持つと決定表の形になる。ノードが受けなければ、決定表を Workflow から使えない。
+
+### D-R2-8　差分
+
+- **推奨：** `diffDefinitions(before, after)` は、同じ `id` の2つの revision の違いを、意味の単位で並べて返す。
+  - **単位：**
+    - 決定表の行：`id` で対応を取り、追加・削除・移動（順序の変更）・条件の変更・出力の変更を分ける。FIRST では順序の変更が結果を変えうるので、移動を別の種類として示す。
+    - `hitPolicy`・`default`・`semanticsVersion` の変更
+    - `inputSchema`・`outputSchema` の field の追加・削除・型・必須・null 許可の変更
+    - `title`・`description`・`metadata` の変更
+    - `draflow.rule` は `when` の条件と `then` の変更
+  - **形：** 各変更は種類と JSON Pointer の path を持ち、前後の値を持つ。定義の定数は機密値ではないので値を持ってよい。
+  - **判定しないこと：** 互換性の判定（その変更で Workflow の入力の射影が壊れるか）はしない。`inputSchema` の変更は種類として示し、判断はホストと人に任せる。
+  - **文書の種類が違う場合：** 決定表と `draflow.rule` の間は、文書全体の置き換えとして1件で返す。
+
+### D-R2-9　保存テスト
+
+- **推奨：** 保存テストは、定義とは別の文書 `draflow.ruleTests`（`schemaVersion: 1`）にする。
+
+  ```json
+  {
+    "schema": "draflow.ruleTests",
+    "schemaVersion": 1,
+    "target": { "id": "due-change.approval-route" },
+    "cases": [
+      { "id": "two-weeks", "input": { "delayDays": 14 }, "expect": { "status": "matched", "hit": "long-delay", "output": { "approvalRoute": "workspaceAdmin" } } },
+      { "id": "no-delay", "input": { "delayDays": 0 }, "expect": { "status": "matched", "hit": "default" } },
+      { "id": "negative", "input": { "delayDays": -1.5 }, "expect": { "status": "invalid", "issueCode": "invalid_input" } }
+    ]
+  }
+  ```
+
+  - **期待値：** `status` は必須。`output`・`hit`（行の `id` か `default`）・`issueCode` は書いたものだけを比べる。
+  - **実行：** `runSavedTests` は各 case を評価し、合否と実際の結果（`conditions` の trace 付き）を返す。`checkPublication` はこれを実行し、1件でも不合格なら `publishable: false` にする。
+  - **revision との関係：** テストは `target.id` だけを指し、revision は指さない。定義の revision をまたいで使い続け、意味が変わったところでテストを直す。テストを直しても定義の digest は変わらない。
+  - **上限：** case 数と1件の入力の大きさに上限を置く。入力は R1a の入力の上限で検査する。
+- **理由：**
+  - **定義と分ける：** テストを定義に入れると、テストを足すだけで新しい revision と digest が要る。
+  - **移行の回帰データ：** 企画書 6.4 は、既存の条件を置き換えるときに「旧条件の意味を回帰データで固定してから移行」することを求める。保存テストはその回帰データの置き場所になる。
+  - **データの扱い：** テストの入力は合成データにする。実データを入れないことは、ホストの運用の責務である。
+
+### D-R2-10　置き場所とサイズ
+
+- **推奨：** root の `@draflow/rules` には何も足さない。
+  - `@draflow/rules/table`：決定表の型・検証・`evaluateDecisionTable`。R1a の条件評価を共有する（`state` と同じ作り）。
+  - `@draflow/rules/manage`：digest・差分・保存テスト・公開前の検証。`table` を import する。
+  - **サイズ：** root の予算 6.3 KB は変えない。`table` と `manage` は、それぞれ単独でバンドルした値を計測し、計測値 +20% を予算にする（R1a-04 と同じ決め方）。
+  - **境界試験：** root と `table` にハッシュの処理と WebCrypto の参照がないことを検査する（R-12）。`manage` だけが `crypto.subtle` を参照してよい。
+- **上限：** 決定表の行数に `maxRows`（既定 256）を足す。条件数の上限 `maxConditions` は表全体で数える。
+
+## 3. 範囲外
+
+- COLLECT、動的な出力式、Rule 間の参照、完全な DMN 互換（企画書 6.5、15.3）。要件が出てから判断する。
+- 管理画面と決定表の編集画面（D-R2-6）。R1c で扱う。
+- 汎用の Inbox（U1）。
+- Prood の Phase 8.4 の自動化ルールの置き換え（R1b-04 の判断のまま）。
+- 定義のストアを Draflow のサーバーに持つこと（D-R2-5 の案 B を採らない場合）。
+- digest を認可の根拠にすること。
+- S2・H2。
+
+## 4. Issue 分割
+
+1 issue = 1 delta とする。T は Draflow とテスト用ホストだけで完了する。P は Prood の作業で、受入は Draflow のキットと縦断試験である。
+
+| ID | 変更 | 主なファイル | 受入の中心 |
+| --- | --- | --- | --- |
+| R2-00 | 本書の決定の記録 | `docs/adr/0005-decision-tables-publication.md`、`docs/adr/0001-rules-package.md` | D-R2-1〜D-R2-10 と PO の決定が記録される。ADR 0001 の subpath の一覧と依存の向きを更新する |
+| R2-01 | 決定表の型と検証、`table` subpath の骨組み | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
+| R2-02 | 決定表の評価 | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
+| R2-03 | digest の規約 | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
+| R2-04 | 差分 | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
+| R2-05 | 保存テストと公開前の検証 | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
+| R2-06 | Rule Evaluate ノードの決定表対応 | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
+| R2-07 | キットの公開契約（kit 0.4.0） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
+| R2-08 | 縦断試験 | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
+| R2-P1 | Prood の定義の保存と公開 | Prood（`draflow-adapter.ts` の定数を置き換える） | kit 0.4.0 の `rulePublication` の case に、SQLite と PostgreSQL で合格する。新しい公開の digest は規約どおり。既存2ルールの扱いは D-R2-4 の決定に従う |
+| R2-P2 | Prood での縦断 | Draflow の `prood-integration` | R2-08 の縦断試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
+
+**順序：**
+- R2-00 は最初に出し、PO の決定が出たら更新する。
+- R2-01 → R2-02 → R2-06 は順番に進める。
+- R2-03 は R2-01 と並行してよい。R2-04 は R2-01 の後。
+- R2-05 は R2-02・R2-03・R2-04 の後。R2-07 は R2-03・R2-05 の後。R2-08 は R2-06・R2-07 の後。
+- R2-P1 は R2-07 の後、R2-P2 は R2-P1 と R2-08 の後。I1b と同じく、Prood への依頼は R2-07 のマージ後に、キットの tarball と依頼書で渡す。
+
+## 5. v0.3 受入ケースとの対応
+
+| 受入ケース | 確認する Issue | 方法 |
+| --- | --- | --- |
+| R-10 FIRST の順序、UNIQUE の複数一致、未一致・既定値 | R2-02、R2-06 | vitest、fixture、Node と Chromium の同値試験 |
+| R-07 新版の公開、依存の欠落、意味論の変更 | R2-05、R2-07、R2-08 | 同じ revision の上書きの拒否、旧 revision を参照する run が旧 revision で進む |
+| R-03 上限 | R2-01、R2-05 | `maxRows`・保存テストの上限の境界値 |
+| R-04 Node とブラウザの同値 | R2-02、R2-03 | 決定表の評価と digest の vector を Node と Chromium で比べる |
+| R-08 Rules だけの consumer | R2-01、R2-03 | `package:check` で `table` と `manage` を tarball から import する |
+| R-12 digest を評価器で扱わない | R2-03 | 境界試験（root と `table` にハッシュの処理がない） |
+| P-02 従来構成への非混入 | R2-01、R2-06 | root の予算 6.3 KB と既存の element・demo の値が変わらない。既存のノード試験を変えずに通す |
+| R-09 Designer での JSON 往復 | R1c | R2 では扱わない。R2 の文書の形（行の `id`、順序）は R1c の往復試験の前提になる |
+
+## 6. 計測
+
+- **サイズ：** R2-02 で `table`、R2-05 で `manage` を単独でバンドルして計測し、計測値 +20% を予算にする。rule-node の予算は R2-06 で見直す。root の 5.25 KB は変わらないことを確かめる。
+- **評価時間：** `pnpm bench:rules` に、256 行・各行1条件の決定表の FIRST（最後の行で一致）と UNIQUE を足す。R1a と同じく上限は設けず、結果を本書に記録する。
