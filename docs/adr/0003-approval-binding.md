@@ -1,8 +1,8 @@
 # ADR 0003　承認 wait とホスト承認記録の結び付け（ADR-B）
 
-- **状態**　採用（2026-12-01）。H1a-00〜H1a-05 で実装する。
+- **状態**　採用（2026-12-01）。H1a-00〜H1a-05 で実装する。第10節（決定の理由）を H2-00 で追記した（2026-12-06）。H2-01 で実装する。
 - **対象**　`packages/human-task`（`@draflow/human-task`）、`apps/server` の承認拡張、`packages/host-conformance`、`packages/core` の `SuspensionRequest` と `NodeType.pinnable`
-- **関連**　機能拡張企画書 v0.3 第7章・第9章・第10章、[H1a 計画](../h1a-plan.md)（G0-03 の差分表を含む）、[ADR 0002](0002-rule-node.md)
+- **関連**　機能拡張企画書 v0.3 第7章・第9章・第10章、[H1a 計画](../h1a-plan.md)（G0-03 の差分表を含む）、[H2 計画](../h2-plan.md)、[ADR 0002](0002-rule-node.md)
 
 ## 背景
 
@@ -74,7 +74,7 @@ pinnable?: boolean; // 省略時 true
 | `occurrence` | `literal`、既定 1 |
 | 照会期限 | ホストの設定（`NodeHost` の `approvalQueryMs`）で決まる。Workflow の作成者は変えられない。ノードの `dueAt` は `0` で、ホストは使わない |
 | `errorModes` | `['errorOutput']`。`continue` で失敗が `Approved` に流れるのを防ぐ |
-| 出力する item | 入力 item に `json.approval = { result, requestId, operationId, approvalStepId, decidedAt, recordRef }` を加える。`recordRef` はホストの承認記録の参照である。業務更新を許可する証拠ではない |
+| 出力する item | 入力 item に `json.approval = { result, requestId, operationId, approvalStepId, decidedAt, recordRef }` を加える。決定に `reason` があれば、それも加える（10）。`recordRef` はホストの承認記録の参照である。業務更新を許可する証拠ではない |
 
 ### 4. binding
 
@@ -131,7 +131,7 @@ SQLite は `CREATE TABLE IF NOT EXISTS` で、PostgreSQL は `ledger_version` 7 
   - 形が不正なイベント（必須項目の欠落など）は、記録せずに例外にする。配送側の誤りだからである。
 - **今の wait との照合（H1a-03）。** 1つの run は、順に複数の binding に結び付くことがある（error 出力から別の承認ノードへ進む場合など）。承認 wait の continuation の `token` に binding の冪等キーを置き、決定・作成要求・作成の拒否は、その binding の wait だけを再開する。
 - **binding より先に届いた場合。** `runId` が空の binding 行に決定を保持する。wait の保存時にその行が見つかれば、保存と同じトランザクションで決定を照合して再開する（H-A13）。
-- **受け取らないもの。** 回答や承認者の資格情報は受け取らない。イベントに入っていても使わない（H-A11）。H1a-03 では、イベントから `organization`・`eventId` と決定の7項目だけを、getter を実行せずに読む。ほかの項目は読まない。
+- **受け取らないもの。** 回答や承認者の資格情報は受け取らない。イベントに入っていても使わない（H-A11）。H1a-03 では、イベントから `organization`・`eventId` と決定の7項目だけを、getter を実行せずに読む（H2-01 からは `reason` も読む。10）。ほかの項目は読まない。
 
 ### 7. 照会期限・取消・照合の巡回
 
@@ -193,6 +193,17 @@ interface ApprovalPort {
 - **転送方式。** port は転送方式を規定しない。Prood のワーカーは in-process で接続する。HTTP の adapter は必要になれば同じ port の後ろに足す。
 - **一時障害と拒否。** port の例外は一時障害として再試行する。`conflict` と `rejected` は再試行しない。
 - **Prood で決める部分。** `ApprovalCreateRequest` と `ApprovalDecision` のうち Prood に依存する項目は、Prood の PR 20 と合わせて確定する。依存しない項目は、H1a 計画の案のとおりとする。
+
+### 10. 決定の理由（H2）
+
+H2 の差し戻し（[H2 計画](../h2-plan.md) の D-H2-2）のため、決定に任意の理由を足す。
+
+- **型。** `ApprovalDecision` に任意の `reason` を足す。値は決まった集合で、当面は `'returned'`（差し戻し）だけである。自由文は載せない。`result` が `'rejected'` 以外の決定に `reason` があれば、形が不正な決定として扱う。
+- **出力。** 承認ノードの出力は4つのまま変えない。差し戻しは `Rejected` に流れ、`json.approval.reason` に `'returned'` が入る。Workflow は `Rejected` の後に If ノードを置いて、差し戻しと却下を分ける。
+- **受付。** 決定イベントの受付は、決定の7項目に加えて `reason` を読む（6）。照合の規則と binding への記録は変えない。同じ申請の決定で `reason` だけが違うものは、`decision_conflict` として扱う。
+- **照会と取消。** `query` と `cancel` が返す `ApprovalDecision` にも、そのまま載る。
+- **展開の順序。** H2-01 より前の Draflow は、知らない項目を含む決定を拒否する。ホストは、自分を動かす Draflow がこの節を実装するまで、決定に `reason` を載せない。
+- **業務更新の根拠にしない。** `reason` も、他の項目と同じく分岐を決める情報で、業務更新を許可する証拠ではない。差し戻した operation への業務更新は、ホストが承認記録で拒否する。
 
 ## 検討した代替案
 
