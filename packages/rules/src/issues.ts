@@ -1,4 +1,5 @@
-export type IssueCode = 'invalid_definition' | 'invalid_input' | 'unsupported_version' | 'limit_exceeded';
+/** `conflict`: a UNIQUE decision table matched more than one row for the input (ADR 0005). */
+export type IssueCode = 'invalid_definition' | 'invalid_input' | 'unsupported_version' | 'limit_exceeded' | 'conflict';
 
 /** Stable detail codes. Hosts may branch on them; messages are left to the host. */
 export type IssueReason =
@@ -66,7 +67,8 @@ export type IssueReason =
   | 'not_a_decision_table'
   | 'unknown_hit_policy'
   | 'no_rows'
-  | 'too_many_rows';
+  | 'too_many_rows'
+  | 'multiple_rows_matched';
 
 export interface DecisionIssue {
   code: IssueCode;
@@ -81,6 +83,8 @@ export interface DecisionIssue {
   field?: string;
   /** Index, in a resolved state definition's `guards`, of the guard rule the issue is in. */
   guard?: number;
+  /** For `conflict`: the IDs of every row that matched, in definition order. */
+  rows?: string[];
 }
 
 export type Path = readonly (string | number)[];

@@ -1,12 +1,13 @@
 /// <reference types="node" />
 /**
- * R2-01: decision table documents and their checks (ADR 0005 sections 1 and 9). Evaluation
- * is R2-02; here a table is only validated, and the rule evaluator refuses it.
+ * R2-01: decision table documents and their checks (ADR 0005 sections 1 and 9). R2-02:
+ * what evaluation does beyond the shared fixtures (fixtures/table-evaluation.json): copies,
+ * purity, options and unexpected data.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { type DecisionIssue, evaluateRule, type ResolvedRuleDefinition } from '../src/index.js';
-import { type ResolvedDecisionTable, TABLE_SCHEMA, validateDecisionTable } from '../src/table/index.js';
+import { evaluateDecisionTable, type ResolvedDecisionTable, TABLE_SCHEMA, validateDecisionTable } from '../src/table/index.js';
 
 type Json = Record<string, any>;
 
@@ -207,5 +208,67 @@ describe('decision table data', () => {
     const plain = table();
     validateDecisionTable(plain);
     expect(JSON.stringify(plain)).toBe(before);
+  });
+});
+
+describe('decision table evaluation', () => {
+  it('returns a copy of the output, and changes neither the table nor the input', () => {
+    const resolved = table();
+    const input = { delayDays: 20 };
+    const before = JSON.stringify([resolved, input]);
+    const result = evaluateDecisionTable(resolved, input);
+    if (result.status !== 'matched') throw new Error('expected a match');
+    (result.output as Json).approvalRoute = 'changed';
+    expect(JSON.stringify([resolved, input])).toBe(before);
+    expect(evaluateDecisionTable(resolved, input)).toMatchObject({ output: { approvalRoute: 'workspaceAdmin' } });
+  });
+
+  it('decides the same way on every call', () => {
+    const results = [0, 3, 14, 20].map((delayDays) => JSON.stringify(evaluateDecisionTable(table(), { delayDays })));
+    expect([0, 3, 14, 20].map((delayDays) => JSON.stringify(evaluateDecisionTable(table(), { delayDays })))).toEqual(results);
+  });
+
+  it('applies the table limits it is given', () => {
+    expect(evaluateDecisionTable(table(), { delayDays: 20 }, { tableLimits: { maxRows: 1 } })).toEqual({
+      status: 'invalid',
+      issues: [{ code: 'limit_exceeded', reason: 'too_many_rows', path: '/rows' }],
+    });
+    expect(evaluateDecisionTable(table(), { delayDays: 20 }, { tableLimits: { maxRows: 0 } })).toEqual({
+      status: 'invalid',
+      issues: [{ code: 'invalid_input', reason: 'invalid_options' }],
+    });
+    expect(evaluateDecisionTable(table(), { delayDays: 20 }, null as never)).toEqual({
+      status: 'invalid',
+      issues: [{ code: 'invalid_input', reason: 'invalid_options' }],
+    });
+  });
+
+  it('runs no getter in the input', () => {
+    let read = false;
+    const input = Object.defineProperty({}, 'delayDays', { enumerable: true, get: () => ((read = true), 20) });
+    expect(evaluateDecisionTable(table(), input)).toMatchObject({ status: 'invalid', issues: [{ code: 'invalid_input' }] });
+    expect(read).toBe(false);
+  });
+
+  it('never throws: data that throws when read becomes unexpected_error', () => {
+    const throwing = new Proxy({}, { ownKeys: () => { throw new Error('boom'); } });
+    expect(evaluateDecisionTable(table(), throwing)).toEqual({ status: 'invalid', issues: [{ code: 'invalid_input', reason: 'unexpected_error' }] });
+    const wrapper = new Proxy({}, { getOwnPropertyDescriptor: () => { throw new Error('boom'); } });
+    expect(evaluateDecisionTable(wrapper as never, { delayDays: 1 })).toEqual({
+      status: 'invalid',
+      issues: [{ code: 'invalid_definition', reason: 'unexpected_error' }],
+    });
+  });
+
+  it('keeps no match, a default, a conflict and an error apart (R-10)', () => {
+    const statuses = (resolved: ResolvedDecisionTable, delayDays: unknown) => {
+      const result = evaluateDecisionTable(resolved, { delayDays } as never);
+      return result.status === 'matched' ? result.hit.kind : result.status === 'invalid' ? result.issues[0]!.code : result.status;
+    };
+    expect(statuses(table(), 20)).toBe('row');
+    expect(statuses(table(), 0)).toBe('default');
+    expect(statuses(table((definition) => delete definition.default), 0)).toBe('notMatched');
+    expect(statuses(table((definition) => (definition.hitPolicy = 'unique')), 20)).toBe('conflict');
+    expect(statuses(table(), -1.5)).toBe('invalid_input');
   });
 });

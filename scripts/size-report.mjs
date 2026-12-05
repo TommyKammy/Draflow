@@ -81,7 +81,7 @@ const stateBundle = await build({
   platform: 'browser',
 });
 // Decision tables with their checks, as a host that validates or evaluates tables would ship
-// them. Budget: the R2-01 measurement (4.51 KB) plus 20%; see docs/rules-r2-plan.md.
+// them. Budget: the R2-02 measurement with the evaluator (6.03 KB) plus 20%; see docs/rules-r2-plan.md.
 const tableBundle = await build({
   entryPoints: [join(root, 'packages/rules/dist/table/index.js')],
   bundle: true,
@@ -135,7 +135,7 @@ for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
   ['rules/state (bundled alone)', gzipSync(stateBundle.outputFiles[0].contents).length, 8.8],
-  ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 5.4],
+  ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 7.3],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],

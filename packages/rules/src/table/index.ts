@@ -8,4 +8,6 @@
 
 export { DEFAULT_TABLE_LIMITS, TABLE_SCHEMA, validateDecisionTable } from './definition.js';
 export type { TableValidationOptions } from './definition.js';
+export { evaluateDecisionTable } from './evaluate.js';
+export type { RowTrace, TableEvaluationOptions, TableHit, TableResult, TableTrace } from './evaluate.js';
 export type * from './types.js';
