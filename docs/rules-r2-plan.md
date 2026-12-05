@@ -384,3 +384,14 @@ Prood #48 が `1a90f32` で main に入った（2026-12-05）。Draflow は報�
   - Playwright：Prood の画面の試験（SQLite で7件、PostgreSQL で U-01・U-02 の5件）が通る。
   - R2 の3件は、テスト用ホストと Prood の両方で `skipped` なしで通る。
 - **Prood 側の対応：** R2-P1 の公開の処理は use case とキットのホストからしか呼べず、Prood のサーバーに公開の API がない。公開の API（headless）、既存2ルールの digest の注記、Draflow の CI が import する入口を変えるときの知らせ方を、[r2-p2-prood-handoff.md](r2-p2-prood-handoff.md) で Prood に依頼する。
+
+### R2-P2 の Prood 側の対応（完了）
+
+Prood #50 が `9ac62ff` で main に入った（2026-12-06）。Draflow は報告を Prood の main で確かめ、CI の固定コミットにした。
+
+- **公開の API：** `apps/server/src/routes/rules.ts`。認証は Prood のセッションで、`latest` で定義を返す入口はない。
+  - 公開：`POST /api/v1/workspaces/:workspaceId/rules/publish`。無効化されていない `admin` だけ（判定は use case の中）。成功は 201。拒否は `reasons` を use case の並びのまま返し、`forbidden` は 403、`revision_conflict`・`already_published`・`revision_not_newer` は 409、検証の誤りと保存テストの不合格は 422、本文が 256 KiB を超えると 413。
+  - 一覧：`GET .../rules/:ruleId/revisions`。取得：`GET .../rules/:ruleId/revisions/:revision`。どちらもワークスペースのメンバーに許し、それ以外とない revision は 404。
+- **既存の2ルール（D-R2-4）：** 一覧と取得で revision 1（`publishedBy: "system"`）として返し、`legacyDigest: true` を付ける。規約外の digest であることを、コードと Prood の ADR 0007 に明記した。
+- **Draflow への影響：** Draflow の CI が import する入口は変わっていない（Prood の報告。キットの tarball、`prood-conformance-host.ts`、`prood-u01-app.ts` に差分がなく、`draflow-adapter.ts` の差分はコメントだけであることを確かめた）。`1a90f32..9ac62ff` には Prood の Stage 4 の migration v29（`email_notifications`）も含まれる。
+- **確かめたこと：** Prood `9ac62ff` の上で、CI の `prood-integration` と同じ組み合わせを手元で実行した。SQLite で 73 件、PostgreSQL 18（ホストと Draflow の台帳の両方）で 73 件が pass し、`skipped` はない。R2 の3件は Prood の上で両方とも通る。Playwright の Prood の画面の試験も、SQLite で7件、PostgreSQL で5件が通る。
