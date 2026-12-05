@@ -18,6 +18,10 @@ import type {
   PolicyRef,
   PortCommand,
   PortOutcome,
+  PublishedDefinition,
+  PublishOutcome,
+  PublishRefusal,
+  PublishedRevision,
   Receipt,
   Reflection,
   RejectReason,
@@ -115,6 +119,10 @@ interface Tenant {
   /** The workflow delivery queue, in commit order. */
   deliveries: QueuedDelivery[];
   reflections: Map<string, Reflection[]>;
+  /** Users who may publish rule definitions, once `rulePublication.prepare` named one. */
+  publishers: Set<string>;
+  /** Published rule definitions: ID to revision to what was stored. Never changed or removed. */
+  definitions: Map<string, Map<number, { resolved: PublishedDefinition; record: PublishedRevision }>>;
 }
 
 type QueuedDelivery = Omit<Delivery, 'attempt'> & {
@@ -128,17 +136,39 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const days = (from: string, to: string) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86_400_000);
 const isDate = (value: string) => DATE.test(value) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value);
 
+/** What the test host passes to `checkPublication`, and what it reads back. */
+// `previous` is a `PublishedDefinition`; typed `unknown` so that the resolved types of @draflow/rules fit it.
+type PublicationRequest = { candidate: unknown; previous?: unknown; tests?: unknown };
+type PublicationResult = { publishable: boolean; reasons: readonly string[]; contentDigest?: string };
+
+/**
+ * `checkPublication` of `@draflow/rules/manage`, as the test host takes it. The kit depends
+ * on no package, so a caller that wants the rule publication cases passes it in. Declared
+ * as a method so that the stricter types of `@draflow/rules` fit it.
+ */
+export interface PublicationChecker {
+  checkPublication(request: PublicationRequest): Promise<PublicationResult>;
+}
+
+export interface TestHostOptions {
+  start?: number;
+  idPrefix?: string;
+  multiApproval?: boolean;
+  /** With it, the test host publishes rule definitions (`rulePublication`); without it, it has no such capability. */
+  checkPublication?(request: PublicationRequest): Promise<PublicationResult>;
+}
+
 /**
  * The minimal host the conformance kit runs against: synthetic tenants held in memory.
  * It is not a reference implementation for business use. Every call checks first and
  * then changes state in one synchronous step, so each call is atomic, as one database
  * transaction would be in a real host. `idPrefix` keeps IDs apart when several test hosts
  * share one Draflow ledger. `multiApproval: false` makes it an H1a-level host, which
- * refuses policies that resolve to two or more approvers.
+ * refuses policies that resolve to two or more approvers. With `checkPublication`, it
+ * publishes rule definitions per tenant: one publish at a time, so the check and the store
+ * of a revision are one step.
  */
-export function createTestHost(
-  options: { start?: number; idPrefix?: string; multiApproval?: boolean } = {},
-): ConformanceHost {
+export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const multi = options.multiApproval ?? true;
   let now = options.start ?? Date.UTC(2027, 0, 4, 9);
   let sequence = 0;
@@ -147,6 +177,7 @@ export function createTestHost(
   let fault: FaultBoundary | undefined;
 
   const tenant = (id: string) => tenants.get(id);
+  const check = options.checkPublication;
   const active = (t: Tenant | undefined, user: string) => t?.users.get(user)?.active === true;
   /** Saves `apply`'s changes, stopping at an armed fault boundary. */
   const commit = <T>(apply: () => T): T => {
@@ -156,6 +187,65 @@ export function createTestHost(
     const result = apply();
     if (boundary === 'afterCommit') throw new Error('Injected fault after commit: the response was lost');
     return result;
+  };
+
+  /** Rule publication over `checkPublication`, serialized so that check and store are one step. */
+  const rulePublication = (checkPublication: PublicationChecker['checkPublication']) => {
+    let queue: Promise<unknown> = Promise.resolve();
+    const latest = (t: Tenant, id: unknown) => {
+      const revisions = typeof id === 'string' ? t.definitions.get(id) : undefined;
+      if (!revisions || revisions.size === 0) return undefined;
+      return revisions.get(Math.max(...revisions.keys()))!.resolved;
+    };
+    const publish = async (input: Parameters<NonNullable<ConformanceHost['rulePublication']>['publish']>[0]): Promise<PublishOutcome> => {
+      const t = tenant(input.tenantId);
+      if (!t || !active(t, input.actor) || !t.publishers.has(input.actor)) return { status: 'refused', reasons: ['forbidden'] };
+      const candidate = structuredClone(input.definition);
+      const previous = latest(t, candidate.id);
+      const checked = await checkPublication({
+        candidate,
+        ...(previous === undefined ? {} : { previous: structuredClone(previous) }),
+        ...(input.tests === undefined ? {} : { tests: structuredClone(input.tests) }),
+      });
+      if (!checked.publishable || checked.contentDigest === undefined) {
+        return { status: 'refused', reasons: [...checked.reasons] as PublishRefusal[] };
+      }
+      const id = candidate.id as string;
+      const revision = candidate.revision as number;
+      const contentDigest = checked.contentDigest;
+      return commit(() => {
+        const revisions = t.definitions.get(id) ?? new Map();
+        t.definitions.set(id, revisions);
+        revisions.set(revision, {
+          resolved: { definition: candidate, contentDigest, dependencies: [] },
+          record: { revision, contentDigest, publishedBy: input.actor, publishedAt: now },
+        });
+        return { status: 'published' as const, id, revision, contentDigest };
+      });
+    };
+    return {
+      async prepare(scene: Scene) {
+        const t = tenant(scene.tenantId);
+        if (!t) throw new Error('Unknown tenant');
+        const publisher = t.id + '-publisher';
+        t.users.set(publisher, { active: true });
+        t.publishers.add(publisher);
+        return { publisher };
+      },
+      publish(input: Parameters<typeof publish>[0]) {
+        const run = queue.then(() => publish(input));
+        queue = run.catch(() => undefined);
+        return run;
+      },
+      async resolve(input: { tenantId: string; id: string; revision: number }) {
+        const stored = tenant(input.tenantId)?.definitions.get(input.id)?.get(input.revision);
+        return stored && structuredClone(stored.resolved);
+      },
+      async revisions(input: { tenantId: string; id: string }) {
+        const revisions = tenant(input.tenantId)?.definitions.get(input.id);
+        return [...(revisions?.values() ?? [])].map((stored) => ({ ...stored.record })).sort((a, b) => a.revision - b.revision);
+      },
+    };
   };
 
   const decision = (task: Task): ApprovalDecision => ({
@@ -542,6 +632,8 @@ export function createTestHost(
         businessEvents: [],
         deliveries: [],
         reflections: new Map(),
+        publishers: new Set(),
+        definitions: new Map(),
       });
       tenants.set(id, { ...blank(id, [requester, approver, member, second]), policies });
       tenants.set(foreignId, blank(foreignId, [foreignId + '-user']));
@@ -858,6 +950,7 @@ export function createTestHost(
         fault = boundary;
       },
     },
+    ...(check && { rulePublication: rulePublication(check) }),
     ...(multi && {
       multiApproval: {
         async setApprovers(tenantId: string, policyId: string, users: readonly string[]) {

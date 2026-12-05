@@ -6,27 +6,36 @@ import {
   createRequest,
   createTestHost,
   keyFor,
+  rulePublicationCases,
   runConformance,
+  canonicalDigest,
+  kitRule,
+  kitTable,
   type ConformanceHost,
   type DecisionEvent,
   type PolicyRef,
   type Scene,
 } from '../src/index.js';
 import { signal } from '../src/kit.js';
+import { checkPublication, computeContentDigest } from '@draflow/rules/manage';
+import { readFileSync } from 'node:fs';
+
+/** The test host with every capability: rule publication takes `checkPublication` from @draflow/rules. */
+const testHost = (options: Parameters<typeof createTestHost>[0] = {}) => createTestHost({ checkPublication, ...options });
 
 const failed = async (host: () => ConformanceHost) =>
   (await runConformance(host, conformanceCases)).filter((result) => result.status === 'failed').map((result) => result.id);
 
 /** A test host with one behavior replaced, to show the kit notices. */
 const flawed = (change: (inner: ConformanceHost) => Partial<ConformanceHost>) => () => {
-  const inner = createTestHost();
+  const inner = testHost();
   return { ...inner, ...change(inner) } as ConformanceHost;
 };
 
 describe('the conformance kit against the test host', () => {
   for (const check of conformanceCases) {
     it(`${check.id}: ${check.title}`, async () => {
-      const host = createTestHost();
+      const host = testHost();
       try {
         await check.run(host);
       } finally {
@@ -48,11 +57,13 @@ describe('the conformance kit against the test host', () => {
     for (const id of ['D-I1', 'D-I3', 'D-I4', 'D-I5', 'X-04', 'X-05', 'I-02', 'I-03']) expect(covered, id).toContain(id);
     // What I1b-02 adds (docs/i1b-plan.md, sections 3 and 7).
     for (const id of ['D-B1', 'D-B2', 'D-B3', 'B-01', 'B-02', 'B-03', 'B-05']) expect(covered, id).toContain(id);
+    // What R2-07 adds (docs/rules-r2-plan.md, sections 2 and 5).
+    for (const id of ['R-07', 'D-R2-3', 'D-R2-5']) expect(covered, id).toContain(id);
   });
 
   it('skips cases that need fault injection when the host has none', async () => {
     const withoutFaults = (): ConformanceHost => {
-      const { faults: _faults, ...rest } = createTestHost();
+      const { faults: _faults, ...rest } = testHost();
       return rest;
     };
     const results = await runConformance(withoutFaults, conformanceCases);
@@ -66,7 +77,7 @@ describe('the conformance kit against the test host', () => {
 
 describe('the test host at the H1a level', () => {
   it('passes every case it can run and skips those that need several approvers', async () => {
-    const results = await runConformance(() => createTestHost({ multiApproval: false }), conformanceCases);
+    const results = await runConformance(() => testHost({ multiApproval: false }), conformanceCases);
     expect(results.filter((result) => result.status === 'failed')).toEqual([]);
     expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(
       conformanceCases.filter((check) => check.needs?.includes('multiApproval')).map((check) => check.id).sort(),
@@ -74,7 +85,7 @@ describe('the test host at the H1a level', () => {
   });
 
   it('refuses a policy with two approvers', async () => {
-    const host = createTestHost({ multiApproval: false });
+    const host = testHost({ multiApproval: false });
     expect(host.multiApproval).toBeUndefined();
     const scene = await host.setup();
     const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
@@ -89,7 +100,7 @@ describe('the test host at the H1a level', () => {
 describe('the test host aggregates several approvers', () => {
   /** A pending request under `policy`, and a way to answer it as each assignee. */
   const multi = async (pick: (scene: Scene) => PolicyRef) => {
-    const host = createTestHost();
+    const host = testHost();
     const scene = await host.setup();
     const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
     const request = createRequest(scene, operationId, { policy: pick(scene) });
@@ -165,7 +176,7 @@ describe('the test host aggregates several approvers', () => {
   });
 
   it('refuses a set that includes the requester', async () => {
-    const host = createTestHost();
+    const host = testHost();
     const scene = await host.setup();
     const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
     const request = createRequest(scene, operationId, { policy: scene.groupSelfPolicy });
@@ -184,7 +195,7 @@ describe('runConformance', () => {
     const results = await runConformance(() => {
       opened += 1;
       if (opened === 3) throw new Error('cannot open');
-      return { ...createTestHost(), close: async () => Promise.reject(new Error('cannot close')) };
+      return { ...testHost(), close: async () => Promise.reject(new Error('cannot close')) };
     }, [failing, second!, third!]);
     expect(opened).toBe(3);
     expect(results.map((result) => result.status)).toEqual(['failed', 'failed', 'failed']);
@@ -268,7 +279,7 @@ describe('the kit fails a host that breaks the contract', () => {
 
   it('skips the change set cases on a host without change sets', async () => {
     const without = (): ConformanceHost => {
-      const { changeSets: _sets, ...rest } = createTestHost();
+      const { changeSets: _sets, ...rest } = testHost();
       return rest;
     };
     const results = await runConformance(without, conformanceCases);
@@ -327,7 +338,7 @@ describe('the kit fails a host that breaks the contract', () => {
 
   it('skips the I1a cases on a host without workflow delivery or commands', async () => {
     const without = (): ConformanceHost => {
-      const { workflowDelivery: _delivery, commands: _commands, ...rest } = createTestHost();
+      const { workflowDelivery: _delivery, commands: _commands, ...rest } = testHost();
       return rest;
     };
     const results = await runConformance(without, conformanceCases);
@@ -532,5 +543,86 @@ describe('the kit fails a host that breaks the contract', () => {
       }),
     );
     expect(ids).toContain('approval.assignment-fixed');
+  });
+});
+
+describe('rule publication', () => {
+  it('the kit computes digests as @draflow/rules does, for the digest vectors and its own definitions', async () => {
+    const vectors = JSON.parse(readFileSync(new URL('../../rules/test/fixtures/digest-vectors.json', import.meta.url), 'utf8')) as { value: string; contentDigest: string }[];
+    expect(vectors.length).toBeGreaterThan(0);
+    for (const vector of vectors) expect(canonicalDigest(JSON.parse(vector.value))).toBe(vector.contentDigest);
+    for (const definition of [kitTable(1), kitTable(3, 6), kitRule(1)]) {
+      const digest = await computeContentDigest(definition);
+      expect(digest.ok && digest.contentDigest).toBe(canonicalDigest(definition));
+    }
+  });
+
+  it('the kit definitions are not written in canonical key order', () => {
+    expect(JSON.stringify(kitTable(1))).not.toBe(JSON.stringify(Object.fromEntries(Object.entries(kitTable(1)).sort())));
+  });
+
+  it('skips the rule publication cases on a test host without checkPublication', async () => {
+    const results = await runConformance(() => createTestHost(), conformanceCases);
+    expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(
+      rulePublicationCases.map((check) => check.id).sort(),
+    );
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+  });
+
+  /** A test host whose rule publication has one behavior replaced. */
+  const flawedRules = (change: (inner: NonNullable<ConformanceHost['rulePublication']>) => Partial<NonNullable<ConformanceHost['rulePublication']>>) =>
+    flawed((inner) => ({ rulePublication: { ...inner.rulePublication!, ...change(inner.rulePublication!) } }));
+
+  it('fails a host that hashes the definition as written', async () => {
+    const ids = await failed(
+      flawedRules((inner) => ({
+        publish: async (input) => {
+          const outcome = await inner.publish(input);
+          if (outcome.status !== 'published') return outcome;
+          const { createHash } = await import('node:crypto');
+          return { ...outcome, contentDigest: 'sha256:' + createHash('sha256').update(JSON.stringify(input.definition)).digest('hex') };
+        },
+      })),
+    );
+    expect(ids).toContain('rule-publication.publish-resolve');
+  });
+
+  it('fails a host that resolves a missing revision to the latest', async () => {
+    const ids = await failed(
+      flawedRules((inner) => ({
+        resolve: async (input) => {
+          const found = await inner.resolve(input);
+          if (found) return found;
+          const revisions = await inner.revisions(input);
+          const last = revisions.at(-1);
+          return last && inner.resolve({ ...input, revision: last.revision });
+        },
+      })),
+    );
+    expect(ids).toContain('rule-publication.exact');
+  });
+
+  it('fails a host that reports a publication the previous revision should have stopped', async () => {
+    const ids = await failed(
+      flawedRules((inner) => ({
+        publish: async (input) => {
+          const outcome = await inner.publish(input);
+          const unchecked = ['already_published', 'revision_conflict', 'revision_not_newer'];
+          if (outcome.status === 'published' || !outcome.reasons.some((reason) => unchecked.includes(reason))) return outcome;
+          const { id, revision } = input.definition as { id: string; revision: number };
+          return { status: 'published', id, revision, contentDigest: canonicalDigest(input.definition) };
+        },
+      })),
+    );
+    expect(ids).toContain('rule-publication.immutable');
+  });
+
+  it('fails a host that lets anyone publish', async () => {
+    const ids = await failed(
+      flawedRules((inner) => ({
+        publish: async (input) => inner.publish({ ...input, actor: input.tenantId + '-publisher' }),
+      })),
+    );
+    expect(ids).toEqual(['rule-publication.checked']);
   });
 });

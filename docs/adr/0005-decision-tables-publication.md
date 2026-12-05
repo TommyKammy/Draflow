@@ -94,6 +94,9 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
   - 実行中の run・タスク・業務記録・監査期間が参照する revision を保持する（企画書 6.3）。
   - `resolveRule` が `latest` に解決しない（R1a からの責務）。
 - **キットの契約（kit 0.4.0）。** 新しい能力 `rulePublication` として、上のホストの責務と「新しい公開の digest が `computeContentDigest` と一致する」を case にする。
+  - **形（R2-07）。** `prepare`（公開者の用意）、`publish`（wrapper のない文書と任意の保存テスト。結果は `published` か、`forbidden` と `checkPublication` の理由による `refused`）、`resolve`（その revision だけ。Rule Evaluate ノードの resolver が返す形）、`revisions`（公開者と時刻）。定義はテナントごとに持つ。
+  - **ホストの手順。** 同じ `id` の最新の revision を `previous` にして `checkPublication` を実行し、`publishable` のときだけその digest で保存する。同じ `id` の公開は直列にする。
+  - **キットは依存を持たない。** digest は規約の写し（`canonicalDigest`）で確かめ、キットの試験で `computeContentDigest` と一致することを確かめる。
 
 ### 6. 管理画面（PO 決定）
 

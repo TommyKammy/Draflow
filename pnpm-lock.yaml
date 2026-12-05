@@ -117,6 +117,9 @@ importers:
       '@draflow/human-task':
         specifier: workspace:*
         version: link:../human-task
+      '@draflow/rules':
+        specifier: workspace:*
+        version: link:../rules
       '@types/node':
         specifier: '22'
         version: 22.13.17

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ApprovalCreateRequest } from './approval.js';
 import type { Change, ConformanceHost, PolicyRef, Scene } from './contract.js';
 
@@ -12,7 +13,7 @@ export const REFERENCE_OPERATIONS = { dueChange: 'task.dueChange', changeSet: 'a
 export const MAX_CHANGE_SET_SIZE = 20;
 
 /** The contracts the kit checks. */
-export const CONFORMANCE_CONTRACTS = ['approval-record', 'business-update', 'workflow-delivery', 'host-command'] as const;
+export const CONFORMANCE_CONTRACTS = ['approval-record', 'business-update', 'workflow-delivery', 'host-command', 'rule-publication'] as const;
 export type ConformanceContract = (typeof CONFORMANCE_CONTRACTS)[number];
 
 /** One check the kit runs against a host. It throws when the host breaks the contract. */
@@ -23,12 +24,13 @@ export interface ConformanceCase {
   /**
    * The acceptance conditions it covers: H-A IDs from proposal 7.9, X and I IDs from 14.2,
    * `8.3` for the Phase 8.3 receipt contract it keeps from regressing, D-I IDs for the
-   * I1a plan decisions it checks, and B and D-B IDs from the I1b plan.
+   * I1a plan decisions it checks, B and D-B IDs from the I1b plan, and R IDs from 14.2 and
+   * D-R2 IDs from the R2 plan.
    */
   covers: readonly string[];
   title: string;
   /** Host capabilities it needs. Without them the case is skipped, not failed. */
-  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands' | 'changeSets')[];
+  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands' | 'changeSets' | 'rulePublication')[];
   run(host: ConformanceHost): Promise<void>;
 }
 
@@ -51,6 +53,7 @@ export function unsupported(host: ConformanceHost, check: ConformanceCase): stri
   if (check.needs?.includes('workflowDelivery') && !host.workflowDelivery) return 'the host has no workflow delivery queue';
   if (check.needs?.includes('commands') && !host.commands) return 'the host runs no business commands for Draflow';
   if (check.needs?.includes('changeSets') && !host.changeSets) return 'the host holds no change sets for approval';
+  if (check.needs?.includes('rulePublication') && !host.rulePublication) return 'the host publishes no rule definitions';
   return undefined;
 }
 
@@ -169,3 +172,21 @@ export async function approvedChangeSet(host: ConformanceHost, count = 3) {
 }
 
 export { signal };
+
+/**
+ * The content digest of a definition by the rule of ADR 0005 section 3:
+ * `"sha256:" + hex(SHA-256(UTF-8(canonical JSON)))`, keys sorted by UTF-16 code units and
+ * values written as `JSON.stringify` writes them. The kit's own copy, so that it depends on
+ * no package, for the plain definitions the kit publishes; the kit's tests check that it
+ * agrees with `computeContentDigest` of `@draflow/rules/manage`.
+ */
+export function canonicalDigest(definition: unknown): string {
+  return 'sha256:' + createHash('sha256').update(canonical(definition), 'utf8').digest('hex');
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  const object = value as Record<string, unknown>;
+  return '{' + Object.keys(object).sort().map((key) => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
+}

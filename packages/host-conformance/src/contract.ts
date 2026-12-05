@@ -95,6 +95,11 @@ export interface ConformanceHost {
    * (I1b plan D-B1, option A). Cases that need it are skipped without it.
    */
   readonly changeSets?: ChangeSets;
+  /**
+   * Present on a host that stores and publishes rule definitions (ADR 0005 section 5,
+   * R2-07). Cases that need it are skipped without it.
+   */
+  readonly rulePublication?: RulePublication;
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -209,6 +214,74 @@ export interface ChangeSets {
   /** The resources change sets act on, as the host holds them now, in `prepare`'s order. */
   records(tenantId: string): Promise<ResourceState[]>;
 }
+
+/**
+ * A tenant's published rule definitions (ADR 0005 section 5): `draflow.rule` and
+ * `draflow.decisionTable` documents, each revision stored once and never changed. The host
+ * decides who may publish, and records who did and when. Before it stores a revision, it
+ * runs `checkPublication` from `@draflow/rules/manage` with the latest revision it holds of
+ * the same ID as `previous`, refuses the candidate unless the check finds it publishable,
+ * and stores it with the digest that check computed. Publishing one ID is serialized: of two
+ * candidates for the same revision, one is stored. The host keeps every revision a run, task,
+ * business record or audit period may still refer to; the kit checks that publishing and the
+ * host's sweep never remove one. Revisions published before the digest rule keep their
+ * stored digests (D-R2-4); the kit publishes only new ones.
+ */
+export interface RulePublication {
+  /** Gives the scene's tenant a user who may publish definitions. The scene's other users may not. */
+  prepare(scene: Scene): Promise<{ publisher: string }>;
+  /**
+   * Publishes a definition document, with the definition's saved tests if given, as the
+   * host's publish action would. The definition has no wrapper: the host computes the
+   * digest and adds no dependencies.
+   */
+  publish(input: {
+    tenantId: string;
+    actor: string;
+    definition: { [key: string]: unknown };
+    tests?: { [key: string]: unknown };
+  }): Promise<PublishOutcome>;
+  /**
+   * Exactly that revision, as the host's rule resolver hands it to the Rule Evaluate node,
+   * or undefined when the tenant has no such revision. Never another revision, never the
+   * latest. Each call returns a copy.
+   */
+  resolve(input: { tenantId: string; id: string; revision: number }): Promise<PublishedDefinition | undefined>;
+  /** The publication record of every revision of a definition, by revision. */
+  revisions(input: { tenantId: string; id: string }): Promise<PublishedRevision[]>;
+}
+
+/** A published revision as Draflow resolves it: the shape of a resolved rule or decision table. */
+export interface PublishedDefinition {
+  definition: { [key: string]: unknown };
+  contentDigest: string;
+  dependencies: readonly { id: string; revision: number; contentDigest: string }[];
+}
+
+export interface PublishedRevision {
+  revision: number;
+  contentDigest: string;
+  publishedBy: string;
+  publishedAt: number;
+}
+
+/**
+ * `forbidden`: the actor may not publish in the tenant. The others are the reasons of
+ * `checkPublication`, as it returned them.
+ */
+export type PublishRefusal =
+  | 'forbidden'
+  | 'invalid_definition'
+  | 'id_mismatch'
+  | 'already_published'
+  | 'revision_conflict'
+  | 'revision_not_newer'
+  | 'invalid_tests'
+  | 'tests_failed';
+
+export type PublishOutcome =
+  | { status: 'published'; id: string; revision: number; contentDigest: string }
+  | { status: 'refused'; reasons: PublishRefusal[] };
 
 /** One change of a change set: the subject a resource should have. */
 export interface Change {

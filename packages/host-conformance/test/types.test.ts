@@ -1,9 +1,10 @@
-// The kit repeats the contract types of `@draflow/human-task` and `@draflow/host-command` so
-// that it has no runtime dependency (I1a-05). These checks keep the copies interchangeable
+// The kit repeats the contract types of `@draflow/human-task`, `@draflow/host-command` and,
+// for rule publication, `@draflow/rules/manage` so that it has no runtime dependency (I1a-05). These checks keep the copies interchangeable
 // with the originals both ways: a change on either side fails `pnpm typecheck`.
 import { describe, expect, it } from 'vitest';
 import type * as human from '@draflow/human-task';
 import type * as command from '@draflow/host-command';
+import type * as manage from '@draflow/rules/manage';
 import type * as kit from '../src/index.js';
 
 /** `true` when each type is assignable to the other. */
@@ -29,8 +30,15 @@ const commands: [
   Interchangeable<kit.PortOutcome['status'], command.HostCommandOutcome['status']>,
 ] = [true, true, true];
 
+// A refusal is `forbidden` or a reason of `checkPublication`, and the test host takes
+// `checkPublication` as it is.
+const publication: [
+  Interchangeable<Exclude<kit.PublishRefusal, 'forbidden'>, manage.PublicationReason>,
+  Assignable<{ checkPublication: typeof manage.checkPublication }, kit.PublicationChecker>,
+] = [true, true];
+
 describe('the kit contract types', () => {
-  it('stay interchangeable with @draflow/human-task and @draflow/host-command', () => {
-    expect([...approvals, ...commands].every(Boolean)).toBe(true);
+  it('stay interchangeable with @draflow/human-task, @draflow/host-command and @draflow/rules/manage', () => {
+    expect([...approvals, ...commands, ...publication].every(Boolean)).toBe(true);
   });
 });

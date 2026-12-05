@@ -30,7 +30,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
@@ -432,8 +432,11 @@ console.log('rules: @draflow/rules/manage computes digests and diffs, runs saved
   if (kitInstalled.join() !== 'host-conformance' || kitOthers.length > 0) {
     problems.push(`@draflow/host-conformance installed more than itself: ${[...kitOthers, ...kitInstalled.map((name) => '@draflow/' + name)].join(', ')}`);
   }
+  // The rule publication cases need checkPublication, which the kit does not ship: take it
+  // from the rules host, as installed from its tarball.
+  writeFileSync(join(rulesHost, 'manage.mjs'), "export { checkPublication } from '@draflow/rules/manage';\n");
   writeFileSync(join(kitHost, 'kit.mjs'), `// @ts-check
-import { conformanceCases, createTestHost, runConformance } from '@draflow/host-conformance';
+import { conformanceCases, createTestHost, rulePublicationCases, runConformance } from '@draflow/host-conformance';
 
 /** A host's adapters as Draflow takes them, typed by the kit alone. @type {(host: import('@draflow/host-conformance').ConformanceHost, tenantId: string) => { approvals: import('@draflow/host-conformance').ApprovalPort, commands: import('@draflow/host-conformance').CommandPort | undefined }} */
 const adapters = (host, tenantId) => ({ approvals: host.approvals(tenantId), commands: host.commands?.port(tenantId) });
@@ -441,11 +444,19 @@ const probe = createTestHost();
 const scene = await probe.setup();
 if (typeof adapters(probe, scene.tenantId).approvals.create !== 'function') throw new Error('The test host has no approval port');
 await probe.close?.();
-const results = await runConformance(() => createTestHost(), conformanceCases);
+// Alone, the test host has no rule publication, and those cases are skipped.
+const alone = await runConformance(() => createTestHost(), conformanceCases);
+const skipped = alone.filter((result) => result.status === 'skipped').map((result) => result.id).sort();
+if (alone.some((result) => result.status === 'failed') || skipped.join() !== rulePublicationCases.map((check) => check.id).sort().join())
+  throw new Error('Alone, the kit should skip only the rule publication cases: ' + JSON.stringify(alone.filter((result) => result.status !== 'passed').map((result) => [result.id, result.status])));
+const manage = ${JSON.stringify(pathToFileURL(join(rulesHost, 'manage.mjs')).href)};
+/** @type {{ checkPublication: NonNullable<import('@draflow/host-conformance').TestHostOptions['checkPublication']> }} */
+const { checkPublication } = await import(manage);
+const results = await runConformance(() => createTestHost({ checkPublication }), conformanceCases);
 const failed = results.filter((result) => result.status !== 'passed');
 if (results.length !== conformanceCases.length || failed.length > 0)
   throw new Error('Cases that did not pass: ' + failed.map((result) => result.id + ' ' + result.status).join(', '));
-console.log('kit: @draflow/host-conformance runs alone in Node; ' + results.length + ' cases pass against its test host');
+console.log('kit: @draflow/host-conformance runs alone in Node; ' + results.length + ' cases pass against its test host, ' + rulePublicationCases.length + ' of them with checkPublication from the @draflow/rules tarball');
 `);
   writeFileSync(join(kitHost, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
