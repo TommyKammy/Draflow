@@ -174,6 +174,17 @@ test('paged reads and nested calls dispatch to the previewed pinned revisions an
   await until(() => {
     const wrapperRun = h.relations(denied)[0]?.child;
     return wrapperRun && h.relations(wrapperRun).some((r) => r.parent === wrapperRun && r.childState === 'review');
+  }).catch((error) => {
+    // This wait timed out once in CI (5 s against a usual 0.3-0.5 s). Say where the run stopped.
+    const wrapperRun = h.relations(denied)[0]?.child;
+    error.message += ': ' + JSON.stringify({
+      parent: h.receipt(denied).state,
+      wrapper: wrapperRun && h.receipt(wrapperRun).state,
+      leaves: wrapperRun && h.relations(wrapperRun).map((r) => r.childState),
+      requests,
+      resolutions,
+    });
+    throw error;
   });
   assert.equal(h.receipt(denied).state, 'waiting');
   assert.deepEqual(requests, [expectedRequest(effects[0])]);

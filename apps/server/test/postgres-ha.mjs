@@ -117,6 +117,9 @@ try {
   );
   await wait(() => sql(primary, "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'") === '1');
   sql(primary, "ALTER SYSTEM SET synchronous_standby_names='*'");
+  // pg_rewind reads the old primary's WAL back to the last checkpoint both servers share.
+  // Keep it, or its own checkpoints recycle that segment before the rewind.
+  sql(primary, "ALTER SYSTEM SET wal_keep_size='256MB'");
   sql(primary, 'SELECT pg_reload_conf()');
   await wait(() => sql(primary, "SELECT count(*) FROM pg_stat_replication WHERE sync_state='sync'") === '1');
   const a = endpoint(primary),
@@ -177,19 +180,32 @@ try {
   assert.ok(recoveryMs < 300000);
 
   // Rejoin the fenced old primary as read-only, following the promoted timeline.
+  // SIGKILL can leave WAL on the old primary that never reached the standby (synchronous
+  // replication waits only for commits, not for hint-bit or checkpoint records). Timeline 2
+  // then forks before the old primary's end of WAL and it can never stream from the new
+  // primary, so rewind it to the fork point first. pg_rewind needs data checksums, which
+  // initdb enables by default since PostgreSQL 18, and it finishes crash recovery itself.
+  // The killed postmaster's lock file names PID 1, which is alive in this container.
   docker(
     'run',
     '--rm',
+    '--network',
+    name,
+    '--user',
+    'postgres',
     '-v',
     volume + ':/var/lib/postgresql',
     '-e',
     'PGDATA=' + pgdata,
     '-e',
-    'PW=' + password,
+    'PGPASSWORD=' + password,
     image,
     'sh',
     '-ec',
-    `touch "$PGDATA/standby.signal"; echo "primary_conninfo = 'host=standby user=postgres password=$PW'" >> "$PGDATA/postgresql.auto.conf"; chown postgres:postgres "$PGDATA/standby.signal"`,
+    `rm -f "$PGDATA/postmaster.pid"
+    pg_rewind --target-pgdata="$PGDATA" --source-server="host=standby user=postgres dbname=postgres"
+    touch "$PGDATA/standby.signal"
+    echo "primary_conninfo = 'host=standby user=postgres password=$PGPASSWORD'" >> "$PGDATA/postgresql.auto.conf"`,
   );
   docker('start', primary);
   await wait(() => sql(primary, 'SELECT pg_is_in_recovery()') === 't');
@@ -228,6 +244,13 @@ try {
       restored: receipts.length,
     }),
   );
+} catch (error) {
+  // The containers are removed below; keep their logs so a CI failure can be diagnosed.
+  for (const n of [primary, standby]) {
+    const logs = spawnSync('docker', ['logs', '--tail', '60', n], { encoding: 'utf8' });
+    console.error('==== ' + n + '\n' + logs.stdout + logs.stderr);
+  }
+  throw error;
 } finally {
   rmSync(scratch, { recursive: true, force: true });
   for (const n of [primary, standby]) spawnSync('docker', ['rm', '-fv', n], { stdio: 'ignore' });
