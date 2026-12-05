@@ -1,17 +1,15 @@
 // U-01 (docs/i1a-u01.md): the due-date change request and answer through Prood's own screens
 // and HTTP API, with Draflow's worker running the reference workflow behind them. Prood
 // provides the app, its data and sign-in through `tests/contracts/prood-u01-app.ts` in the
-// checkout at PROOD_CHECKOUT (section 5); the tests touch nothing else of Prood. They are
+// checkout at PROOD_CHECKOUT (section 5; opened by `prood-app.mjs`); the tests touch nothing
+// else of Prood. They are
 // skipped, with the reason, until that checkout has the entry and I1a-01a's capabilities.
-import { test, expect, request as http } from '@playwright/test';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { testHostAdapter } from '../../server/test/fixtures/i1a/due-change.mjs';
-import { i1aRequestsAsCurrent, nodesRan, pump, setup, shift } from '../../server/test/fixtures/i1a/harness.mjs';
+import { test, expect } from '@playwright/test';
+import { nodesRan, pump, shift } from '../../server/test/fixtures/i1a/harness.mjs';
 import { until } from '../../server/test/fixture.mjs';
+import { finished, openProodApp, started } from './prood-app.mjs';
 
-const ENTRY = 'tests/contracts/prood-u01-app.ts';
+const open = () => openProodApp('Prood U-01');
 const REGION = 'Due date change request';
 const SHOWN = {
   pending: 'Awaiting approval',
@@ -20,80 +18,6 @@ const SHOWN = {
   reflected: 'Due date updated and reflected to the calendar',
 };
 
-/** Prood's U-01 app with Draflow's worker on its adapters, or why it cannot run yet. */
-async function open() {
-  const checkout = process.env.PROOD_CHECKOUT;
-  if (!checkout) return { skip: 'requires a built Prood checkout (PROOD_CHECKOUT)' };
-  const file = resolve(checkout, ENTRY);
-  if (!existsSync(file)) return { skip: 'the Prood checkout has no U-01 test entry (docs/i1a-u01.md section 5)' };
-  const { openProodU01App } = await import(pathToFileURL(file).href);
-  const app = await openProodU01App({ driver: process.env.PROOD_TEST_DB === 'postgres' ? 'postgres' : 'sqlite' });
-  const missing = ['workflowDelivery', 'commands'].filter((capability) => !app.host[capability]);
-  if (missing.length > 0) {
-    await app.close();
-    return { skip: `Prood's host has no ${missing.join(' or ')} yet (I1a-01a)` };
-  }
-  const cleanups = [];
-  // The I1a harness, on the app's host and the scene it already set up.
-  const context = await setup(
-    { after: (fn) => cleanups.push(fn) },
-    {
-      driver: {
-        name: 'Prood U-01',
-        create: async () => ({ ...app.host, setup: async () => app.scene, close: undefined }),
-        // Prood still delivers I1a's request until I1b-04; I1b-03-P removes the shim.
-        adapter: (kit, tenantId) => i1aRequestsAsCurrent(testHostAdapter(kit, tenantId)),
-        policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
-        // The harness activates the change-set workflow too; U-01 never starts it.
-        changeSetPolicies: (scene) => ({ adminPolicy: scene.policy, leadPolicy: scene.policy, approvalStepId: scene.approvalStepId }),
-      },
-    },
-  );
-  const query = '?workspaceId=' + encodeURIComponent(app.scene.tenantId);
-  const opened = [];
-  const session = async (userId) => {
-    const { cookies, headers = {} } = await app.session(userId);
-    return { cookies: cookies.map((cookie) => ({ ...cookie, url: app.baseUrl })), headers };
-  };
-  return {
-    app,
-    ...context,
-    query,
-    /** A browser page signed in as a scene user, in the en locale. */
-    async page(browser, userId) {
-      const { cookies, headers } = await session(userId);
-      const signedIn = await browser.newContext({ locale: 'en-US', baseURL: app.baseUrl, extraHTTPHeaders: headers });
-      await signedIn.addCookies(cookies);
-      opened.push(signedIn);
-      return signedIn.newPage();
-    },
-    /** An HTTP client signed in as a scene user. */
-    async api(userId) {
-      const { cookies, headers } = await session(userId);
-      const cookie = cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
-      const client = await http.newContext({ baseURL: app.baseUrl, extraHTTPHeaders: { ...headers, cookie } });
-      opened.push(client);
-      return client;
-    },
-    async close() {
-      // Browser contexts close; HTTP clients are disposed.
-      for (const each of opened) await (each.dispose ? each.dispose() : each.close());
-      for (const fn of cleanups.reverse()) await fn();
-      await app.close();
-    },
-  };
-}
-
-/** Takes the requested operation's delivery and waits until its run holds the approval request. */
-async function started(context) {
-  const [delivery, ...rest] = await pump(context.worker);
-  expect(rest).toEqual([]);
-  expect(delivery.status).toBe('started');
-  await until(() => context.worker.host.approvalBinding(delivery.runId)?.requestId != null);
-  return delivery.runId;
-}
-
-const finished = (context, runId) => until(() => context.worker.host.receipt(runId).state === 'finished');
 const requests = (context) => `/api/v1/tasks/${encodeURIComponent(context.app.taskRef)}/due-change-requests${context.query}`;
 
 test('a request made and approved on screen shows each D-I5 state on the task until the calendar is reflected', async ({ browser }) => {

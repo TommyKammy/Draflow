@@ -1,8 +1,7 @@
 // I1b-01: no business of a host is built into Draflow (proposal 13.1, I1b; I1b plan B-04).
 // The due-date change of I1a lives in Prood, in the conformance kit's test host and in test
-// fixtures. The published packages and the server's own code name none of it. The one
-// exception is the default workflow `prood-worker.mjs` starts for a request without an
-// operation type, which I1b-03-P removes. Comments may use the flow as an example.
+// fixtures. The published packages and the server's own code name none of it. Comments may
+// use the flow as an example.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -15,9 +14,6 @@ const directories = [...published.map((name) => join(root, 'packages', name, 'sr
 
 /** Words of the due-date change flow. `calendar` is left out: cron schedules use it too. */
 const VOCABULARY = /dueChange|due-change|dueOn|DueOn|delayDays|longDelay|long-delay/;
-const EXCEPTIONS = new Map([
-  ['apps/server/src/prood-worker.mjs', ["workflowId: process.env.DRAFLOW_WORKFLOW_ID ?? 'due-change',"]],
-]);
 
 function sources(directory) {
   return readdirSync(directory).flatMap((entry) => {
@@ -41,6 +37,6 @@ test('the published packages and the server name no business of a host (I1b plan
   for (const file of files) {
     const path = relative(root, file).split('\\').join('/');
     const found = codeLines(readFileSync(file, 'utf8')).filter((line) => VOCABULARY.test(line));
-    assert.deepEqual(found, EXCEPTIONS.get(path) ?? [], path);
+    assert.deepEqual(found, [], path);
   }
 });

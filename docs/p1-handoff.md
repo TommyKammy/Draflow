@@ -211,7 +211,7 @@ describe('Draflow host conformance', () => {
 
 ## 5. キットの取り込み方
 
-> **0.3.0 から（I1b-02）：** 配送する申請の形が `operationType`・`subject`・`facts` に変わり（[I1b 計画](i1b-plan.md)の D-B3）、エージェントの変更セットの case（capability `changeSets`）が加わった。
+> **0.3.0 から（I1b-02）：** 配送する申請の形が `operationType`・`subject`・`facts` に変わり（[I1b 計画](i1b-plan.md)の D-B3）、エージェントの変更セットの case（capability `changeSets`）が加わった。Prood は I1b-04（`5b9908a`）で 0.3.0 をローカルパッチ0件で取り込んだ。
 >
 > **0.2.0 から（I1a-05）：** キットは実行時の依存を持たず、承認の型も自分で export する。取り込みは、`pnpm package:check --out` が作る tarball を、ローカルパッチ0件の `.tgz` + `pnpm.overrides` で行う。手順は [I1a 計画の第6節](i1a-plan.md#キットの受け渡し)のとおり。以下は 0.1.0（P1〜I1a）の時点の記述である。
 

@@ -537,18 +537,19 @@ When Prood's application exports `createDraflowHostAdapter(deps, workspaceId)` (
 section 6, row 8), the same process also runs host workflows with `WorkflowWorker` on Prood's
 adapters, in the same ledger and lane as the business runs. `DRAFLOW_WORKFLOW_ROUTES` names
 the published, active workflow each operation type starts, as JSON:
-`{"<operationType>": {"workflowId": "…", "triggerNodeId": "…"}}`. `DRAFLOW_WORKFLOW_ID`
-(default `due-change`) and `DRAFLOW_TRIGGER_NODE_ID` (default `request`) name the one a
-request without an operation type starts. They stay while Prood still sends I1a's payload,
-and I1b-03-P removes them. When the adapter also has `resolveRule`, the worker
+`{"<operationType>": {"workflowId": "…", "triggerNodeId": "…"}}`. Without it the process
+runs business runs only and says so. When the adapter also has `resolveRule`, the worker
 registers the Rule Evaluate node with it, loading `@draflow/rule-node` from the workspace
 (the one server file allowed to). Without that export the worker runs business runs only.
-A workflow's Rule Evaluate node must pin the `contentDigest` Prood's `resolveRule` returns;
-the reference workflow's route rule is in the I1a plan, section 6.
+A workflow's Rule Evaluate node must pin the `contentDigest` Prood's `resolveRule` returns:
+`due-change.long-delay-route` and `agent-change.route`, each at revision 1 (I1a plan section
+6, I1b plan section 6).
 
 `node --test apps/server/test/prood-worker.test.mjs`, with `PROOD_CHECKOUT` set, runs this
-process on Prood's adapters: a due-date change requested and approved through Prood's U-01
-use cases is routed, applied, notified and recorded as reflected to a mock calendar, and the
+process on Prood's adapters with both reference workflows routed: a due-date change
+requested and approved through Prood's U-01 use cases is routed, applied, notified and
+recorded as reflected to a mock calendar; an agent's change set requested through Prood's
+MCP use case is routed by Prood's rule, approved, applied to every task and notified; and the
 process then stops on SIGTERM. Prood is on SQLite, or on PostgreSQL at `DATABASE_URL` with
 `PROOD_TEST_DB=postgres`; `DRAFLOW_TEST_POSTGRES` puts the ledger in PostgreSQL. It is
 skipped while Prood exports no `createDraflowHostAdapter`.
@@ -612,10 +613,10 @@ runs workflow runs and Phase 8 business runs on one ledger and one lane.
 
 - `operation.requested` starts a workflow with the payload as its one item, keyed by the
   event ID, so a redelivery finds the same run (`run:<runId>`). `routes` picks the workflow
-  by the payload's `operationType` (I1b plan D-B2). `start` is for a payload without one,
-  and is kept only while a host moves to that payload. A type with no route is confirmed as
-  `ignored:<reason>`. The worker requires only `operationId`: business values such as a
-  delay are the workflow's and the host's to check.
+  by the payload's `operationType` (I1b plan D-B2); a worker needs at least one route. A
+  type with no route is confirmed as `ignored:<reason>`. The worker requires only
+  `operationId` and `operationType`: business values such as a delay are the workflow's and
+  the host's to check.
 - `approval.decision.committed` goes to `acceptApprovalDecision` (`decision:<outcome>`).
 - A payload that cannot start or resume anything is confirmed as `invalid:<reason>`. An
   unknown event type is confirmed as `ignored:<reason>`. Neither comes again.
