@@ -41,7 +41,7 @@ R1a・R1b の時点で、次のことが決まっていなかった。
 - **評価の順序。** FIRST は `rows` を配列の順に評価し、最初に当たった行で止める。後ろの行は trace で `skipped` になる。UNIQUE は競合を見つけるため全行を評価する。行の中の `all`・`any` の短絡は R1a と同じである。
 - **行の中の `invalid`。** どちらの hitPolicy でも、行の評価で `invalid` が出たらそこで止め、表全体を `invalid` にする。後ろの行は `skipped` になる。
 - **trace。** 行ごとに `{ row, result, conditions }` を持つ。`conditions` は R1a の `TraceEntry` で、path は表の中の JSON Pointer（`/rows/0/when/all/1` など）。
-- **上限。** 行数に `maxRows`（既定 256）を足す。`maxConditions` は表全体で数える。
+- **上限。** 行数に `maxRows`（既定 256）を足す。`RuleLimits` には入れず、`state` の `stateLimits` と同じく `tableLimits` で指定する。`maxConditions` は表全体で数える。
 
 ### 3. digest の算出規約
 

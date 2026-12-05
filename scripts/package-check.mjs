@@ -236,6 +236,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
   writeFileSync(join(rulesHost, 'rules.mjs'), `// @ts-check
 import { evaluateRule, RULES_BUILD, validateRuleDefinition } from '@draflow/rules';
 import { planTransition, validateStateDefinition } from '@draflow/rules/state';
+import { validateDecisionTable } from '@draflow/rules/table';
 
 /** The due-date change rule from the extension proposal (6.3). @type {import('@draflow/rules').ResolvedRuleDefinition} */
 const resolved = {
@@ -287,6 +288,29 @@ if (applied.status !== 'planned' || applied.to !== 'Applied' || applied.expected
 const stale = planTransition(machine, { state: 'Approved', recordVersion: 4, facts: { dueOnUnchanged: false } }, { type: 'apply' });
 if (stale.status !== 'notAllowed' || stale.reason !== 'guardNotMatched') throw new Error('Expected the guard to stop the transition');
 console.log('rules: @draflow/rules/state plans guarded transitions alone in Node (planned, notAllowed)');
+
+// The table subpath checks a decision table against the same schemas and limits.
+/** @type {import('@draflow/rules/table').ResolvedDecisionTable} */
+const table = {
+  definition: {
+    schema: 'draflow.decisionTable', schemaVersion: 1, id: 'due-change.approval-route', revision: 1, semanticsVersion: 'strict/1',
+    hitPolicy: 'first',
+    inputSchema: resolved.definition.inputSchema,
+    outputSchema: { id: 'due-change.approval-route', revision: 1, type: 'object', fields: { approvalRoute: { type: 'string', required: true, nullable: false } } },
+    rows: [
+      { id: 'long-delay', when: { all: [{ field: 'delayDays', op: 'gte', value: 14 }] }, then: { approvalRoute: 'workspaceAdmin' } },
+      { id: 'short-delay', when: { all: [{ field: 'delayDays', op: 'gte', value: 1 }] }, then: { approvalRoute: 'projectLead' } },
+    ],
+    default: { then: { approvalRoute: 'none' } },
+  },
+  contentDigest: 'sha256:package-check-table',
+  dependencies: [],
+};
+if (!validateDecisionTable(table).ok) throw new Error('The decision table did not validate');
+const duplicated = validateDecisionTable({ ...table, definition: { ...table.definition, rows: [table.definition.rows[0], { ...JSON.parse(JSON.stringify(table.definition.rows[1])), id: 'long-delay' }] } });
+if (duplicated.ok || duplicated.issues[0]?.reason !== 'duplicate_id') throw new Error('Expected a duplicate row ID');
+if (evaluateRule(/** @type {any} */ (table), { delayDays: 14 }).status !== 'invalid') throw new Error('Expected evaluateRule to refuse a decision table');
+console.log('rules: @draflow/rules/table checks decision tables alone in Node');
 `);
   // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
   writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');

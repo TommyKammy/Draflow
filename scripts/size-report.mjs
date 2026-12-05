@@ -80,6 +80,17 @@ const stateBundle = await build({
   target: 'es2022',
   platform: 'browser',
 });
+// Decision tables with their checks, as a host that validates or evaluates tables would ship
+// them. Budget: the R2-01 measurement (4.51 KB) plus 20%; see docs/rules-r2-plan.md.
+const tableBundle = await build({
+  entryPoints: [join(root, 'packages/rules/dist/table/index.js')],
+  bundle: true,
+  write: false,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'browser',
+});
 // The Rule Evaluate node's own code, with @draflow/rules external. It takes only types from
 // @draflow/core, so no core module may be bundled. Budget: the R1b-02 measurement
 // (1.74 KB) plus 20%; see docs/rules-r1b-plan.md.
@@ -124,6 +135,7 @@ for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
   ['rules/state (bundled alone)', gzipSync(stateBundle.outputFiles[0].contents).length, 8.8],
+  ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 5.4],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],

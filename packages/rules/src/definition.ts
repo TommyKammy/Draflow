@@ -3,7 +3,7 @@ import type { DecisionIssue, Path } from './issues.js';
 import { maxNesting, type RuleLimits, resolveLimits } from './limits.js';
 import { checkPlainData, isPlainObject } from './plain.js';
 import { checkConstant, validateInputSchema, validateValueSchema } from './schema.js';
-import type { FieldSchema, JsonValue, Operator, ResolvedRuleDefinition, RuleDefinition } from './types.js';
+import type { FieldSchema, JsonValue, Operator, ResolvedRuleDefinition, RuleDefinition, ValueSchema } from './types.js';
 
 export const RULE_SCHEMA = 'draflow.rule';
 export const SEMANTICS_STRICT_1 = 'strict/1';
@@ -41,17 +41,26 @@ export function validateRuleDefinition(resolved: ResolvedRuleDefinition, options
 }
 
 /** A resolved definition that passed every check, with its digest read once. */
-export interface CheckedDefinition {
-  definition: RuleDefinition;
+export interface CheckedDefinition<T = RuleDefinition> {
+  definition: T;
   contentDigest: string;
 }
+
+/** Checks the document inside a resolved definition, adding what is wrong to `issues`. */
+export type DocumentCheck = (definition: unknown, limits: RuleLimits, issues: Collector) => void;
 
 /**
  * Checks a resolved definition against `limits`, adding what is wrong to `issues`.
  * Reads the wrapper's own data properties only, so no getter runs. Returns the
- * checked parts, or `undefined` when anything is wrong.
+ * checked parts, or `undefined` when anything is wrong. `validate` checks the document
+ * itself; other document kinds (decision tables) share the wrapper's checks through it.
  */
-export function checkResolved(resolved: unknown, limits: RuleLimits, issues: Collector): CheckedDefinition | undefined {
+export function checkResolved<T = RuleDefinition>(
+  resolved: unknown,
+  limits: RuleLimits,
+  issues: Collector,
+  validate: DocumentCheck = validateDocument,
+): CheckedDefinition<T> | undefined {
   const before = issues.count;
   if (!isPlainObject(resolved)) {
     issues.definition('not_plain_data');
@@ -67,8 +76,8 @@ export function checkResolved(resolved: unknown, limits: RuleLimits, issues: Col
   if (!checkPlainData(definition, [], plain, (code, reason, path) => issues.add(code, reason, path), 'invalid_definition')) {
     return undefined;
   }
-  validateDocument(definition, limits, issues);
-  return issues.count === before ? { definition: definition as RuleDefinition, contentDigest: contentDigest as string } : undefined;
+  validate(definition, limits, issues);
+  return issues.count === before ? { definition: definition as T, contentDigest: contentDigest as string } : undefined;
 }
 
 /** An own data property's value; `undefined` for an accessor or an absent key. */
@@ -82,17 +91,44 @@ function validateDocument(definition: unknown, limits: RuleLimits, issues: Colle
     issues.definition('not_a_rule', isPlainObject(definition) ? ['schema'] : []);
     return;
   }
-  // An unknown format or semantics may mean anything; report it alone rather than guess.
+  if (!checkVersions(definition, issues)) return;
+  checkKeys(definition, TOP_LEVEL, REQUIRED, [], issues);
+  checkHeader(definition, issues);
+
+  const fields = Object.hasOwn(definition, 'inputSchema')
+    ? validateInputSchema(definition['inputSchema'], ['inputSchema'], limits, issues)
+    : undefined;
+
+  const hasOutput = Object.hasOwn(definition, 'outputSchema');
+  const hasThen = Object.hasOwn(definition, 'then');
+  if (hasThen && !hasOutput) issues.definition('then_without_output_schema', ['then']);
+  if (hasOutput && !hasThen) issues.definition('output_schema_without_then', ['outputSchema']);
+  const schema = hasOutput ? validateValueSchema(definition['outputSchema'], ['outputSchema'], 'root', 1, limits, issues) : undefined;
+  if (hasThen) checkOutput(definition['then'], schema, ['then'], limits, issues);
+
+  if (Object.hasOwn(definition, 'when')) {
+    new ConditionChecker(fields, limits, issues).check(definition['when'], ['when'], 1);
+  }
+}
+
+/**
+ * Checks `schemaVersion` 1 and `strict/1` semantics. An unknown format or semantics may
+ * mean anything, so it is reported alone rather than guessed at; returns whether to go on.
+ */
+export function checkVersions(definition: Record<string, unknown>, issues: Collector): boolean {
   if (definition['schemaVersion'] !== 1) {
     issues.add('unsupported_version', 'unsupported_schema_version', ['schemaVersion']);
-    return;
+    return false;
   }
   if (definition['semanticsVersion'] !== SEMANTICS_STRICT_1) {
     issues.add('unsupported_version', 'unsupported_semantics', ['semanticsVersion']);
-    return;
+    return false;
   }
-  checkKeys(definition, TOP_LEVEL, REQUIRED, [], issues);
+  return true;
+}
 
+/** Checks the document ID, revision and the host's descriptive properties. */
+export function checkHeader(definition: Record<string, unknown>, issues: Collector): void {
   const id = definition['id'];
   if (Object.hasOwn(definition, 'id')) {
     if (typeof id !== 'string') issues.definition('invalid_type', ['id']);
@@ -103,31 +139,21 @@ function validateDocument(definition: unknown, limits: RuleLimits, issues: Colle
     if (Object.hasOwn(definition, key) && typeof definition[key] !== 'string') issues.definition('invalid_type', [key]);
   }
   if (Object.hasOwn(definition, 'metadata') && !isPlainObject(definition['metadata'])) issues.definition('invalid_type', ['metadata']);
-
-  const fields = Object.hasOwn(definition, 'inputSchema')
-    ? validateInputSchema(definition['inputSchema'], ['inputSchema'], limits, issues)
-    : undefined;
-
-  const hasOutput = Object.hasOwn(definition, 'outputSchema');
-  const hasThen = Object.hasOwn(definition, 'then');
-  if (hasThen && !hasOutput) issues.definition('then_without_output_schema', ['then']);
-  if (hasOutput && !hasThen) issues.definition('output_schema_without_then', ['outputSchema']);
-  if (hasOutput) {
-    const schema = validateValueSchema(definition['outputSchema'], ['outputSchema'], 'root', 1, limits, issues);
-    if (schema && hasThen) checkConstant(definition['then'] as JsonValue, schema, ['then'], issues);
-  }
-  if (hasThen) {
-    // The definition already passed the plain-data check, so this walk can only find the output too large.
-    const plain = { maxStringLength: limits.maxStringLength, maxNesting: maxNesting(limits), maxBytes: limits.maxOutputBytes };
-    checkPlainData(definition['then'], ['then'], plain, (code, reason, path) => issues.add(code, reason, path), 'invalid_definition');
-  }
-
-  if (Object.hasOwn(definition, 'when')) {
-    new ConditionChecker(fields, limits, issues).check(definition['when'], ['when'], 1);
-  }
 }
 
-class ConditionChecker {
+/**
+ * Checks a constant output: against its schema when the schema could be read, and
+ * against `maxOutputBytes`. The definition already passed the plain-data check, so
+ * the second walk can only find the output too large.
+ */
+export function checkOutput(value: unknown, schema: ValueSchema | undefined, path: Path, limits: RuleLimits, issues: Collector): void {
+  if (schema) checkConstant(value as JsonValue, schema, path, issues);
+  const plain = { maxStringLength: limits.maxStringLength, maxNesting: maxNesting(limits), maxBytes: limits.maxOutputBytes };
+  checkPlainData(value, path, plain, (code, reason, at) => issues.add(code, reason, at), 'invalid_definition');
+}
+
+/** Checks conditions against the input fields, counting them across every `check` call. */
+export class ConditionChecker {
   #count = 0;
   #stopped = false;
 
