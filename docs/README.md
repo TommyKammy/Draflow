@@ -16,6 +16,7 @@
 - [H1b plan](./h1b-plan.md) — multi-approver ALL/ANY: host-owned aggregation, conformance contract changes, issue split
 - [Prood P1 handoff](./p1-handoff.md) — what Prood implements for I1a, the conformance kit as its pass criteria, how to vendor it
 - [I1a plan](./i1a-plan.md) — the due-date change flow on Prood: P1 check, gaps, delivery and command decisions, issue split
+- [I1b plan](./i1b-plan.md) — reuse check with a second business: what I1a left due-change-specific, kit 0.3.0, routing, the `state` package decision
 
 ## Decisions
 
