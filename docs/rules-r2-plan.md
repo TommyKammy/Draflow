@@ -207,7 +207,7 @@ R2 の到達点は次のとおり。
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
 | R2-00 | 本書の決定の記録（完了） | `docs/adr/0005-decision-tables-publication.md`、`docs/adr/0001-rules-package.md` | D-R2-1〜D-R2-10 と PO の決定が記録される。ADR 0001 の subpath の一覧と依存の向きを更新する |
-| R2-01 | 決定表の型と検証、`table` subpath の骨組み | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
+| R2-01 | 決定表の型と検証、`table` subpath の骨組み（完了） | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
 | R2-02 | 決定表の評価 | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
 | R2-03 | digest の規約 | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
 | R2-04 | 差分 | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
@@ -240,5 +240,17 @@ R2 の到達点は次のとおり。
 
 ## 6. 計測
 
-- **サイズ：** R2-02 で `table`、R2-05 で `manage` を単独でバンドルして計測し、計測値 +20% を予算にする。rule-node の予算は R2-06 で見直す。root の 5.25 KB は変わらないことを確かめる。
+- **サイズ：** `table` と `manage` を単独でバンドルして計測し、計測値 +20% を予算にする。rule-node の予算は R2-06 で見直す。root の予算 6.3 KB は変えない。
+  - **R2-01：** `table`（型と検証だけ）は 4.51 KB（4,622 B）gzip で、予算を 5.4 KB にした。R2-02 で評価器を足したら計測し直す。
+  - **root：** main（`0fecf69`）で 5,437 B。R2-01 で検査の共通部分（版・見出し・出力・条件の検査と、`checkResolved` の文書の検査）を `table` から使えるように切り出し、5,499 B（+62 B）になった。予算 6.3 KB の範囲内である。
+
+## 7. 実施の記録
+
+### R2-01（決定表の型と検証）
+
+- **入口：** `@draflow/rules/table` が `validateDecisionTable`・`TABLE_SCHEMA`・`DEFAULT_TABLE_LIMITS` と型を公開する。評価器は R2-02 で足す。
+- **上限の置き場所：** `maxRows` は `RuleLimits` に足さず、`state` の `stateLimits` と同じ形で `tableLimits` に置いた。root の `DEFAULT_RULE_LIMITS` と `evaluateRule` の受け付けるオプションを変えないためである。条件・入力・出力の上限は `limits`（`RuleLimits`）をそのまま使う。
+- **共有：** wrapper の検査（digest・`dependencies`・plain data・定義の大きさ）は `checkResolved` を、文書の検査を引数に取る形にして共有した。条件の検査は1つの `ConditionChecker` で全行を数える。
+- **新しい reason：** `not_a_decision_table`・`unknown_hit_policy`・`no_rows`・`too_many_rows`。行の `id` の重複は `state` と同じ `duplicate_id`。
+- **確かめたこと：** vitest 584 件（`packages/rules/test/table.test.ts` 15 件を追加）、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball だけで `table` を import し、検証・重複 ID の拒否・`evaluateRule` の拒否を確かめる）。
 - **評価時間：** `pnpm bench:rules` に、256 行・各行1条件の決定表の FIRST（最後の行で一致）と UNIQUE を足す。R1a と同じく上限は設けず、結果を本書に記録する。

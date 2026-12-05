@@ -61,7 +61,12 @@ export type IssueReason =
   | 'duplicate_guard'
   | 'too_many_states'
   | 'too_many_transitions'
-  | 'too_many_guards';
+  | 'too_many_guards'
+  // Decision tables (@draflow/rules/table)
+  | 'not_a_decision_table'
+  | 'unknown_hit_policy'
+  | 'no_rows'
+  | 'too_many_rows';
 
 export interface DecisionIssue {
   code: IssueCode;

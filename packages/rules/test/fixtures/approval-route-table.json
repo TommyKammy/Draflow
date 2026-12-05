@@ -1,0 +1,32 @@
+{
+  "definition": {
+    "schema": "draflow.decisionTable",
+    "schemaVersion": 1,
+    "id": "due-change.approval-route",
+    "revision": 1,
+    "semanticsVersion": "strict/1",
+    "title": "Approval route for a due-date change",
+    "hitPolicy": "first",
+    "inputSchema": {
+      "id": "due-change.approval-facts",
+      "revision": 1,
+      "fields": {
+        "delayDays": { "type": "number", "integer": true, "required": true, "nullable": false },
+        "targetCount": { "type": "number", "integer": true, "required": false, "nullable": false }
+      }
+    },
+    "outputSchema": {
+      "id": "due-change.approval-route",
+      "revision": 1,
+      "type": "object",
+      "fields": { "approvalRoute": { "type": "string", "required": true, "nullable": false } }
+    },
+    "rows": [
+      { "id": "long-delay", "when": { "all": [{ "field": "delayDays", "op": "gte", "value": 14 }] }, "then": { "approvalRoute": "workspaceAdmin" } },
+      { "id": "short-delay", "when": { "all": [{ "field": "delayDays", "op": "gte", "value": 1 }] }, "then": { "approvalRoute": "projectLead" } }
+    ],
+    "default": { "then": { "approvalRoute": "none" } }
+  },
+  "contentDigest": "sha256:approval-route-table-1",
+  "dependencies": []
+}
