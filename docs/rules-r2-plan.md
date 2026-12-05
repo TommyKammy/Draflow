@@ -211,7 +211,7 @@ R2 の到達点は次のとおり。
 | R2-02 | 決定表の評価（完了） | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
 | R2-03 | digest の規約（完了） | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
 | R2-04 | 差分（完了） | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
-| R2-05 | 保存テストと公開前の検証 | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
+| R2-05 | 保存テストと公開前の検証（完了） | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
 | R2-06 | Rule Evaluate ノードの決定表対応 | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
 | R2-07 | キットの公開契約（kit 0.4.0） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
 | R2-08 | 縦断試験 | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
@@ -244,7 +244,8 @@ R2 の到達点は次のとおり。
   - **R2-01：** `table`（型と検証だけ）は 4.51 KB（4,622 B）gzip で、予算を 5.4 KB にした。
   - **R2-02：** 評価器を足して 6.03 KB（6,178 B）gzip になり、予算を 7.3 KB に改めた。root は 5,496 B。
   - **R2-03：** `manage`（digest の規約だけ）は 2.25 KB（2,301 B）gzip で、予算を 2.7 KB にした。root と `table` は変わらない。
-  - **R2-04：** 差分を足して `manage` は 3.59 KB（3,680 B）gzip になり、予算を 4.4 KB に改めた。R2-05 で保存テストと公開前の検証を足したら計測し直す。
+  - **R2-04：** 差分を足して `manage` は 3.59 KB（3,680 B）gzip になり、予算を 4.4 KB に改めた。
+  - **R2-05：** 保存テストと公開前の検証を足して `manage` は 9.56 KB（9,785 B）gzip になり、予算を 11.5 KB に改めた。保存テストを実行するため、規則と決定表の評価器を両方含む。公開の処理はホストのサーバーで行うものなので、ブラウザ向けの予算としては扱わない。
   - **root：** main（`0fecf69`）で 5,437 B。R2-01 で検査の共通部分（版・見出し・出力・条件の検査と、`checkResolved` の文書の検査）を `table` から使えるように切り出し、5,499 B（+62 B）になった。予算 6.3 KB の範囲内である。
 
 ## 7. 実施の記録
@@ -297,3 +298,11 @@ R2 の到達点は次のとおり。
 - **検証との関係：** 両方が plain data のオブジェクトであることだけを確かめる。検証に通らない候補とも比べられるようにするためで、検証は R2-05 の `checkPublication` が行う。行の `id` が欠けているか重複していれば、行は `/rows` 全体で比べる。
 - **扱いを決めていない文書：** `draflow.state` などの、規則と決定表以外のプロパティは、`other` として値全体で比べる。
 - **確かめたこと：** vitest 647 件（`packages/rules/test/diff.test.ts` の 18 件を追加）、`pnpm typecheck`、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から revision の変更と行の移動を差分にする）。
+
+### R2-05（保存テストと公開前の検証）
+
+- **入口：** `@draflow/rules/manage` に `runSavedTests`・`checkPublication`・`RULE_TESTS_SCHEMA`・`DEFAULT_TEST_LIMITS` を足した。
+- **保存テストの検査：** `draflow.ruleTests` の文書を path 付きで検査する。`target.id`、case の `id`（必須・一意）、`input`（オブジェクトであること。入力スキーマに合うかは case が `invalid` として試験しうるので、ここでは見ない）、期待値（`status` は必須、`output` と `hit` は `matched` のときだけ、`issueCode` は `invalid` のときだけ、`hit` はタグ付きの形）。新しい reason は `not_rule_tests`・`no_cases`・`too_many_cases`・`unknown_status`・`expectation_not_applicable`・`invalid_hit`・`unknown_issue_code`・`target_mismatch`。
+- **実行：** 定義と保存テストの両方が検証に通り、`target.id` が定義の `id` と同じときだけ実行する。各 case を `conditions` の trace で評価し、書かれた期待値だけを比べて、違ったもの（`status`・`output`・`hit`・`issueCode`）を返す。規則に `hit` を期待した case は必ず不合格になる。
+- **公開前の検証：** ADR 0005 の5のとおり。digest を先に算出し、その digest で wrapper を作って検証する。検証に通らない候補には保存テストを実行しない。`previous` があれば差分を返す。
+- **確かめたこと：** vitest 664 件（`packages/rules/test/publication.test.ts` の 17 件を追加）、`pnpm typecheck`、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から revision 2 が公開できること、行を逆順にした候補が保存テストで止まることを確かめる）。

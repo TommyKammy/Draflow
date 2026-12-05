@@ -3,6 +3,7 @@ import type { DecisionIssue } from '../issues.js';
 import { maxNesting, type RuleLimits, resolveLimits } from '../limits.js';
 import { checkPlainData, isPlainObject } from '../plain.js';
 import type { JsonValue } from '../types.js';
+import { equal, own } from './json.js';
 
 /**
  * What part of a definition a change is in (ADR 0005 section 7):
@@ -99,14 +100,6 @@ function diff(before: Doc, after: Doc): DefinitionChange[] {
   const others = new Set([...Object.keys(before), ...Object.keys(after)].filter((key) => !KNOWN.has(key)));
   for (const key of [...others].sort()) compare(changes, 'other', pointer(key), ...both(key));
   return changes;
-}
-
-/**
- * An own property's value, `undefined` when absent. Never an inherited one: a field named
- * `toString` is absent from an object that does not have it.
- */
-function own(value: JsonValue | undefined, key: string): JsonValue | undefined {
-  return isPlainObject(value) && Object.hasOwn(value, key) ? (value as Doc)[key] : undefined;
 }
 
 /**
@@ -232,17 +225,6 @@ function inOrder(before: string[], after: string[]): Set<string> {
   const stayed = new Set<string>();
   for (let index = tails.length > 0 ? tails[tails.length - 1]! : -1; index >= 0; index = previous[index]!) stayed.add(after[index]!);
   return stayed;
-}
-
-/** Equality of JSON values; object key order does not matter, array order does. */
-function equal(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => equal(item, b[index]));
-  }
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && equal(a[key], b[key]));
 }
 
 function pointer(key: string): string {

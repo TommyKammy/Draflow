@@ -70,7 +70,16 @@ export type IssueReason =
   | 'too_many_rows'
   | 'multiple_rows_matched'
   // Content digests (@draflow/rules/manage)
-  | 'lone_surrogate';
+  | 'lone_surrogate'
+  // Saved tests (@draflow/rules/manage)
+  | 'not_rule_tests'
+  | 'no_cases'
+  | 'too_many_cases'
+  | 'unknown_status'
+  | 'expectation_not_applicable'
+  | 'invalid_hit'
+  | 'unknown_issue_code'
+  | 'target_mismatch';
 
 export interface DecisionIssue {
   code: IssueCode;

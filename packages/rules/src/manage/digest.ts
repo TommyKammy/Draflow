@@ -16,12 +16,17 @@ export type DigestResult = { ok: true; contentDigest: string } | { ok: false; is
 export async function computeContentDigest(definition: unknown, options: CanonicalOptions = {}): Promise<DigestResult> {
   const canonical = canonicalJson(definition, options);
   if (!canonical.ok) return canonical;
+  return { ok: true, contentDigest: await digestOf(canonical.json) };
+}
+
+/** The digest of canonical JSON text already written. Rejects when there is no WebCrypto. */
+export async function digestOf(json: string): Promise<string> {
   const subtle = subtleCrypto();
   if (!subtle) throw new Error('computeContentDigest needs WebCrypto (crypto.subtle); use canonicalJson with your own SHA-256');
-  const hash = new Uint8Array(await subtle.digest('SHA-256', utf8(canonical.json)));
+  const hash = new Uint8Array(await subtle.digest('SHA-256', utf8(json)));
   let hex = '';
   for (const byte of hash) hex += byte.toString(16).padStart(2, '0');
-  return { ok: true, contentDigest: 'sha256:' + hex };
+  return 'sha256:' + hex;
 }
 
 /** UTF-8 bytes of well-formed text (canonicalJson admits no lone surrogate). TextEncoder is not in ES2022. */

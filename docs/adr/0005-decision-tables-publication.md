@@ -74,11 +74,20 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
   canonicalJson(definition, { limits? }): { ok: true; json } | { ok: false; issues };                    // 同期
   computeContentDigest(definition, { limits? }): Promise<{ ok: true; contentDigest } | { ok: false; issues }>; // WebCrypto
   diffDefinitions(before, after): DefinitionChange[];
-  runSavedTests(resolved, tests, options?): SavedTestReport;
-  checkPublication({ candidate, previous?, tests? }): Promise<PublicationCheck>; // publishable、理由、digest、差分、テスト結果
+  runSavedTests(resolved, tests, options?): { ok: true; report } | { ok: false; issues };
+  checkPublication({ candidate, previous?, tests? }, options?): Promise<PublicationCheck>; // publishable、reasons、digest、issues、差分、テスト結果
   ```
 
-  `checkPublication` は保存しない。次を拒否する：検証の失敗、`previous` と `id` が違う、`revision` が `previous` より大きくない、保存テストの不合格。
+  `checkPublication` は保存しない。`candidate` は wrapper のない定義の文書で、`previous` はホストが保存している直前の revision である。理由（`reasons`）は次のとおりで、空のときだけ公開してよい。
+  - `invalid_definition`：規則か決定表として検証に通らない
+  - `id_mismatch`：`previous` と `id` が違う
+  - `already_published`：`previous` と同じ revision で、内容も同じ（公開するものがない）
+  - `revision_conflict`：`previous` と同じ revision で、内容が違う
+  - `revision_not_newer`：`revision` が `previous` より小さい
+  - `invalid_tests`：保存テストが検証に通らないか、別の定義を対象にしている
+  - `tests_failed`：保存テストの case が不合格
+
+  同じ revision の内容は、digest ではなく正規形の JSON で比べる。4により、規約より前に公開した revision は規約に合わない digest を持つためである。
 - **ホストの責務。**
   - 公開後は内容を変えない。同じ `id`・`revision` に違う内容を書かない。
   - 公開の操作と、その権限・監査。
@@ -110,7 +119,7 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
 - **定義とは別の文書。** `schema: 'draflow.ruleTests'`、`schemaVersion: 1`、`target: { id }`、`cases: [{ id, title?, input, expect }]`。テストを足しても、定義の revision と digest は変わらない。
 - **期待値。** `status` は必須。`output`・`hit`・`issueCode` は書いたものだけを比べる。`hit` は結果と同じタグ付きの形（`{ kind: 'row', id }` か `{ kind: 'default' }`）で書き、行の `id` が `default` でも既定値と取り違えない。
 - **revision をまたぐ。** テストは `target.id` だけを指す。意味が変わったところでテストを直す。
-- **上限。** case 数（既定 256）と、1件の入力（R1a の入力の上限）を検査する。
+- **上限。** case 数（既定 256）、文書全体の大きさ（既定 1 MiB）、1件の入力（R1a の入力の上限）を検査する。case 数と文書の大きさは `testLimits` で指定する。
 - **データ。** 入力は合成データにする。実データを入れないことはホストの運用の責務である。
 
 ### 9. パッケージの境界
