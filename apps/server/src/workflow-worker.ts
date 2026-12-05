@@ -1,7 +1,9 @@
 // The worker a business host runs to drive its workflows with Draflow (I1a plan 5, D-I1 to
 // D-I4). The host hands over three adapters: its approval records, its business commands
 // and its queue of events for Draflow. The worker starts a workflow for each requested
-// operation and passes each committed approval decision to the run waiting on it. Every
+// operation, chosen by the operation's type (I1b plan D-B2), and passes each committed
+// approval decision to the run waiting on it. The worker reads no business values: those
+// are the workflow's and the host's to check. Every
 // host-specific step stays in the adapters, so the same worker runs against the
 // conformance kit's test host and against Prood.
 import { randomUUID } from 'node:crypto';
@@ -65,13 +67,27 @@ export interface BusinessCallbacks {
   lookupReceipt?: HostOptions['lookupBusinessReceipt'];
 }
 
+/** A workflow and the trigger a requested operation starts it from. */
+export interface WorkflowStart {
+  workflowId: string;
+  triggerNodeId: string;
+}
+
 export interface WorkflowWorkerOptions {
   /** The SQLite ledger, or its local file when `shared` puts the ledger in PostgreSQL. */
   ledgerPath: string;
   organization: string;
   adapter: HostAdapter;
-  /** The workflow and trigger an `operation.requested` event starts. */
-  start: { workflowId: string; triggerNodeId: string };
+  /**
+   * The workflow each operation type starts, by the `operationType` of the requested
+   * operation (I1b plan D-B2). A type with no route is confirmed as `ignored`.
+   */
+  routes?: Readonly<Record<string, WorkflowStart>>;
+  /**
+   * The workflow a requested operation without an `operationType` starts. Kept only while a
+   * host still sends I1a's payload; I1b-03-P removes it.
+   */
+  start?: WorkflowStart;
   /** Nodes beyond the standard, approval, host command and host event nodes, such as Rule Evaluate. */
   nodes?: readonly NodeType[];
   shared?: Omit<SharedOptions, 'organization'>;
@@ -116,8 +132,14 @@ const DEFAULT_IDLE_MS = 250;
 /** Longest reason kept in a receipt. */
 const MAX_RECEIPT_REASON = 200;
 
-/** The items a requested operation starts its workflow with, or why it cannot start one. */
-function requestedItems(payload: unknown): { ok: true; items: { json: JsonObject }[] } | { ok: false; reason: string } {
+/**
+ * The operation type and items a requested operation starts its workflow with, or why it
+ * cannot start one. Only `operationId` is required: the worker keys the run by the event
+ * and never reads the business values.
+ */
+function requestedItems(
+  payload: unknown,
+): { ok: true; operationType?: string; items: { json: JsonObject }[] } | { ok: false; reason: string } {
   if (!isPlainObject(payload)) return { ok: false, reason: 'payload is not an object' };
   let json: JsonObject;
   try {
@@ -127,9 +149,13 @@ function requestedItems(payload: unknown): { ok: true; items: { json: JsonObject
   }
   if (!isPlainObject(json)) return { ok: false, reason: 'payload is not an object' };
   if (!isHostCommandId(json.operationId)) return { ok: false, reason: 'operationId must be a non-empty string' };
-  if (!Number.isSafeInteger(json.delayDays)) return { ok: false, reason: 'delayDays must be a safe integer' };
-  return { ok: true, items: [{ json }] };
+  if (json.operationType === undefined) return { ok: true, items: [{ json }] };
+  if (!isHostCommandId(json.operationType)) return { ok: false, reason: 'operationType must be a non-empty string' };
+  return { ok: true, operationType: json.operationType, items: [{ json }] };
 }
+
+const validStart = (start: WorkflowStart | undefined): start is WorkflowStart =>
+  isPlainObject(start) && isHostCommandId(start.workflowId) && isHostCommandId(start.triggerNodeId);
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, MAX_RECEIPT_REASON);
 
@@ -142,6 +168,7 @@ export class WorkflowWorker {
   readonly #options: WorkflowWorkerOptions;
   readonly #leaseMs: number;
   readonly #idleMs: number;
+  readonly #routes: ReadonlyMap<string, WorkflowStart>;
 
   constructor(options: WorkflowWorkerOptions) {
     const { organization, adapter, business } = options;
@@ -150,8 +177,14 @@ export class WorkflowWorker {
     for (const value of [this.#leaseMs, this.#idleMs]) {
       if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Invalid worker interval');
     }
-    if (!isHostCommandId(options.start.workflowId) || !isHostCommandId(options.start.triggerNodeId))
+    const routes = Object.entries(options.routes ?? {});
+    if (routes.length === 0 && options.start === undefined) throw new TypeError('Expected the workflows operations start');
+    for (const [type, start] of routes) {
+      if (!isHostCommandId(type) || !validStart(start)) throw new TypeError('Expected the workflow and trigger an operation type starts');
+    }
+    if (options.start !== undefined && !validStart(options.start))
       throw new TypeError('Expected the workflow and trigger an operation starts');
+    this.#routes = new Map(routes.map(([type, { workflowId, triggerNodeId }]) => [type, { workflowId, triggerNodeId }]));
     this.#options = options;
     const registry = new NodeRegistry().registerAll([
       ...standardNodes,
@@ -190,13 +223,21 @@ export class WorkflowWorker {
     if (delivery.eventType === 'operation.requested') {
       const parsed = requestedItems(delivery.payload);
       if (!parsed.ok) return { status: 'invalid', reason: parsed.reason, confirmed: await confirm('invalid:' + parsed.reason) };
+      const start = parsed.operationType === undefined ? this.#options.start : this.#routes.get(parsed.operationType);
+      if (!start) {
+        const reason =
+          parsed.operationType === undefined
+            ? 'no workflow for an operation without operationType'
+            : 'no workflow for operation type ' + parsed.operationType.slice(0, 64);
+        return { status: 'ignored', reason, confirmed: await confirm('ignored:' + reason) };
+      }
       let runId: string;
       try {
         // The event ID is the key, kept for good: a redelivery finds the run it started
         // however late it comes, even after that run finished.
         runId = this.host.accept(
-          this.#options.start.workflowId,
-          this.#options.start.triggerNodeId,
+          start.workflowId,
+          start.triggerNodeId,
           { key: delivery.eventId, items: parsed.items },
           { keepKey: true },
         );

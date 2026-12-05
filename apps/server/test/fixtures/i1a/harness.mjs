@@ -118,11 +118,23 @@ export function fastClock() {
 
 /**
  * A fresh host tenant and a worker on its adapters, with the reference workflow active.
- * `adapter` may wrap the host's adapters, and `host` adds NodeHost options. `stop` closes
+ * `adapter` may wrap the host's adapters, and `host` adds NodeHost options. `routes` and
+ * `start` name the workflows requests start (I1b plan D-B2); `start: null` leaves out the
+ * one for requests without an operation type. `stop` closes
  * the worker as a process stop would, and `start` opens a new one on the same ledger; the
  * reference workflow stays active in it.
  */
-export async function setup(t, { driver = testHostDriver, adapter: wrap = (adapter) => adapter, business, host = {} } = {}) {
+export async function setup(
+  t,
+  {
+    driver = testHostDriver,
+    adapter: wrap = (adapter) => adapter,
+    business,
+    host = {},
+    routes,
+    start = { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+  } = {},
+) {
   const kit = await driver.create();
   const scene = await kit.setup();
   const remote = receivers();
@@ -132,7 +144,8 @@ export async function setup(t, { driver = testHostDriver, adapter: wrap = (adapt
       ledgerPath: join(dir, 'host.db'),
       organization: scene.tenantId,
       adapter: wrap(driver.adapter(kit, scene.tenantId)),
-      start: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+      ...(routes && { routes }),
+      ...(start && { start }),
       nodes: [createRuleEvaluateNode({ resolve: resolveRule })],
       ...(business && { business }),
       host: { fetch: remote.fetch, ...host },
