@@ -24,7 +24,10 @@
 - **依存しない。** runtime dependency は 0 にし、`@draflow/core` にも依存しない。Prood や Nobita が Workflow なしで Rules だけを導入できるようにするためである。`JsonValue` などの型は、同じ形のものを rules の中に持つ。
 - **使える環境を限る。** `tsconfig.json` で `lib: ["ES2022"]`、`types: []` とし、DOM と Node の型を使えなくする。さらに境界試験で、時計、乱数、IO、ホストのグローバルの参照を禁止する（`Date`、`Math.random`、`fetch`、`globalThis`、`TextEncoder`、`structuredClone` など）。import も rules 内の相対パスだけを許す。
 - **依存の向き。** core、nodes、runtime、storage、element、apps/server は rules を import しない。境界試験で検査する。R1b では、rules を import してよいのは新しい `@draflow/rule-node` だけとし、既存のパッケージについてはこの規則をそのまま保った（[ADR 0002](0002-rule-node.md)）。
-- **公開する入口。** R1a は `.` だけを公開する。S1a の State 判定は、将来 `./state` に置く予定で、名前だけ予約する。
+- **公開する入口。** R1a は `.` だけを公開した。その後、次の subpath を足した。root の API とサイズ予算は変えていない。
+  - `./state`：State の判定（I1a-02。I1b の D-B4 で subpath のまま）
+  - `./table`：決定表（R2、[ADR 0005](0005-decision-tables-publication.md)）
+  - `./manage`：digest・差分・保存テスト・公開前の検証（R2、ADR 0005）。境界試験の例外として、`crypto.subtle.digest` の参照だけを許す
 - **配布物の検査。** `pnpm package:check` は、rules だけを入れた空のホストで次を確かめる。
   - tarball から評価できること。
   - lib を ES2022 だけにしても型検査が通ること。
@@ -102,7 +105,7 @@ const RULES_BUILD: string; // 監査用の build 情報。判断結果の同値�
 
 ### 7. digest と version
 
-- **digest。** `contentDigest` は、ホストが公開時に算出した値として受け取る。評価器は算出も照合もせず、evidence に複写する。ブラウザの WebCrypto は非同期で、同期のハッシュ実装を同梱するとサイズ予算に反するためである。照合が必要なら、ホストが定義を取得するときに行う。
+- **digest。** `contentDigest` は、ホストが公開時に算出した値として受け取る。評価器は算出も照合もせず、evidence に複写する。ブラウザの WebCrypto は非同期で、同期のハッシュ実装を同梱するとサイズ予算に反するためである。照合が必要なら、ホストが定義を取得するときに行う。算出規約は R2 で固定し、`./manage` の `computeContentDigest` を参照実装とした（[ADR 0005](0005-decision-tables-publication.md) の3）。評価器が digest を扱わないことは変わらない。
 - **未対応の version。** `schemaVersion` が 1 以外、または `semanticsVersion` が `strict/1` 以外なら、`unsupported_version` だけを返す。文書の意味を推測しない。
 - **依存定義。** `strict/1` は他の定義を参照しないので、`dependencies` は空の配列だけを受け付ける。実行中の参照を別の revision に置き換えないこと、旧 revision が欠けたら停止することは、ホストの責務とする。
 
