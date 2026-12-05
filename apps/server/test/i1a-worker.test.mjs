@@ -154,6 +154,7 @@ test('deliveries that can start or resume nothing are confirmed with the reason,
   const queued = [
     { eventType: 'operation.requested', payload: { operationId: '', delayDays: 1 } },
     { eventType: 'operation.requested', payload: { operationId: 'op-1', operationType: '' } },
+    { eventType: 'operation.requested', payload: { operationId: 'op-2', facts: { delayDays: 1 } } },
     { eventType: 'operation.requested', payload: ['op-1'] },
     { eventType: 'approval.decision.committed', payload: { organization: 'x' } },
     { eventType: 'task.created', payload: {} },
@@ -171,16 +172,17 @@ test('deliveries that can start or resume nothing are confirmed with the reason,
   const results = await pump(worker);
   assert.deepEqual(
     results.map((result) => result.status),
-    ['invalid', 'invalid', 'invalid', 'invalid', 'ignored'],
+    ['invalid', 'invalid', 'invalid', 'invalid', 'invalid', 'ignored'],
   );
   assert.deepEqual(
     confirmed.map(([id, receipt]) => [id, receipt.split(':')[0]]),
-    [['d-0', 'invalid'], ['d-1', 'invalid'], ['d-2', 'invalid'], ['d-3', 'invalid'], ['d-4', 'ignored']],
+    [['d-0', 'invalid'], ['d-1', 'invalid'], ['d-2', 'invalid'], ['d-3', 'invalid'], ['d-4', 'invalid'], ['d-5', 'ignored']],
   );
   assert.match(confirmed[0][1], /operationId/);
   assert.match(confirmed[1][1], /operationType/);
-  assert.match(confirmed[4][1], /task\.created/);
-  for (const key of ['e-0', 'e-1', 'e-2']) assert.equal(worker.host.byEvent(WORKFLOW_ID, TRIGGER_ID, key), undefined, 'no run started');
+  assert.match(confirmed[2][1], /operationType/, 'a request without a type, as I1a sent it');
+  assert.match(confirmed[5][1], /task\.created/);
+  for (const key of ['e-0', 'e-1', 'e-2', 'e-3']) assert.equal(worker.host.byEvent(WORKFLOW_ID, TRIGGER_ID, key), undefined, 'no run started');
 });
 
 /** The host's adapters, with each requested operation's type replaced (left out when undefined). */
@@ -199,7 +201,7 @@ const typed = (operationType) => (adapter) => ({
 
 test('a requested operation starts the workflow routed for its type, and the worker reads no business values (I1b-01)', async (t) => {
   const routes = { 'task.dueChange': { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID } };
-  const context = await setup(t, { routes, start: null, adapter: typed('task.dueChange') });
+  const context = await setup(t, { routes, adapter: typed('task.dueChange') });
   const { worker } = context;
   const { runId, requestId } = await request(context, 21);
   await approve(context, requestId);
@@ -215,7 +217,6 @@ test('a requested operation starts the workflow routed for its type, and the wor
   );
   const bare = await setup(t, {
     routes,
-    start: null,
     adapter: (adapter) => ({ ...adapter, delivery: { claim: async () => queued.shift(), confirm: async () => true } }),
   });
   const [started] = await pump(bare.worker);
@@ -226,30 +227,25 @@ test('a requested operation starts the workflow routed for its type, and the wor
 
 test('a requested operation with no route is confirmed as ignored, and starts nothing (I1b-01)', async (t) => {
   const routes = { 'task.dueChange': { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID } };
-  for (const [name, options] of [
-    ['an unrouted type', { routes, adapter: typed('agent.taskChangeSet') }],
-    ['no type and no start', { routes, adapter: typed(undefined) }],
-  ]) {
-    const { kit, worker, scene, tenantId } = await setup(t, options);
-    const before = await kit.record(tenantId);
-    await kit.openOperation({ tenantId, actor: scene.requester, value: shift(before.subject, 5) });
-    const [result, ...rest] = await pump(worker);
-    assert.deepEqual(rest, [], name);
-    assert.equal(result.status, 'ignored', name);
-    assert.equal(result.confirmed, true, name);
-    assert.match(result.reason, name === 'an unrouted type' ? /agent\.taskChangeSet/ : /without operationType/, name);
-    assert.equal(await kit.workflowDelivery.claim({ tenantId, leaseToken: 'after', leaseMs: 1000 }), undefined, name);
-  }
+  const { kit, worker, scene, tenantId } = await setup(t, { routes, adapter: typed('agent.taskChangeSet') });
+  const before = await kit.record(tenantId);
+  await kit.openOperation({ tenantId, actor: scene.requester, value: shift(before.subject, 5) });
+  const [result, ...rest] = await pump(worker);
+  assert.deepEqual(rest, []);
+  assert.equal(result.status, 'ignored');
+  assert.equal(result.confirmed, true);
+  assert.match(result.reason, /agent\.taskChangeSet/);
+  assert.equal(await kit.workflowDelivery.claim({ tenantId, leaseToken: 'after', leaseMs: 1000 }), undefined);
 });
 
-test('a worker needs a valid route or start', async (t) => {
+test('a worker needs at least one valid route', async (t) => {
   const start = { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID };
   for (const options of [
     { routes: null },
     { routes: {} },
     { routes: { '': start } },
     { routes: { 'task.dueChange': { workflowId: WORKFLOW_ID } } },
-    { start: { workflowId: '', triggerNodeId: TRIGGER_ID } },
+    { routes: { 'task.dueChange': { workflowId: '', triggerNodeId: TRIGGER_ID } } },
   ]) {
     await assert.rejects(setup(t, options), TypeError, JSON.stringify(options));
   }

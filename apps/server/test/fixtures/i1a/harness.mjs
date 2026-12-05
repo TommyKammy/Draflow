@@ -47,31 +47,6 @@ export const testHostDriver = {
   skipChangeSets: false,
 };
 
-/**
- * The host's adapters, with each request Prood still delivers in I1a's shape read as kit
- * 0.3.0 delivers it (I1b plan D-B3). Only for Prood until I1b-04; I1b-03-P removes it.
- */
-export function i1aRequestsAsCurrent(adapter) {
-  return {
-    ...adapter,
-    delivery: {
-      ...adapter.delivery,
-      claim: async (input) => {
-        const delivery = await adapter.delivery.claim(input);
-        if (delivery?.eventType !== 'operation.requested' || delivery.payload.operationType !== undefined) return delivery;
-        const { previousSubject, requestedSubject, delayDays, ...rest } = delivery.payload;
-        const payload = {
-          ...rest,
-          operationType: REFERENCE_OPERATIONS.dueChange,
-          subject: { previousDueOn: previousSubject, requestedDueOn: requestedSubject },
-          facts: { delayDays },
-        };
-        return { ...delivery, payload };
-      },
-    },
-  };
-}
-
 /** What the reference flow needs of a host beyond approvals (I1a-01a). */
 const CAPABILITIES = ['workflowDelivery', 'commands'];
 
@@ -85,7 +60,7 @@ const CAPABILITIES = ['workflowDelivery', 'commands'];
 export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
   const driver = {
     name: 'Prood',
-    adapter: (kit, tenantId) => i1aRequestsAsCurrent(testHostAdapter(kit, tenantId)),
+    adapter: testHostAdapter,
     policies: testHostDriver.policies,
     // Prood's policies and step for change sets (I1b plan 6).
     changeSetPolicies: () => ({
@@ -220,9 +195,8 @@ export function fastClock() {
 /**
  * A fresh host tenant and a worker on its adapters, with both reference workflows active
  * in one ledger. `adapter` may wrap the host's adapters, and `host` adds NodeHost options.
- * `routes` and `start` name the workflows requests start (I1b plan D-B2): by default, a
- * due-date change and a change set each start their own reference workflow, and a request
- * without a type starts nothing. `stop` closes the worker as a process stop would, and
+ * `routes` names the workflows requests start (I1b plan D-B2): by default, a due-date
+ * change and a change set each start their own reference workflow. `stop` closes the worker as a process stop would, and
  * `start` opens a new one on the same ledger; the workflows stay active in it.
  */
 export async function setup(
@@ -236,7 +210,6 @@ export async function setup(
       [REFERENCE_OPERATIONS.dueChange]: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
       [REFERENCE_OPERATIONS.changeSet]: { workflowId: CHANGE_SET_WORKFLOW_ID, triggerNodeId: CHANGE_SET_TRIGGER_ID },
     },
-    start,
   } = {},
 ) {
   const kit = await driver.create();
@@ -249,7 +222,6 @@ export async function setup(
       organization: scene.tenantId,
       adapter: wrap(driver.adapter(kit, scene.tenantId)),
       ...(routes && { routes }),
-      ...(start && { start }),
       nodes: [createRuleEvaluateNode({ resolve: resolveRule })],
       ...(business && { business }),
       host: { fetch: remote.fetch, ...host },

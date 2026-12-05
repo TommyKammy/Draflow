@@ -61,8 +61,7 @@ function send(id, url, body) {
  * approval policies for the two routes (Prood: `due-change.project-admin` and
  * `due-change.task-requester`); `approvalStepId` is the host's step (Prood: `manager`).
  * `rule` is the route rule as the host publishes it, whose digest the route pins (the
- * test host's by default). `i1aPayload` reads a request as I1a delivered it (`delayDays`
- * and `requestedSubject` at the top), for a host that still sends that; I1b-03-P removes it.
+ * test host's by default).
  *
  * request → route ─┬ matched     → approve-admin     ─┐
  *                  └ not matched → approve-requester ─┤ (a rule error stops the run)
@@ -78,10 +77,9 @@ export function dueChangeWorkflow({
   notifyUrl,
   calendarUrl,
   rule = longDelayRoute,
-  i1aPayload = false,
 }) {
-  const delayDays = i1aPayload ? '={{ $json.delayDays }}' : '={{ $json.facts.delayDays }}';
-  const dueOn = i1aPayload ? "={{ $('request').first().json.requestedSubject }}" : "={{ $('request').first().json.subject.requestedDueOn }}";
+  const delayDays = '={{ $json.facts.delayDays }}';
+  const dueOn = "={{ $('request').first().json.subject.requestedDueOn }}";
   const approval = (id, policy) =>
     node(id, 'draflow.approval', {
       operationId: '={{ $json.operationId }}',

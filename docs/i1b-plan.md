@@ -1,6 +1,6 @@
 # I1b 計画　再利用検証（第二業務）
 
-対象は Draflow main `26a66d5`（I1a-05 のマージ後）と Prood `4e3c0ce`（CI の `prood-integration` の固定コミット）。機能拡張企画書 v0.3 の I1b（第13.1節、第4.2節の `state`、第8章の末尾）を実装単位に分解する。
+対象は Draflow main `26a66d5`（I1a-05 のマージ後）と Prood `4e3c0ce`（着手時の CI の `prood-integration` の固定コミット。I1b-03-P で `5b9908a` に上げた）。機能拡張企画書 v0.3 の I1b（第13.1節、第4.2節の `state`、第8章の末尾）を実装単位に分解する。
 
 I1b の到達点は次のとおり。
 
@@ -148,9 +148,9 @@ I1a と同じく、末尾が `T` の Issue はテスト用ホストに対して�
 | I1b-01 | ワーカーの一般化：`delayDays` の必須を外し、D-B2 の `routes` を足す。業務語彙の境界試験 | Draflow | I1b-00 | 既存の I1a・ワーカー・Phase 8 の試験が同じ結果で通る。公開パッケージと `apps/server/src` に期限変更の語彙がないことを試験で確かめる。例外は `prood-worker.mjs` の移行用の既定値だけで、その例外も試験に明記する。**完了。** `WorkflowWorker` の `routes`（`start` は種類のない配送用で省略可）、`prood-worker.mjs` の `DRAFLOW_WORKFLOW_ROUTES`、`apps/server/test/business-vocabulary.test.mjs`、`i1a-worker.test.mjs` の経路の試験 |
 | I1b-02 | キット 0.3.0（D-B3）と、テスト用ホストでの実装。第二業務の合成版（複数対象、対象ごとの版の照合）を含む | Draflow | I1b-01 | 期限変更の case が新しい形で通る。第二業務の case（どれか1件が変われば `stale_subject` で何も適用しない、同じ `commandId` の再送、委任元の権限の喪失）がテスト用ホストで通る。欠陥のあるホストの試験を足す。`package:check` が 0.3.0 の tarball を作る。**完了。** キット 0.3.0：`OperationRequested` は `operationType`・`subject`・`facts` を持つ。capability `changeSets` と 6 件の case（`change-set-cases.ts`）。参照 workflow は `facts.delayDays` と `subject.requestedDueOn` を読む。Prood がまだ I1a の形で送る間は、試験の Prood driver と U-01 の試験（`i1aRequestsAsCurrent`）、`prood-worker.test.mjs`（`i1aPayload`）が読み替える。どちらも I1b-03-P で消す |
 | I1b-03-T | 第二業務の参照 workflow と、縦断・障害試験。I1a の試験を新しい payload に合わせる | Draflow | I1b-02 | 第7節の B-01〜B-03 と B-05 が、SQLite と PostgreSQL の両方でテスト用ホストに対して通る。**完了。** 参照 workflow は `apps/server/test/fixtures/i1b/change-set.mjs`。試験は `i1b.test.mjs`（B-01、B-03）と `i1b-faults.test.mjs`（B-02、B-05）で、I1a の harness の driver をそのまま使う。harness は両方の参照 workflow を1つの台帳で有効にし、種類で振り分ける。Prood の driver は、conformance host に `changeSets` がない間（CI の固定コミット `4e3c0ce`）は I1b の試験を `skipped` にする。I1a の試験は I1b-02 から新しい payload で動いている。キットの `prepare` が用意する対象は4件なので、5件以上の経路は、配送の `targetCount` を数え上げて確かめる。Rule そのものの判定は Rule Evaluate node の試験が受け持つ |
-| I1b-04 | Prood：第6節の契約の実装と、キット 0.3.0 の取り込み | Prood | I1b-02 のキット | キット 0.3.0 の case が Prood で `skipped` なしで通る。tarball はローカルパッチ0件 |
-| U-02 | Prood：変更セットの承認画面（承認者が見た内容を表示し、snapshot を残す） | Prood | I1b-04 | 承認者が対象ごとの変更を確認して回答できる。I1b の完了条件に含める |
-| I1b-03-P | I1b-03-T の試験を Prood に流し、CI の Prood 固定コミットを上げる。移行用の `start` と既定値を消す | Draflow | I1b-04 | 同じ試験が Prood で、SQLite と PostgreSQL の両方で `skipped` なしで通る |
+| I1b-04 | Prood：第6節の契約の実装と、キット 0.3.0 の取り込み | Prood | I1b-02 のキット | キット 0.3.0 の case が Prood で `skipped` なしで通る。tarball はローカルパッチ0件。**完了（Prood #44・`5b9908a`）。** [第6節の合意](#prood-の実装i1b-04u-02完了)を参照 |
+| U-02 | Prood：変更セットの承認画面（承認者が見た内容を表示し、snapshot を残す） | Prood | I1b-04 | 承認者が対象ごとの変更を確認して回答できる。I1b の完了条件に含める。**完了（Prood #44）。** Draflow の確認用の試験は `apps/demo/test/prood-u02.spec.mjs` |
+| I1b-03-P | I1b-03-T の試験を Prood に流し、CI の Prood 固定コミットを上げる。移行用の `start` と既定値を消す | Draflow | I1b-04 | 同じ試験が Prood で、SQLite と PostgreSQL の両方で `skipped` なしで通る。**完了。** CI の固定コミットは `5b9908a`。I1a の形の読み替え（`i1aRequestsAsCurrent`・`i1aPayload`）、`WorkflowWorker` の `start`、`prood-worker.mjs` の既定値（`DRAFLOW_WORKFLOW_ID`・`DRAFLOW_TRIGGER_NODE_ID`）と業務語彙の試験の例外を消した。ワーカーは `operationType` のない申請を `invalid` で confirm する。`prood-worker.mjs` は `DRAFLOW_WORKFLOW_ROUTES` がなければ Phase 8 の業務 run だけを動かす。ワーカーの試験は、Prood の MCP のユースケースで出した変更セットを、Prood の `agent-change.route` で振り分けて適用する。U-01・U-02 の試験は Prood のアプリの開き方を `apps/demo/test/prood-app.mjs` で共有する |
 | I1b-05 | D-B4・D-B5 の判断の記録。README の非目標と企画書との対応を更新する | Draflow | I1b-03-T | 判断と理由が本計画に書かれる |
 
 ### 完了の定義
@@ -160,7 +160,7 @@ I1a と同じく、末尾が `T` の Issue はテスト用ホストに対して�
 
 ## 6. Prood との契約
 
-I1b-02 でキットの契約と case にした（キット 0.3.0）。これから Prood（Antigravity）と合意する。
+I1b-02 でキットの契約と case にした（キット 0.3.0）。Prood（Antigravity）は I1b-04 で実装した（[下記](#prood-の実装i1b-04u-02完了)）。
 
 - **型と case の分け方：** キットの契約の型（`OperationRequested`・`ChangeSets` など）は業務を名指ししない。業務の名前は、参照業務の case とテスト用ホストだけが持つ（`REFERENCE_OPERATIONS`：`task.dueChange`・`agent.taskChangeSet`）。B-04 は、この分け方で満たす。
 - **変更セットの形：** 変更は対象ごとの `{ resourceId, value }` で、`value` は対象の subject である（Prood でどの項目に当てるかは Prood が決める）。1回に 1〜20 件で、同じ対象を2回含めない。配送の `subject` は `{ agent, changes: [{ resourceId, previous, requested }] }`、`facts` は `targetCount` を含む。
@@ -176,6 +176,24 @@ I1b-02 でキットの契約と case にした（キット 0.3.0）。これか�
 | 5 | **adapter。** `createDraflowHostAdapter` の形は変えない。`resolveRule` が `agent-change.route` も返す | キットの対象外 |
 | 6 | **画面（U-02）。** 承認者が対象ごとの変更を見て回答できる。見た内容を snapshot として残す（企画書第7.5節の `immutableSnapshotRef`） | キットの対象外 |
 | 7 | **キットの取り込み。** 0.3.0 の tarball を I1a-05 と同じ手順で差し替える | — |
+
+### Prood の実装（I1b-04・U-02、完了）
+
+Prood #44 が `5b9908a` で main に入った（2026-12-05）。Draflow はその報告を Prood の main で確かめ、I1b-03-P で CI の固定コミットにした。
+
+- **キット：** `packages/vendor/draflow-host-conformance-0.3.0.tgz` は、Draflow `b7925ce` で `pnpm package:check --out` が作るものとバイト単位で同じである（84,657 バイト、sha256 `988e5fbad982ee8f35ca7fc0df0f9e8413caf4797ac503b01413d8786c3efa86`）。`localPatches` は空。キットの試験は SQLite と PostgreSQL で 67 件すべて通り、`skipped` はない。
+- **payload：** `operation.requested` は D-B3 の形になった。変更セットは `resourceType: "changeSet"`、`resourceId` は operationId。Prood は、移行前に積まれた未確認の行も claim のときに新しい形に直す。
+- **申請：** MCP ツール `request_task_change_set`（`prood:write`）。変更できる項目は状態・担当者・期限で、1〜20 件、同じタスクは1回まで。申請は承認待ちとして保留し、配送への追加と同じトランザクションで確定する。
+- **承認と適用：** `allowedStepIds` は `["manager", "reviewer"]`。方針は `agent-change.workspace-admin` と `agent-change.project-lead`。`apply` は委任元のユーザーとして実行し、各タスクの `subjectContentVersion` と snapshot を照合する（削除されたタスクも不整合とする）。
+- **Rule：** `resolveRule` は `agent-change.route` revision 1 も返す。`contentDigest` は `sha256:34fb4a031aa016bbfa922c20278d74f677bedc227314a11b59de68f29e84752c`。5件以上は `workspaceAdmin`。この閾値は Draflow が依頼で提案し、Prood が採った。
+- **U-02 の画面：** 受信箱の変更セットの行で「Review changes」を開くと、snapshot の参照（`asn_*`）と、タスクごとの変更前後の表（Task・Field・Before・After）が出て、Approve・Reject で回答できる。
+- **U-02 の HTTP API：**
+  - `GET /api/v1/approval-requests?workspaceId=…`：変更セットの行に `operationType`・`agent`・`reason`・`targetCount`・`immutableSnapshotRef`・`snapshotDigest`・`changes` が付く。
+  - `GET /api/v1/approval-requests/:requestId?workspaceId=…`
+  - `POST /api/v1/approval-requests/:requestId/answer?workspaceId=…`：応答に `immutableSnapshotRef` が付く。委任元のユーザーの回答は 403。
+  - `GET /api/v1/approval-snapshots/:snapshotId?workspaceId=…`
+  - `GET /api/v1/change-set-requests?workspaceId=…` と `GET /api/v1/change-set-requests/:operationId?workspaceId=…`：状態は期限変更と同じ値（`pending`・`approved`・`applied` など）。
+- **Draflow 側の確認（I1b-03-P）：** Prood `5b9908a` の上で、I1a・I1b の縦断と障害の試験、ワーカーの試験、U-01・U-02 が、SQLite と PostgreSQL の両方で `skipped` なしで通る。
 
 ## 7. 受入の対応
 

@@ -7,8 +7,7 @@
 // workflow an `operation.requested` event starts must be published and active in the ledger.
 // DRAFLOW_WORKFLOW_ROUTES names it for each operation type as JSON,
 // `{ "<operationType>": { "workflowId": "…", "triggerNodeId": "…" } }` (I1b plan D-B2).
-// DRAFLOW_WORKFLOW_ID and DRAFLOW_TRIGGER_NODE_ID name the one an operation without a type
-// starts, while Prood still sends I1a's payload; I1b-03-P removes them and their defaults.
+// Without it the worker runs Phase 8 business runs only, and says so.
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -46,7 +45,9 @@ try {
     prepare: (...args) => work.prepareAutomation(...args),
     execute: (...args) => work.executeAutomation(...args),
   };
-  if (typeof createDraflowHostAdapter === 'function') {
+  if (typeof createDraflowHostAdapter === 'function' && !routes)
+    console.error('DRAFLOW_WORKFLOW_ROUTES is not set: running Phase 8 business runs only, no host workflows');
+  if (typeof createDraflowHostAdapter === 'function' && routes) {
     const { resolveRule, ...adapter } = createDraflowHostAdapter(deps, organization);
     // Rule Evaluate, for workflows that route by a host's published rule. The server declares
     // no dependency on it (rule-node boundary); this entry point alone may load it.
@@ -56,11 +57,7 @@ try {
       organization,
       adapter,
       nodes,
-      ...(routes && { routes }),
-      start: {
-        workflowId: process.env.DRAFLOW_WORKFLOW_ID ?? 'due-change',
-        triggerNodeId: process.env.DRAFLOW_TRIGGER_NODE_ID ?? 'request',
-      },
+      routes,
       ...(shared && { shared }),
       business,
       onDeliveryError: (error) => console.error('Workflow delivery failed; it comes again', error),

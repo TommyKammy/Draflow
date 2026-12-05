@@ -80,14 +80,9 @@ export interface WorkflowWorkerOptions {
   adapter: HostAdapter;
   /**
    * The workflow each operation type starts, by the `operationType` of the requested
-   * operation (I1b plan D-B2). A type with no route is confirmed as `ignored`.
+   * operation (I1b plan D-B2). At least one. A type with no route is confirmed as `ignored`.
    */
-  routes?: Readonly<Record<string, WorkflowStart>>;
-  /**
-   * The workflow a requested operation without an `operationType` starts. Kept only while a
-   * host still sends I1a's payload; I1b-03-P removes it.
-   */
-  start?: WorkflowStart;
+  routes: Readonly<Record<string, WorkflowStart>>;
   /** Nodes beyond the standard, approval, host command and host event nodes, such as Rule Evaluate. */
   nodes?: readonly NodeType[];
   shared?: Omit<SharedOptions, 'organization'>;
@@ -134,12 +129,12 @@ const MAX_RECEIPT_REASON = 200;
 
 /**
  * The operation type and items a requested operation starts its workflow with, or why it
- * cannot start one. Only `operationId` is required: the worker keys the run by the event
- * and never reads the business values.
+ * cannot start one. Only `operationId` and `operationType` are required: the worker keys
+ * the run by the event, routes it by the type, and never reads the business values.
  */
 function requestedItems(
   payload: unknown,
-): { ok: true; operationType?: string; items: { json: JsonObject }[] } | { ok: false; reason: string } {
+): { ok: true; operationType: string; items: { json: JsonObject }[] } | { ok: false; reason: string } {
   if (!isPlainObject(payload)) return { ok: false, reason: 'payload is not an object' };
   let json: JsonObject;
   try {
@@ -149,7 +144,6 @@ function requestedItems(
   }
   if (!isPlainObject(json)) return { ok: false, reason: 'payload is not an object' };
   if (!isHostCommandId(json.operationId)) return { ok: false, reason: 'operationId must be a non-empty string' };
-  if (json.operationType === undefined) return { ok: true, items: [{ json }] };
   if (!isHostCommandId(json.operationType)) return { ok: false, reason: 'operationType must be a non-empty string' };
   return { ok: true, operationType: json.operationType, items: [{ json }] };
 }
@@ -177,13 +171,11 @@ export class WorkflowWorker {
     for (const value of [this.#leaseMs, this.#idleMs]) {
       if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Invalid worker interval');
     }
-    const routes = Object.entries(options.routes ?? {});
-    if (routes.length === 0 && options.start === undefined) throw new TypeError('Expected the workflows operations start');
+    const routes = isPlainObject(options.routes) ? Object.entries(options.routes) : [];
+    if (routes.length === 0) throw new TypeError('Expected the workflows operations start');
     for (const [type, start] of routes) {
       if (!isHostCommandId(type) || !validStart(start)) throw new TypeError('Expected the workflow and trigger an operation type starts');
     }
-    if (options.start !== undefined && !validStart(options.start))
-      throw new TypeError('Expected the workflow and trigger an operation starts');
     this.#routes = new Map(routes.map(([type, { workflowId, triggerNodeId }]) => [type, { workflowId, triggerNodeId }]));
     this.#options = options;
     const registry = new NodeRegistry().registerAll([
@@ -223,12 +215,9 @@ export class WorkflowWorker {
     if (delivery.eventType === 'operation.requested') {
       const parsed = requestedItems(delivery.payload);
       if (!parsed.ok) return { status: 'invalid', reason: parsed.reason, confirmed: await confirm('invalid:' + parsed.reason) };
-      const start = parsed.operationType === undefined ? this.#options.start : this.#routes.get(parsed.operationType);
+      const start = this.#routes.get(parsed.operationType);
       if (!start) {
-        const reason =
-          parsed.operationType === undefined
-            ? 'no workflow for an operation without operationType'
-            : 'no workflow for operation type ' + parsed.operationType.slice(0, 64);
+        const reason = 'no workflow for operation type ' + parsed.operationType.slice(0, 64);
         return { status: 'ignored', reason, confirmed: await confirm('ignored:' + reason) };
       }
       let runId: string;

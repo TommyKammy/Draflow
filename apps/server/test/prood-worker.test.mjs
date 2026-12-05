@@ -1,8 +1,10 @@
-// I1a-01c-P: `src/prood-worker.mjs`, as deployed, on Prood's own adapters. Prood's application
-// exports `createDraflowHostAdapter` (I1a plan 6, row 8), and the worker process runs the
-// reference workflow on it: a due-date change requested and answered through Prood's U-01 use
-// cases is routed by Prood's published rule, applied by Prood, notified, reflected to the
-// calendar and recorded with Prood. Skipped, with the reason, until the built checkout at
+// I1a-01c-P and I1b-03-P: `src/prood-worker.mjs`, as deployed, on Prood's own adapters. Prood's
+// application exports `createDraflowHostAdapter` (I1a plan 6, row 8), and the worker process
+// runs both reference workflows on it, routed by operation type: a due-date change requested
+// and answered through Prood's U-01 use cases is routed by Prood's published rule, applied by
+// Prood, notified, reflected to the calendar and recorded with Prood; an agent's change set
+// requested through Prood's MCP use case is routed by Prood's other rule, approved, applied to
+// every task and notified. Skipped, with the reason, until the built checkout at
 // PROOD_CHECKOUT exports the factory. Prood's database is SQLite, or PostgreSQL at
 // DATABASE_URL when PROOD_TEST_DB=postgres; Draflow's ledger is PostgreSQL at
 // DRAFLOW_TEST_POSTGRES when set. Synthetic data only.
@@ -19,6 +21,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createRuleEvaluateNode } from '@draflow/rule-node';
 import { WorkflowWorker } from '../dist/workflow-worker.js';
 import { dueChangeWorkflow, TRIGGER_ID, WORKFLOW_ID } from './fixtures/i1a/due-change.mjs';
+import { CHANGE_SET_TRIGGER_ID, CHANGE_SET_WORKFLOW_ID, changeSetWorkflow } from './fixtures/i1b/change-set.mjs';
 
 const WORKER = fileURLToPath(new URL('../src/prood-worker.mjs', import.meta.url));
 const checkout = process.env.PROOD_CHECKOUT;
@@ -33,6 +36,12 @@ const PROOD_RULE = {
   id: 'due-change.long-delay-route',
   revision: 1,
   contentDigest: 'sha256:8aa31896db19581f8a8743f283375031bfe96d3476adaec7e4f30b9a735fe257',
+};
+/** The change-set route rule Prood publishes (I1b-04, Prood 5b9908a). */
+const PROOD_CHANGE_SET_RULE = {
+  id: 'agent-change.route',
+  revision: 1,
+  contentDigest: 'sha256:34fb4a031aa016bbfa922c20278d74f677bedc227314a11b59de68f29e84752c',
 };
 
 /** Polls an async check until it returns a value, failing with the worker's output. */
@@ -92,7 +101,7 @@ async function proodDatabase(t, dir) {
   return { db, env: { ...env, PROOD_DB_DRIVER: 'sqlite', PROOD_SQLITE_PATH: path } };
 }
 
-test('the Prood worker runs a requested due-date change on Prood\'s adapters through to the calendar', { skip }, async (t) => {
+test('the Prood worker runs a due-date change and an agent\'s change set on Prood\'s adapters, each in its own workflow', { skip }, async (t) => {
   const { createDraflowHostAdapter, createSystemIdGenerator, createWorkUseCases, createWorkflowApprovalUseCases } = application;
   const dir = mkdtempSync(join(tmpdir(), 'draflow-prood-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -121,14 +130,29 @@ test('the Prood worker runs a requested due-date change on Prood\'s adapters thr
   const as = (userId) => ({ userId, actorType: 'user', channel: 'web' });
   const { project } = unwrap(await work.createProject(as(admin), workspace, { name: 'Release', kind: 'general', visibility: 'workspace' }));
   const { task } = unwrap(await work.createTask(as(admin), project.id, { title: 'Ship the release', dueOn: '2027-01-31' }));
+  const targets = [];
+  for (const title of ['Write the notes', 'Tag the build'])
+    targets.push(unwrap(await work.createTask(as(admin), project.id, { title, dueOn: '2027-01-31' })).task);
   const policies = { adminPolicy: { id: 'due-change.project-admin', revision: 1 }, requesterPolicy: { id: 'due-change.task-requester', revision: 1 } };
-  for (const [policy, approvers] of [[policies.adminPolicy, [admin]], [policies.requesterPolicy, [approver]]])
+  const setPolicies = { adminPolicy: { id: 'agent-change.workspace-admin', revision: 1 }, leadPolicy: { id: 'agent-change.project-lead', revision: 1 } };
+  for (const [policy, approvers] of [
+    [policies.adminPolicy, [admin]],
+    [policies.requesterPolicy, [approver]],
+    [setPolicies.adminPolicy, [admin]],
+    [setPolicies.leadPolicy, [approver]],
+  ])
     await approvals.upsertPolicy({ workspaceId: workspace, policyId: policy.id, revision: policy.revision, mode: 'single', approvalMs: 3 * 86_400_000, approvers });
 
-  // The reference workflow, pinned to the rule Prood publishes, active in the worker's ledger.
+  // Both reference workflows, pinned to the rules Prood publishes, active in the worker's ledger.
   const adapter = createDraflowHostAdapter(deps, workspace);
   const rule = adapter.resolveRule({ id: PROOD_RULE.id, revision: PROOD_RULE.revision });
   assert.equal(rule?.contentDigest, PROOD_RULE.contentDigest);
+  const setRule = adapter.resolveRule({ id: PROOD_CHANGE_SET_RULE.id, revision: PROOD_CHANGE_SET_RULE.revision });
+  assert.equal(setRule?.contentDigest, PROOD_CHANGE_SET_RULE.contentDigest);
+  const routes = {
+    'task.dueChange': { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+    'agent.taskChangeSet': { workflowId: CHANGE_SET_WORKFLOW_ID, triggerNodeId: CHANGE_SET_TRIGGER_ID },
+  };
   const remote = await receivers(t);
   const ledgerPath = join(dir, 'draflow.db');
   const shared = process.env.DRAFLOW_TEST_POSTGRES;
@@ -136,26 +160,26 @@ test('the Prood worker runs a requested due-date change on Prood\'s adapters thr
     ledgerPath,
     organization: workspace,
     adapter: (({ resolveRule, ...ports }) => ports)(adapter),
-    start: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+    routes,
     nodes: [createRuleEvaluateNode({ resolve: adapter.resolveRule })],
     ...(shared && { shared: { connectionString: shared } }),
   });
-  // Prood still delivers I1a's request until I1b-04 (I1b plan D-B3).
   const workflow = dueChangeWorkflow({
     ...policies,
     approvalStepId: 'manager',
     notifyUrl: remote.notifyUrl,
     calendarUrl: remote.calendarUrl,
     rule,
-    i1aPayload: true,
   });
   publisher.host.activate(WORKFLOW_ID, publisher.host.publish(workflow));
+  const sets = changeSetWorkflow({ ...setPolicies, approvalStepId: 'reviewer', notifyUrl: remote.notifyUrl, rule: setRule });
+  publisher.host.activate(CHANGE_SET_WORKFLOW_ID, publisher.host.publish(sets));
   await publisher.close();
 
   // The worker process, as deployed.
   let output = '';
   const worker = spawn(process.execPath, [WORKER, checkout, workspace, ledgerPath], {
-    env: { ...env, ...(shared && { DRAFLOW_POSTGRES_URL: shared }) },
+    env: { ...env, DRAFLOW_WORKFLOW_ROUTES: JSON.stringify(routes), ...(shared && { DRAFLOW_POSTGRES_URL: shared }) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   for (const stream of [worker.stdout, worker.stderr]) stream.on('data', (chunk) => (output += chunk));
@@ -202,6 +226,43 @@ test('the Prood worker runs a requested due-date change on Prood\'s adapters thr
   );
   assert.equal(to('/calendar').length, 1);
   assert.equal(to('/calendar')[0].body.dueOn, requestedDueOn);
+
+  // The requester's agent asks, over MCP, to move two tasks. Two are fewer than the rule's five,
+  // so the set goes to the project lead's policy, and its approver alone sees it.
+  const agent = { userId: requester, actorType: 'agent', channel: 'mcp', clientId: 'release-agent' };
+  const movedTo = '2027-02-14';
+  const { request: set } = unwrap(
+    await approvals.requestAgentTaskChangeSet(agent, {
+      workspaceId: workspace,
+      agentId: 'release-agent',
+      changes: targets.map((target) => ({ taskRef: target.id, dueOn: movedTo })),
+      idempotencyKey: 'worker-change-set',
+    }),
+  );
+  assert.equal(set.status, 'pending');
+  const reviewing = await eventually(async () => {
+    const { items } = unwrap(await approvals.listPendingApprovalRequests(as(approver), workspace));
+    return items.find((item) => item.operationId === set.operationId);
+  }, log);
+  assert.equal(reviewing.targetCount, 2);
+  const forAdmin = unwrap(await approvals.listPendingApprovalRequests(as(admin), workspace)).items;
+  assert.deepEqual(forAdmin.map((item) => item.operationId), [], 'two tasks are not routed to the workspace admin');
+  const denied = await approvals.answerPendingApprovalRequest(as(requester), workspace, reviewing.requestId, { answer: 'approve', requestKey: 'worker-self' });
+  assert.ok(!denied.ok || denied.data.status !== 'accepted', 'the person the agent acts for cannot approve');
+  const approvedSet = unwrap(
+    await approvals.answerPendingApprovalRequest(as(approver), workspace, reviewing.requestId, { answer: 'approve', requestKey: 'worker-set' }),
+  );
+  assert.equal(approvedSet.status, 'accepted');
+
+  const appliedSet = await eventually(async () => {
+    const { request: latest } = unwrap(await approvals.getChangeSetRequest(as(requester), workspace, set.operationId));
+    return latest.status === 'applied' && latest;
+  }, log);
+  assert.equal(appliedSet.targetCount, 2);
+  for (const target of targets) assert.equal(unwrap(await work.getTask(as(requester), target.id)).task.dueOn, movedTo);
+  await eventually(() => to('/notify').length === 2, log);
+  assert.deepEqual(to('/notify')[1].body, { operationId: set.operationId, result: 'applied', targetCount: 2 });
+  assert.equal(to('/calendar').length, 1, 'a change set is reflected nowhere outside Prood');
 
   // A stop request ends the process cleanly.
   worker.kill('SIGTERM');
