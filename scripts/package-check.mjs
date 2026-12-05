@@ -185,7 +185,40 @@ const routed = await new ExecutionEngine({ registry: ruleRegistry }).run(createW
 const matched = /** @type {any} */ (routed.runData['r']?.[0]?.output?.['main']?.[0]?.[0]?.json?.['rule']);
 if (routed.status !== 'success' || JSON.stringify(matched?.output) !== '{"approvalRoute":"projectAdmin"}')
   throw new Error('Unexpected Rule Evaluate result: ' + JSON.stringify(matched));
-console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluate routed 1 item to Matched');
+// The same node evaluates a pinned decision table through @draflow/rules/table (R2-06).
+/** @type {import('@draflow/rules/table').ResolvedDecisionTable} */
+const routeTable = {
+  definition: {
+    schema: 'draflow.decisionTable', schemaVersion: 1, id: 'due-change.approval-route', revision: 1, semanticsVersion: 'strict/1', hitPolicy: 'first',
+    inputSchema: dueChange.definition.inputSchema,
+    outputSchema: { id: 'due-change.approval-route', revision: 1, type: 'object', fields: { approvalRoute: { type: 'string', required: true, nullable: false } } },
+    rows: [{ id: 'long-delay', when: { field: 'delayDays', op: 'gte', value: 14 }, then: { approvalRoute: 'workspaceAdmin' } }],
+    default: { then: { approvalRoute: 'none' } },
+  },
+  contentDigest: 'sha256:package-check-table',
+  dependencies: [],
+};
+const tableRun = await new ExecutionEngine({
+  registry: new NodeRegistry().registerAll([manualTriggerNode, setNode])
+    .register(createRuleEvaluateNode({ resolve: ({ id, revision }) => id === routeTable.definition.id && revision === 1 ? routeTable : undefined })),
+}).run(createWorkflow({
+  id: 'packed-table', name: 'Packed table',
+  nodes: [
+    createNode({ id: 'm', type: 'draflow.manualTrigger', name: 'Manual', position: { x: 0, y: 0 } }),
+    createNode({ id: 's', type: 'draflow.set', name: 'Set', position: { x: 240, y: 0 },
+      parameters: { mode: 'manual', includeOtherFields: false, assignments: [{ name: 'delayDays', value: '21', type: 'number' }] } }),
+    createNode({ id: 'r', type: RULE_EVALUATE_NODE_TYPE, name: 'Route', position: { x: 480, y: 0 },
+      parameters: { ruleId: 'due-change.approval-route', revision: 1, contentDigest: 'sha256:package-check-table' } }),
+  ],
+  connections: [
+    createConnection({ node: 'm', port: 'main', index: 0 }, { node: 's', port: 'main', index: 0 }),
+    createConnection({ node: 's', port: 'main', index: 0 }, { node: 'r', port: 'main', index: 0 }),
+  ],
+})).done;
+const tableHit = /** @type {any} */ (tableRun.runData['r']?.[0]?.output?.['main']?.[0]?.[0]?.json?.['rule'])?.hit;
+if (tableRun.status !== 'success' || JSON.stringify(tableHit) !== '{"kind":"row","id":"long-delay","index":0}')
+  throw new Error('Unexpected Rule Evaluate table result: ' + JSON.stringify(tableHit));
+console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluate routed 1 item to Matched, by a rule and by a decision table row');
 `);
   writeFileSync(join(host, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {

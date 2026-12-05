@@ -212,7 +212,7 @@ R2 の到達点は次のとおり。
 | R2-03 | digest の規約（完了） | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
 | R2-04 | 差分（完了） | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
 | R2-05 | 保存テストと公開前の検証（完了） | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
-| R2-06 | Rule Evaluate ノードの決定表対応 | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
+| R2-06 | Rule Evaluate ノードの決定表対応（完了） | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
 | R2-07 | キットの公開契約（kit 0.4.0） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
 | R2-08 | 縦断試験 | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
 | R2-P1 | Prood の定義の保存と公開 | Prood（`draflow-adapter.ts` の定数を置き換える） | kit 0.4.0 の `rulePublication` の case に、SQLite と PostgreSQL で合格する。新しい公開の digest は規約どおり。既存2ルールの扱いは D-R2-4 の決定に従う |
@@ -246,6 +246,7 @@ R2 の到達点は次のとおり。
   - **R2-03：** `manage`（digest の規約だけ）は 2.25 KB（2,301 B）gzip で、予算を 2.7 KB にした。root と `table` は変わらない。
   - **R2-04：** 差分を足して `manage` は 3.59 KB（3,680 B）gzip になり、予算を 4.4 KB に改めた。
   - **R2-05：** 保存テストと公開前の検証を足して `manage` は 9.56 KB（9,785 B）gzip になり、予算を 11.5 KB に改めた。保存テストを実行するため、規則と決定表の評価器を両方含む。公開の処理はホストのサーバーで行うものなので、ブラウザ向けの予算としては扱わない。
+  - **R2-06：** rule-node（rules と `table` を外部にした値）は決定表に対応して 1.98 KB（2,026 B）gzip になり、予算を R1b の 2.1 KB から 2.4 KB に改めた。rules の各入口の値は変わらない。
   - **root：** main（`0fecf69`）で 5,437 B。R2-01 で検査の共通部分（版・見出し・出力・条件の検査と、`checkResolved` の文書の検査）を `table` から使えるように切り出し、5,499 B（+62 B）になった。予算 6.3 KB の範囲内である。
 
 ## 7. 実施の記録
@@ -306,3 +307,13 @@ R2 の到達点は次のとおり。
 - **実行：** 定義と保存テストの両方が検証に通り、`target.id` が定義の `id` と同じときだけ実行する。各 case を `conditions` の trace で評価し、書かれた期待値だけを比べて、違ったもの（`status`・`output`・`hit`・`issueCode`）を返す。規則に `hit` を期待した case は必ず不合格になる。
 - **公開前の検証：** ADR 0005 の5のとおり。digest を先に算出し、その digest で wrapper を作って検証する。検証に通らない候補には保存テストを実行しない。`previous` があれば差分を返す。
 - **確かめたこと：** vitest 664 件（`packages/rules/test/publication.test.ts` の 17 件を追加）、`pnpm typecheck`、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から revision 2 が公開できること、行を逆順にした候補が保存テストで止まることを確かめる）。
+
+### R2-06（Rule Evaluate ノードの決定表対応）
+
+- **解決：** パラメーターは変えていない。解決した文書の `schema` が `draflow.decisionTable` なら `validateDecisionTable` と `evaluateDecisionTable` を、それ以外は従来どおり `validateRuleDefinition` と `evaluateRule` を使う。`schema` は検証の前に自分のプロパティの値として読み、ホストの getter を動かさない。規則でも決定表でもない文書は、規則として検査され `not_a_rule` で失敗する。
+- **型：** `RuleResolver` は `ResolvedRuleDefinition | ResolvedDecisionTable` を返せるようになった（`ResolvedDefinition`）。規則だけを返す既存の resolver はそのまま型が合う。`RuleEvaluateResult` に決定表の `matched`（`hit` 付き）と `notMatched` を足した。
+- **出力：** 行と既定値は Matched、既定値のない未一致は Not matched へ流す。`json.rule` は `status`・`hit`・`output`・`evidence`・`trace`（`{ rows }`）を持つ。`value` は規則と同じく載せない。
+- **失敗：** UNIQUE の競合は新しいエラーコード `rule_conflict` で、メッセージに当たった行の `id` を載せる（定義のデータで、入力の値ではない）。それ以外の `invalid` は従来どおり `rule_input_invalid` である。
+- **上限：** ホストは `tableLimits`（`maxRows`）をノードの作成時に渡せる。条件と入出力の上限は `limits` を共有する。
+- **依存：** rule-node が import する rules の subpath は `./table` だけで、境界試験がそれを検査する。`./manage` と `./state` は import しない。
+- **確かめたこと：** vitest（`packages/rule-node/test/node.test.ts` に決定表の 8 件を追加。既存の規則の試験は変えずに通る）、`pnpm typecheck`、サーバーの試験（`apps/server/test/rule-node.test.mjs` に、`NodeHost` の再起動後に同じ revision の決定表で行と既定値に振り分ける試験と、UNIQUE の競合で run が失敗する試験を追加）、`pnpm size`、`pnpm package:check`（tarball から決定表の行に振り分ける）。

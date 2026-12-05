@@ -59,6 +59,7 @@ registry.register(createRuleEvaluateNode({
   | `rule_reference_mismatch` | 返った定義の id・revision・digest が固定した値と一致しない |
   | `unknown_input_mapping` | `inputs` に宣言外の field がある |
   | `rule_input_invalid` | 1件でも item が `invalid` になった |
+  | `rule_conflict` | UNIQUE の決定表で、1件でも item が2行以上に当たった（R2-06、ADR 0005 の10）。message は当たった行の `id` を持つ |
 
 - **外部作用。** `externalEffect: 'none'` を宣言する。公開 preview はノードの先の分岐まで辿り、ノード自身の外部作用は出さない。
 

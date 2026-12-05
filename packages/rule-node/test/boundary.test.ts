@@ -1,7 +1,8 @@
 /// <reference types="node" />
 /**
  * Package boundaries for @draflow/rule-node (docs/rules-r1b-plan.md):
- * - its runtime dependencies are @draflow/core and @draflow/rules only;
+ * - its runtime dependencies are @draflow/core and @draflow/rules only, and of the rules
+ *   subpaths it imports `./table` alone (ADR 0005 section 9), never `./manage` or `./state`;
  * - it takes only types from @draflow/core, so it adds no core code of its own;
  * - it reads no clock, randomness or IO except through the node context;
  * - no other package depends on it: hosts opt in by registering the node. The one
@@ -72,12 +73,12 @@ describe('@draflow/rule-node boundaries', () => {
     expect(RULE_EVALUATE_NODE_TYPE).toBe('draflow.ruleEvaluate');
   });
 
-  it('imports its own modules, @draflow/rules, and only types from @draflow/core', () => {
+  it('imports its own modules, @draflow/rules and its table subpath, and only types from @draflow/core', () => {
     for (const file of sources(join(ruleNode, 'src'))) {
       for (const { specifier, typeOnly } of references(readFileSync(file, 'utf8'))) {
         const where = `${relative(root, file)}: ${specifier}`;
         if (specifier === '@draflow/core') expect(typeOnly, where).toBe(true);
-        else expect(specifier, where).toMatch(/^(?:\.\.?\/|@draflow\/rules$)/);
+        else expect(specifier, where).toMatch(/^(?:\.\.?\/|@draflow\/rules(?:\/table)?$)/);
       }
     }
   });

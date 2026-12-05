@@ -1,5 +1,6 @@
 // R1b-03: the optional Rule Evaluate node runs in the persistent host. Hosts register it next
-// to the standard nodes; apps/server itself does not depend on @draflow/rule-node.
+// to the standard nodes; apps/server itself does not depend on @draflow/rule-node. R2-06 adds
+// a pinned decision table routed the same way, before and after a restart.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -57,15 +58,48 @@ function edge(from, to, fromIndex = 0) {
   return { id: `${from}-${fromIndex}-${to}`, from: { node: from, port: 'main', index: fromIndex }, to: { node: to, port: 'main', index: 0 } };
 }
 
+/** The approval route table (ADR 0005), published as `revision`: rows, then a default. */
+function routeTable(revision) {
+  return {
+    definition: {
+      schema: 'draflow.decisionTable',
+      schemaVersion: 1,
+      id: 'due-change.approval-route',
+      revision,
+      semanticsVersion: 'strict/1',
+      hitPolicy: 'first',
+      inputSchema: dueChange(3).definition.inputSchema,
+      outputSchema: dueChange(3).definition.outputSchema,
+      rows: [
+        // Revision 2 would send every delay to the workspace admin.
+        { id: 'long-delay', when: { field: 'delayDays', op: 'gte', value: revision === 1 ? 14 : 0 }, then: { approvalRoute: 'workspaceAdmin' } },
+        { id: 'short-delay', when: { field: 'delayDays', op: 'gte', value: 1 }, then: { approvalRoute: 'projectLead' } },
+      ],
+      default: { then: { approvalRoute: 'none' } },
+    },
+    contentDigest: `sha256:approval-route-${revision}`,
+    dependencies: [],
+  };
+}
+
+/** A host's published decision tables, looked up exactly like rules. */
+function publishedTables(...revisions) {
+  const calls = [];
+  const resolve = ({ id, revision }) => {
+    calls.push({ id, revision });
+    return id === 'due-change.approval-route' && revisions.includes(revision) ? routeTable(revision) : undefined;
+  };
+  return { calls, resolve };
+}
+
+const RULE_PIN = { ruleId: 'due-change.long-delay-route', revision: 3, contentDigest: 'sha256:due-change-3' };
+const TABLE_PIN = { ruleId: 'due-change.approval-route', revision: 1, contentDigest: 'sha256:approval-route-1' };
+
 /** event → [wait] → Route (Rule Evaluate) → matched / notMatched */
-function routing({ wait } = {}) {
+function routing({ wait, pin = RULE_PIN } = {}) {
   const nodes = [
     node('a', 'event'),
-    node('route', RULE_EVALUATE_NODE_TYPE, {
-      ruleId: 'due-change.long-delay-route',
-      revision: 3,
-      contentDigest: 'sha256:due-change-3',
-    }),
+    node('route', RULE_EVALUATE_NODE_TYPE, { ...pin }),
     node('matched', 'draflow.noOp'),
     node('notMatched', 'draflow.noOp'),
   ];
@@ -100,6 +134,13 @@ async function routed(host, runId) {
   const run = await host.history.get('due-change', runId);
   const output = run.tasks.find((row) => row.nodeId === 'route').task.output.main;
   return output.map((items) => items.map((item) => [item.json.task, item.json.rule.status, item.json.rule.output ?? null]));
+}
+
+/** Each routed item's task, status and table hit. */
+async function hits(host, runId) {
+  const run = await host.history.get('due-change', runId);
+  const output = run.tasks.find((row) => row.nodeId === 'route').task.output.main;
+  return output.map((items) => items.map((item) => [item.json.task, item.json.rule.status, item.json.rule.hit ?? null]));
 }
 
 test('a published workflow routes items by its pinned rule revision', async (t) => {
@@ -187,5 +228,53 @@ test('an invalid input fails the run without recording the value', async (t) => 
   const route = run.tasks.find((row) => row.nodeId === 'route').task;
   assert.match(route.error.message, /^rule_input_invalid: .*type_mismatch \(field delayDays\)$/);
   assert.equal(JSON.stringify(route.error).includes('SECRET'), false);
+  assert.equal(run.tasks.some((row) => row.nodeId === 'matched' || row.nodeId === 'notMatched'), false);
+});
+
+const tableRequests = {
+  key: 'table-requests',
+  items: [{ json: { delayDays: 21, task: 'T-1' } }, { json: { delayDays: 3, task: 'T-2' } }, { json: { delayDays: 0, task: 'T-3' } }],
+};
+
+test('a run resumed after a restart evaluates the same pinned decision table, rows and default', async (t) => {
+  const path = database(t);
+  const first = open(t, path, publishedTables(1));
+  first.activate('due-change', first.publish(routing({ wait: Date.now() + 86_400_000, pin: TABLE_PIN })));
+  const id = first.accept('due-change', 'a', tableRequests);
+  await until(() => first.receipt(id).state === 'waiting');
+  await first.close();
+
+  // Revision 2 is published by now; the run still evaluates revision 1.
+  const tables = publishedTables(1, 2);
+  const restarted = open(t, path, tables);
+  restarted.resolveWait(id, restarted.waitInfo(id).token, 'event');
+  await until(() => restarted.receipt(id).outcome === 'success');
+  assert.deepEqual(await hits(restarted, id), [
+    [
+      ['T-1', 'matched', { kind: 'row', id: 'long-delay', index: 0 }],
+      ['T-2', 'matched', { kind: 'row', id: 'short-delay', index: 1 }],
+      ['T-3', 'matched', { kind: 'default' }],
+    ],
+    [],
+  ]);
+  assert.deepEqual((await routed(restarted, id))[0].map(([, , output]) => output.approvalRoute), ['workspaceAdmin', 'projectLead', 'none']);
+  assert.deepEqual(tables.calls, [{ id: 'due-change.approval-route', revision: 1 }]);
+});
+
+test('a UNIQUE conflict fails the run and routes nothing', async (t) => {
+  const unique = {
+    resolve: ({ id, revision }) => {
+      const table = id === 'due-change.approval-route' && revision === 1 ? routeTable(1) : undefined;
+      if (table) table.definition.hitPolicy = 'unique';
+      return table;
+    },
+  };
+  const host = open(t, database(t), unique);
+  host.activate('due-change', host.publish(routing({ pin: TABLE_PIN })));
+  const id = host.accept('due-change', 'a', { key: 'conflict', items: [{ json: { delayDays: 21 } }] });
+  await until(() => host.receipt(id).outcome === 'error');
+  const run = await host.history.get('due-change', id);
+  const route = run.tasks.find((row) => row.nodeId === 'route').task;
+  assert.match(route.error.message, /^rule_conflict: .*conflict\/multiple_rows_matched at \/rows \(rows long-delay, short-delay\)$/);
   assert.equal(run.tasks.some((row) => row.nodeId === 'matched' || row.nodeId === 'notMatched'), false);
 });

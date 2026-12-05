@@ -12,6 +12,7 @@ import {
   type WorkflowNode,
 } from '@draflow/core';
 import type { ResolvedRuleDefinition } from '@draflow/rules';
+import type { ResolvedDecisionTable } from '@draflow/rules/table';
 import { createRuleEvaluateNode, RULE_EVALUATE_NODE_TYPE, type RuleReference, type RuleResolver } from '../src/index.js';
 
 /** The due-date change rule from the extension proposal (6.3). */
@@ -79,12 +80,13 @@ const sinkType: NodeType = {
 interface Setup {
   resolve?: RuleResolver;
   limits?: Parameters<typeof createRuleEvaluateNode>[0]['limits'];
+  tableLimits?: Parameters<typeof createRuleEvaluateNode>[0]['tableLimits'];
   parameters?: Record<string, ParamValue>;
   settings?: WorkflowNode['settings'];
   items: Item[];
 }
 
-function setup({ resolve = () => dueChangeRule(), limits, parameters = {}, settings, items }: Setup) {
+function setup({ resolve = () => dueChangeRule(), limits, tableLimits, parameters = {}, settings, items }: Setup) {
   const calls: RuleReference[] = [];
   const node = createRuleEvaluateNode({
     resolve: (reference, signal) => {
@@ -92,6 +94,7 @@ function setup({ resolve = () => dueChangeRule(), limits, parameters = {}, setti
       return resolve(reference, signal);
     },
     ...(limits === undefined ? {} : { limits }),
+    ...(tableLimits === undefined ? {} : { tableLimits }),
   });
   const registry = new NodeRegistry().registerAll([sourceType, sinkType, node]);
   const errorOutput = settings?.onError === 'errorOutput';
@@ -305,5 +308,140 @@ describe('Rule Evaluate node', () => {
     expect(node.meta.externalEffect).toBe('none');
     expect(node.ports.outputs.map((port) => port.label)).toEqual(['Matched', 'Not matched']);
     expect(node.errorModes).toEqual(['errorOutput']);
+  });
+});
+
+/** The approval route table (ADR 0005): two rows tried in order, then a default. */
+function routeTable(change: (definition: ResolvedDecisionTable['definition'] & Record<string, any>) => void = () => {}): ResolvedDecisionTable {
+  const resolved: ResolvedDecisionTable = {
+    definition: {
+      schema: 'draflow.decisionTable',
+      schemaVersion: 1,
+      id: 'due-change.approval-route',
+      revision: 2,
+      semanticsVersion: 'strict/1',
+      hitPolicy: 'first',
+      inputSchema: {
+        id: 'due-change.approval-facts',
+        revision: 1,
+        fields: { delayDays: { type: 'number', integer: true, required: true, nullable: false } },
+      },
+      outputSchema: {
+        id: 'due-change.approval-route',
+        revision: 1,
+        type: 'object',
+        fields: { approvalRoute: { type: 'string', required: true, nullable: false } },
+      },
+      rows: [
+        { id: 'long-delay', when: { field: 'delayDays', op: 'gte', value: 14 }, then: { approvalRoute: 'workspaceAdmin' } },
+        { id: 'short-delay', when: { field: 'delayDays', op: 'gte', value: 1 }, then: { approvalRoute: 'projectLead' } },
+      ],
+      default: { then: { approvalRoute: 'none' } },
+    },
+    contentDigest: 'sha256:approval-route-2',
+    dependencies: [],
+  };
+  change(resolved.definition);
+  return resolved;
+}
+
+const tablePin = { ruleId: 'due-change.approval-route', revision: 2, contentDigest: 'sha256:approval-route-2' };
+
+describe('Rule Evaluate node with a decision table', () => {
+  const table = (options: Omit<Setup, 'parameters'> & { parameters?: Record<string, ParamValue> }) =>
+    setup({ resolve: () => routeTable(), ...options, parameters: { ...tablePin, ...options.parameters } });
+
+  it('routes a row and the default to Matched with the hit, and records which row', async () => {
+    const { routed, calls } = table({ items: items({ delayDays: 21, task: 'T-1' }, { delayDays: 3, task: 'T-2' }, { delayDays: 0, task: 'T-3' }) });
+    const { result, matched, notMatched } = await routed();
+    expect(result.status).toBe('success');
+    expect(notMatched).toEqual([]);
+    expect(matched.map((json) => [json.task, (json.rule as any).hit, (json.rule as any).output])).toEqual([
+      ['T-1', { kind: 'row', id: 'long-delay', index: 0 }, { approvalRoute: 'workspaceAdmin' }],
+      ['T-2', { kind: 'row', id: 'short-delay', index: 1 }, { approvalRoute: 'projectLead' }],
+      ['T-3', { kind: 'default' }, { approvalRoute: 'none' }],
+    ]);
+    expect(matched[0]?.rule).toEqual({
+      status: 'matched',
+      hit: { kind: 'row', id: 'long-delay', index: 0 },
+      output: { approvalRoute: 'workspaceAdmin' },
+      evidence: {
+        definition: { id: tablePin.ruleId, revision: 2, contentDigest: tablePin.contentDigest },
+        semanticsVersion: 'strict/1',
+        inputSchema: { id: 'due-change.approval-facts', revision: 1 },
+        outputSchema: { id: 'due-change.approval-route', revision: 1 },
+        dependencies: [],
+      },
+      trace: {
+        rows: [
+          { row: 'long-delay', result: 'true', conditions: [{ path: '/rows/0/when', op: 'gte', field: 'delayDays', result: 'true' }] },
+          { row: 'short-delay', result: 'skipped', conditions: [{ path: '/rows/1/when', op: 'gte', field: 'delayDays', result: 'skipped' }] },
+        ],
+      },
+    });
+    expect(calls).toEqual([{ id: tablePin.ruleId, revision: 2 }]);
+  });
+
+  it('routes no match to Not matched when the table has no default', async () => {
+    const { routed } = table({ resolve: () => routeTable((d) => delete d.default), items: items({ delayDays: 0 }, { delayDays: 5 }) });
+    const { matched, notMatched } = await routed();
+    expect(notMatched).toHaveLength(1);
+    expect(notMatched[0]?.rule).toMatchObject({ status: 'notMatched', trace: { rows: [{ result: 'false' }, { result: 'false' }] } });
+    expect(notMatched[0]?.rule).not.toHaveProperty('hit');
+    expect(notMatched[0]?.rule).not.toHaveProperty('output');
+    expect(matched.map((json) => (json.rule as any).hit.id)).toEqual(['short-delay']);
+  });
+
+  it('omits the trace when asked', async () => {
+    const { routed } = table({ parameters: { trace: 'none' }, items: items({ delayDays: 21 }) });
+    const { matched } = await routed();
+    expect(matched[0]?.rule).not.toHaveProperty('trace');
+    expect(matched[0]?.rule).toHaveProperty('hit.id', 'long-delay');
+  });
+
+  describe('fails, routing nothing, when', () => {
+    async function failure(options: Omit<Setup, 'parameters'> & { parameters?: Record<string, ParamValue> }) {
+      const { result, matched, notMatched } = await table(options).routed();
+      expect(result.status).toBe('error');
+      expect([...matched, ...notMatched]).toEqual([]);
+      return result.error?.message ?? '';
+    }
+
+    it('a UNIQUE table matches more than one row, naming the rows', async () => {
+      const unique = () => routeTable((d) => (d.hitPolicy = 'unique'));
+      expect(await failure({ resolve: unique, items: items({ delayDays: 3 }, { delayDays: 21 }) })).toBe(
+        'rule_conflict: Rule "due-change.approval-route" revision 2 matched more than one row for item 1: conflict/multiple_rows_matched at /rows (rows long-delay, short-delay)',
+      );
+    });
+
+    it('an item is invalid, without putting its values in the message', async () => {
+      const message = await failure({ items: items({ delayDays: 'SECRET-14' }) });
+      expect(message).toBe(
+        'rule_input_invalid: Rule "due-change.approval-route" revision 2 is invalid for item 0: invalid_input/type_mismatch (field delayDays)',
+      );
+    });
+
+    it('the table is invalid, judged by the host limits', async () => {
+      expect(await failure({ resolve: () => routeTable((d) => ((d as any).hitPolicy = 'collect')), items: items({ delayDays: 3 }) })).toMatch(
+        /^rule_definition_invalid: .*unknown_hit_policy at \/hitPolicy/,
+      );
+      expect(await failure({ tableLimits: { maxRows: 1 }, items: items({ delayDays: 3 }) })).toMatch(/^rule_definition_invalid: .*too_many_rows/);
+      expect(await failure({ limits: { maxConditions: 1 }, items: items({ delayDays: 3 }) })).toMatch(/^rule_definition_invalid: .*too_many_conditions/);
+    });
+
+    it('the host returns another table, revision or content', async () => {
+      for (const change of [(d: any) => (d.id = 'other.table'), (d: any) => (d.revision = 3)]) {
+        expect(await failure({ resolve: () => routeTable(change), items: items({ delayDays: 3 }) })).toMatch(/^rule_reference_mismatch: /);
+      }
+      expect(await failure({ resolve: () => ({ ...routeTable(), contentDigest: 'sha256:changed' }), items: items({ delayDays: 3 }) })).toMatch(
+        /^rule_reference_mismatch: /,
+      );
+    });
+
+    it('the definition is neither a rule nor a decision table', async () => {
+      expect(await failure({ resolve: () => routeTable((d) => ((d as any).schema = 'draflow.state')), items: items({ delayDays: 3 }) })).toMatch(
+        /^rule_definition_invalid: .*not_a_rule/,
+      );
+    });
   });
 });
