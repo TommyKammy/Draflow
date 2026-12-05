@@ -220,6 +220,17 @@ describe('the check before publishing', () => {
     expect(await checkPublication({ candidate: { ...rule, schema: 'draflow.state' } })).toMatchObject({ reasons: ['invalid_definition'], issues: [{ reason: 'not_a_rule' }] });
   });
 
+  it('checks the candidate as it was when the call began, whatever the caller edits meanwhile', async () => {
+    const request = { candidate: candidate((d) => (d.revision = 2)), previous: published(), tests: tests() };
+    const digest = await computeContentDigest(candidate((d) => (d.revision = 2)));
+    const pending = checkPublication(request);
+    request.candidate.revision = 1;
+    request.candidate.rows.reverse();
+    const check = await pending;
+    expect(check).toMatchObject({ publishable: true, contentDigest: digest.ok && digest.contentDigest, tests: { passed: true } });
+    expect(check.changes).toEqual([{ part: 'header', change: 'changed', path: '/revision', before: 1, after: 2 }]);
+  });
+
   it('leaves what it is given unchanged', async () => {
     const request = { candidate: candidate((d) => (d.revision = 2)), previous: published(), tests: tests() };
     const text = JSON.stringify(request);

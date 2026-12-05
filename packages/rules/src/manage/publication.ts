@@ -4,7 +4,7 @@ import { validateRuleDefinition } from '../definition.js';
 import { TABLE_SCHEMA, validateDecisionTable } from '../table/definition.js';
 import type { ResolvedDecisionTable } from '../table/types.js';
 import { canonicalJson } from './canonical.js';
-import { computeContentDigest } from './digest.js';
+import { digestOf } from './digest.js';
 import { type DefinitionChange, diffDefinitions } from './diff.js';
 import { equal, own } from './json.js';
 import { runSavedTests, type SavedTestOptions, type SavedTestReport, type SavedTests } from './tests.js';
@@ -53,22 +53,27 @@ export interface PublicationCheck {
  * the saved tests. Stores nothing: publishing, and keeping revisions immutable, are the
  * host's. Same content under the previous revision is compared by content, not by digest,
  * since revisions published before the rule keep their stored digests (ADR 0005 section 4).
- * Rejects only when there is no WebCrypto.
+ * `previous` and `tests` are read after the digest, the candidate is checked as it was
+ * when the call began. Rejects only when there is no WebCrypto.
  */
 export async function checkPublication(request: PublicationRequest, options: SavedTestOptions = {}): Promise<PublicationCheck> {
   const reasons = new Set<PublicationReason>();
   const ruleLimits = typeof options === 'object' && options !== null && options.limits !== undefined ? { limits: options.limits } : {};
   const issues: DecisionIssue[] = [];
   const check: PublicationCheck = { publishable: false, reasons: [], issues };
-  const candidate = own(request, 'candidate');
-  const digest = await computeContentDigest(candidate, ruleLimits);
-  if (!digest.ok) {
-    issues.push(...digest.issues);
+  const given = own(request, 'candidate');
+  const canonical = canonicalJson(given, ruleLimits);
+  if (!canonical.ok) {
+    issues.push(...canonical.issues);
     reasons.add('invalid_definition');
     return finish(check, reasons);
   }
-  check.contentDigest = digest.contentDigest;
-  const resolved = { definition: candidate, contentDigest: digest.contentDigest, dependencies: [] } as unknown as ResolvedRuleDefinition & ResolvedDecisionTable;
+  // Everything after the await checks a private copy taken with the digest's text, so a
+  // caller editing the candidate meanwhile cannot make the digest describe other content.
+  // The copy is the checked plain data written back, in its own key order for issue paths.
+  const candidate: unknown = JSON.parse(JSON.stringify(given));
+  check.contentDigest = await digestOf(canonical.json);
+  const resolved = { definition: candidate, contentDigest: check.contentDigest, dependencies: [] } as unknown as ResolvedRuleDefinition & ResolvedDecisionTable;
   const valid = own(candidate, 'schema') === TABLE_SCHEMA ? validateDecisionTable(resolved, options) : validateRuleDefinition(resolved, options);
   if (!valid.ok) {
     issues.push(...valid.issues);
