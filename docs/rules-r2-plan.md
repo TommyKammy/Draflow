@@ -29,7 +29,7 @@ R2 の到達点は次のとおり。
 
 ## 2. 決めること
 
-推奨案を先に書く。**PO の判断が要るのは D-R2-5（公開の持ち主）、D-R2-6（管理画面の置き場所）、D-R2-4（既存 digest の移行）である。** それ以外は推奨案で進め、異論があればレビューで直す。
+推奨案を先に書く。PO の判断が要った D-R2-4（既存 digest の移行）、D-R2-5（公開の持ち主）、D-R2-6（管理画面の置き場所）は、2026-12-05 にすべて推奨案で確定した。それ以外も推奨案で進める。決定は [ADR 0005](adr/0005-decision-tables-publication.md) に記録した（R2-00）。
 
 ### D-R2-1　決定表の文書の形
 
@@ -74,6 +74,7 @@ R2 の到達点は次のとおり。
 - **評価の順序：**
   - **FIRST：** `rows` を配列の順に評価し、最初に当たった行で止める。後ろの行は trace で `skipped` になる。
   - **UNIQUE：** 競合を見つけるため、全行を評価する（行をまたいだ短絡はしない）。行の中の `all`・`any` の短絡は R1a と同じである。
+  - **行の中の `invalid`：** どちらの hitPolicy でも、そこで止めて表全体を `invalid` にする。後ろの行は `skipped` になる。
 - **trace：** 行ごとに `{ row, result, conditions }` を持つ。`conditions` は R1a の `TraceEntry` で、path は表の中の JSON Pointer（`/rows/0/when/all/1` など）。
 - **理由：**
   - **ノードとの互換：** 3状態のままにすれば、Rule Evaluate ノードの2出力と `invalid` の扱いをそのまま使える（D-R2-7）。
@@ -99,14 +100,14 @@ R2 の到達点は次のとおり。
   - **キーの順序に依存しない：** Prood の今の算出（`JSON.stringify`）は、定数の書き方を変えただけで digest が変わる。保存先を変えたり DB の JSON 型を通したりすれば、キーの順序は保たれない。
   - **認可には使わない：** digest は参照の情報であって、認可の根拠にはしない（企画書 6.3）。本書の規約もこれを変えない。
 
-### D-R2-4　既存 digest の移行（PO）
+### D-R2-4　既存 digest の移行（PO、2026-12-05 に推奨案で確定）
 
 - **推奨（案 A）：** 公開済みの revision は、保存した digest のまま使う。新しい規約は、次に公開する revision から適用する。
   - **理由：** digest は revision とともに固定された参照である。Workflow の Rule Evaluate ノードは `contentDigest` を固定して持つ。算出し直すと、公開済みの Workflow と実行中の run の参照が一致しなくなり、ノードがエラーで止まる（R1b の固定参照）。
   - **影響：** Prood の `due-change.long-delay-route@1` と `agent-change.route@1` は今の digest のまま残る。規約に合わない digest であることは、R2-P1 で Prood の記録に注記する。
 - **案 B：** 両ルールを、規約どおりの digest で revision 2 として公開し直し、Workflow の参照も revision 2 に上げる。規約がすべての revision でそろう代わりに、Workflow の公開と、実行中の run の扱い（旧 revision の保持）が必要になる。
 
-### D-R2-5　公開の持ち主（PO）
+### D-R2-5　公開の持ち主（PO、2026-12-05 に推奨案で確定）
 
 - **推奨（案 A）：** ホスト（Prood）が定義を保存し、公開する。Draflow は headless の API とキットの契約を配る。
   - **Draflow が配るもの（`@draflow/rules/manage`）：**
@@ -125,7 +126,7 @@ R2 の到達点は次のとおり。
   - **企画書 6.3 の延長：** 「初期はホストのJSON配置でよく、管理UIはR2」。保存先をホストに置いたまま、公開に要る部品を足す。
 - **案 B：** Draflow のサーバー（`apps/server`）に定義のストアと管理 API を持たせ、ホストはそこから解決する。Draflow 単体でも公開管理が完結する代わりに、上の二重の正本を抱える。
 
-### D-R2-6　管理画面の置き場所（PO）
+### D-R2-6　管理画面の置き場所（PO、2026-12-05 に推奨案で確定）
 
 - **推奨：** R2 は headless の API とキットの契約までとする。画面は扱わない。
   - **Draflow の画面：** revision の一覧、差分の表示、保存テストの実行と結果、決定表の編集は、R1c の `rule-designer`（Designer／Simulator、企画書 6.4）で作る。R1c は同じ validator・evaluator・`manage` の API を使う。
@@ -174,7 +175,7 @@ R2 の到達点は次のとおり。
   - **期待値：** `status` は必須。`output`・`hit`・`issueCode` は書いたものだけを比べる。`hit` は結果と同じ形（`{ kind: 'row', id }` か `{ kind: 'default' }`）で書く。行の `id` が `default` でも、その行と既定値を取り違えない。
   - **実行：** `runSavedTests` は各 case を評価し、合否と実際の結果（`conditions` の trace 付き）を返す。`checkPublication` はこれを実行し、1件でも不合格なら `publishable: false` にする。
   - **revision との関係：** テストは `target.id` だけを指し、revision は指さない。定義の revision をまたいで使い続け、意味が変わったところでテストを直す。テストを直しても定義の digest は変わらない。
-  - **上限：** case 数と1件の入力の大きさに上限を置く。入力は R1a の入力の上限で検査する。
+  - **上限：** case 数（既定 256）と1件の入力の大きさに上限を置く。入力は R1a の入力の上限で検査する。
 - **理由：**
   - **定義と分ける：** テストを定義に入れると、テストを足すだけで新しい revision と digest が要る。
   - **移行の回帰データ：** 企画書 6.4 は、既存の条件を置き換えるときに「旧条件の意味を回帰データで固定してから移行」することを求める。保存テストはその回帰データの置き場所になる。
@@ -195,7 +196,7 @@ R2 の到達点は次のとおり。
 - 管理画面と決定表の編集画面（D-R2-6）。R1c で扱う。
 - 汎用の Inbox（U1）。
 - Prood の Phase 8.4 の自動化ルールの置き換え（R1b-04 の判断のまま）。
-- 定義のストアを Draflow のサーバーに持つこと（D-R2-5 の案 B を採らない場合）。
+- 定義のストアを Draflow のサーバーに持つこと（D-R2-5 で案 A を採った）。
 - digest を認可の根拠にすること。
 - S2・H2。
 
@@ -205,7 +206,7 @@ R2 の到達点は次のとおり。
 
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
-| R2-00 | 本書の決定の記録 | `docs/adr/0005-decision-tables-publication.md`、`docs/adr/0001-rules-package.md` | D-R2-1〜D-R2-10 と PO の決定が記録される。ADR 0001 の subpath の一覧と依存の向きを更新する |
+| R2-00 | 本書の決定の記録（完了） | `docs/adr/0005-decision-tables-publication.md`、`docs/adr/0001-rules-package.md` | D-R2-1〜D-R2-10 と PO の決定が記録される。ADR 0001 の subpath の一覧と依存の向きを更新する |
 | R2-01 | 決定表の型と検証、`table` subpath の骨組み | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
 | R2-02 | 決定表の評価 | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
 | R2-03 | digest の規約 | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |

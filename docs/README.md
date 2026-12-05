@@ -25,6 +25,7 @@
 - [ADR 0002: Rule Evaluate node](./adr/0002-rule-node.md) — optional node package, pinned references, `errorModes` and `literal` in core
 - [ADR 0003: Approval binding](./adr/0003-approval-binding.md) — approval waits bound to host approval records, the generic `host` wait, closed paths
 - [ADR 0004: Modes, commands, lifecycle](./adr/0004-modes-commands-lifecycle.md) — execution modes, the host command port, effect keys across runs, cancel, ledger upgrade, retention and restore
+- [ADR 0005: Decision tables and publication](./adr/0005-decision-tables-publication.md) — `draflow.decisionTable` FIRST/UNIQUE, the canonical digest rule, host-owned publication, saved tests, the `table` and `manage` subpaths
 
 ## Conventions
 
