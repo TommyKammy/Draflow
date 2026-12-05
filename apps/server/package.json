@@ -20,6 +20,7 @@
   "devDependencies": {
     "@draflow/host-conformance": "workspace:*",
     "@draflow/rule-node": "workspace:*",
+    "@draflow/rules": "workspace:*",
     "@types/node": "22",
     "@types/pg": "^8.23.1"
   },

@@ -37,17 +37,17 @@ export const longDelayRoute = {
 export const resolveRule = ({ id, revision }) =>
   id === longDelayRoute.definition.id && revision === longDelayRoute.definition.revision ? longDelayRoute : undefined;
 
-const APPROVAL_BRANCHES = ['approved', 'rejected', 'expired', 'canceled'];
-const operation = "={{ $('request').first().json.operationId }}";
+export const APPROVAL_BRANCHES = ['approved', 'rejected', 'expired', 'canceled'];
+export const operation = "={{ $('request').first().json.operationId }}";
 
-function node(id, type, parameters = {}, extra = {}) {
+export function node(id, type, parameters = {}, extra = {}) {
   return { id, name: id, type, typeVersion: 1, parameters, position: { x: 0, y: 0 }, ...extra };
 }
-function edge(from, to, index = 0) {
+export function edge(from, to, index = 0) {
   return { id: `${from}-${index}-${to}`, from: { node: from, port: 'main', index }, to: { node: to, port: 'main', index: 0 } };
 }
 /** A recorded send keyed by the operation, so every run of it shares the send (ADR 0004 §3). */
-function send(id, url, body) {
+export function send(id, url, body) {
   return node(
     id,
     'draflow.httpRequest',

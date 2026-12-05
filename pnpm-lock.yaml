@@ -70,6 +70,9 @@ importers:
       '@draflow/rule-node':
         specifier: workspace:*
         version: link:../../packages/rule-node
+      '@draflow/rules':
+        specifier: workspace:*
+        version: link:../../packages/rules
       '@types/node':
         specifier: '22'
         version: 22.13.17
