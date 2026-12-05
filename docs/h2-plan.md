@@ -212,5 +212,5 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
   - `send-back.resubmit`：差し戻した operation は `execute` でも `apply` コマンドでも適用されない（`not_approved`）。`rejected` で閉じたあと、同じ申請者の再申請は新しい operation と新しい申請になり、承認されれば適用できる。
 - **テスト用ホスト：** 既定で `sendBack` を持つ。1件の `return` で、どの方式でも `rejected`・`returned` で終わる。`createTestHost({ sendBack: false })` で持たないホストを作れ、`return` を `invalid_answer` で拒否する。
 - **契約を破るホストの検出：** 差し戻しを普通の却下として扱うホスト、決定イベントから理由を落とすホスト、すべての却下に理由を付けるホスト、差し戻した operation を適用するホスト。
-- **確かめたこと：** vitest 698 件（キットの試験に、`sendBack` なしでの `skipped` と、契約を破るホスト4種を追加）、サーバーの試験 344 件 pass・57 件 skip、`pnpm typecheck`、`pnpm package:check`（キットの tarball だけで 71 件が通る。うち公開の5件は rules の tarball の `checkPublication` を渡して通る）。
+- **確かめたこと：** vitest 699 件（キットの試験に、`sendBack` なしでの `skipped`、契約を破るホスト4種、時計が非同期で進むホストでの全 case の合格を追加）、サーバーの試験 344 件 pass・57 件 skip、`pnpm typecheck`、`pnpm package:check`（キットの tarball だけで 71 件が通る。うち公開の5件は rules の tarball の `checkPublication` を渡して通る）。
 - **Prood への引き渡し：** キット 0.5.0 は H2-03・H2-04 の case も入れてから、H2-P1 の依頼書と一緒に渡す。それまで Prood は 0.4.0 のままでよい。

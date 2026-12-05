@@ -64,6 +64,24 @@ describe('the conformance kit against the test host', () => {
     for (const id of ['H-C01', 'D-H2-2', 'D-H2-3']) expect(covered, id).toContain(id);
   });
 
+  it('passes every case on a host whose clock advances asynchronously', async () => {
+    const asyncClock = (): ConformanceHost => {
+      const inner = testHost();
+      return {
+        ...inner,
+        clock: {
+          now: () => inner.clock.now(),
+          advance: async (ms: number) => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            await inner.clock.advance(ms);
+          },
+        },
+      };
+    };
+    const results = await runConformance(asyncClock, conformanceCases);
+    expect(results.filter((result) => result.status !== 'passed')).toEqual([]);
+  });
+
   it('skips cases that need fault injection when the host has none', async () => {
     const withoutFaults = (): ConformanceHost => {
       const { faults: _faults, ...rest } = testHost();

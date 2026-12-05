@@ -146,7 +146,7 @@ export const sendBackCases: readonly ConformanceCase[] = [
       await assertNoReason(host, approved.scene, approved.requestId);
 
       const expired = await pendingRequest(host);
-      host.clock.advance(expired.scene.approvalMs);
+      await host.clock.advance(expired.scene.approvalMs);
       assert.deepEqual(await answer(expired.scene, expired.requestId), { status: 'closed', result: 'expired' });
       assert.equal((await host.receipt(expired.scene.tenantId, expired.requestId))?.result, 'expired');
       await assertNoReason(host, expired.scene, expired.requestId);
