@@ -62,8 +62,8 @@ describe('diffs of decision tables', () => {
   it('reports a reordering as a move, since FIRST decides by order', () => {
     const after = table();
     after.rows.reverse();
-    // Either row of a swap could be called the one that moved; the first in `before` is.
-    expect(changes(table(), after)).toEqual([{ part: 'row', change: 'moved', path: '/rows/1', row: 'long-delay', before: 0, after: 1 }]);
+    // Either row of a swap could be called the one that moved; the one that comes first in `after` is.
+    expect(changes(table(), after)).toEqual([{ part: 'row', change: 'moved', path: '/rows/0', row: 'short-delay', before: 1, after: 0 }]);
   });
 
   it('moves only the rows that left the common order, and not rows that shifted for an insertion', () => {
@@ -126,6 +126,38 @@ describe('diffs of decision tables', () => {
     const after = table();
     after.rows[1].id = 'long-delay';
     expect(changes(table(), after)).toEqual([{ part: 'row', change: 'changed', path: '/rows', before: table().rows, after: after.rows }]);
+  });
+
+  it('points the removal of a moved row’s property into before', () => {
+    const before = table();
+    before.rows = [{ id: 'a', then: 1 }, { id: 'b', then: 2 }];
+    const after = table();
+    after.rows = [{ id: 'b' }, { id: 'a', then: 1 }];
+    expect(changes(before, after)).toEqual([
+      { part: 'row', change: 'moved', path: '/rows/0', row: 'b', before: 1, after: 0 },
+      { part: 'rowOutput', change: 'removed', path: '/rows/1/then', row: 'b', before: 2 },
+    ]);
+  });
+
+  it('never reads an inherited property as a field or row property', () => {
+    const before = table();
+    before.inputSchema.fields = {};
+    const after = table();
+    after.inputSchema.fields = { toString: { type: 'string', required: false, nullable: false } };
+    after.rows[0].valueOf = 1;
+    expect(changes(before, after)).toEqual([
+      { part: 'inputField', change: 'added', path: '/inputSchema/fields/toString', field: 'toString', after: { type: 'string', required: false, nullable: false } },
+      { part: 'row', change: 'added', path: '/rows/0/valueOf', row: 'long-delay', after: 1 },
+    ]);
+    expect(changes(after, before).map((change) => change.change)).toEqual(['removed', 'removed']);
+  });
+
+  it('compares thousands of rows in linear memory', () => {
+    const many = table();
+    many.rows = Array.from({ length: 4500 }, (_, index) => ({ id: String(index) }));
+    const reordered = { ...many, rows: [many.rows[4499], ...many.rows.slice(0, 4499)] };
+    expect(changes(many, many)).toEqual([]);
+    expect(changes(many, reordered)).toEqual([{ part: 'row', change: 'moved', path: '/rows/0', row: '4499', before: 4499, after: 0 }]);
   });
 
   it('reports a property a row should not have', () => {

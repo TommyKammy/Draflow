@@ -291,7 +291,9 @@ R2 の到達点は次のとおり。
 - **入口：** `diffDefinitions(before, after, { limits? })` を `@draflow/rules/manage` に足した。結果は `{ ok: true, changes }` か `{ ok: false, issues }` で、例外は投げない。
 - **変更の形：** `{ part, change, path, row?, field?, before?, after? }`。`change` は `added`・`removed`・`changed`・`moved`。`path` は `after` の中の JSON Pointer で、削除だけは `before` の中を指す。`part` は ADR 0005 の7の単位（`document`・`header`・`semantics`・`hitPolicy`・`inputSchema`・`inputField`・`outputSchema`・`outputField`・`when`・`then`・`row`・`rowCondition`・`rowOutput`・`default`・`other`）。
 - **並び：** 見出し、意味論、hitPolicy、入力スキーマ、出力スキーマ、`when`、`then`、行（削除した行を先に、次に `after` の行の順）、既定値、その他。同じ入力からはいつも同じ並びになる。
-- **行の移動：** 両方にある行の並びの最長共通部分列から外れた行を `moved` とする。行の挿入や削除でずれただけの行は移動にしない。2行の入れ替えは、`before` で先にあった行を移動とする。
+- **行の移動：** 両方にある行の並びの最長共通部分列から外れた行を `moved` とする。行の挿入や削除でずれただけの行は移動にしない。2行の入れ替えは、`after` で先に来た行を移動とする。`id` は一意なので、最長共通部分列は `after` の順に並べた `before` の位置の最長増加部分列として O(n log n) の時間と O(n) のメモリで求める。検証前の候補は `maxRows` を超えうるため、行数の2乗のメモリは使わない。
+- **path：** 行に残っていたプロパティが消えた場合（行の `when` や `then` の削除など）、path は `before` でその行があった位置を指す。
+- **プロパティの読み方：** 自分のプロパティだけを読む。`toString` のような名前の field も、継承した値と取り違えない。
 - **検証との関係：** 両方が plain data のオブジェクトであることだけを確かめる。検証に通らない候補とも比べられるようにするためで、検証は R2-05 の `checkPublication` が行う。行の `id` が欠けているか重複していれば、行は `/rows` 全体で比べる。
 - **扱いを決めていない文書：** `draflow.state` などの、規則と決定表以外のプロパティは、`other` として値全体で比べる。
-- **確かめたこと：** vitest 644 件（`packages/rules/test/diff.test.ts` の 15 件を追加）、`pnpm typecheck`、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から revision の変更と行の移動を差分にする）。
+- **確かめたこと：** vitest 647 件（`packages/rules/test/diff.test.ts` の 18 件を追加）、`pnpm typecheck`、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から revision の変更と行の移動を差分にする）。

@@ -82,28 +82,49 @@ export function diffDefinitions(before: unknown, after: unknown, options: DiffOp
 
 function diff(before: Doc, after: Doc): DefinitionChange[] {
   const changes: DefinitionChange[] = [];
-  if (!equal(before['schema'], after['schema'])) {
-    compare(changes, 'document', '/schema', before['schema'], after['schema']);
+  const both = (key: string) => [own(before, key), own(after, key)] as const;
+  if (!equal(...both('schema'))) {
+    compare(changes, 'document', '/schema', ...both('schema'));
     return changes;
   }
-  for (const key of HEADER) compare(changes, 'header', '/' + key, before[key], after[key]);
-  compare(changes, 'semantics', '/semanticsVersion', before['semanticsVersion'], after['semanticsVersion']);
-  compare(changes, 'hitPolicy', '/hitPolicy', before['hitPolicy'], after['hitPolicy']);
-  schema(changes, 'input', before['inputSchema'], after['inputSchema']);
-  schema(changes, 'output', before['outputSchema'], after['outputSchema']);
-  compare(changes, 'when', '/when', before['when'], after['when']);
-  compare(changes, 'then', '/then', before['then'], after['then']);
-  rows(changes, before['rows'], after['rows']);
-  compare(changes, 'default', '/default', before['default'], after['default']);
+  for (const key of HEADER) compare(changes, 'header', '/' + key, ...both(key));
+  compare(changes, 'semantics', '/semanticsVersion', ...both('semanticsVersion'));
+  compare(changes, 'hitPolicy', '/hitPolicy', ...both('hitPolicy'));
+  schema(changes, 'input', ...both('inputSchema'));
+  schema(changes, 'output', ...both('outputSchema'));
+  compare(changes, 'when', '/when', ...both('when'));
+  compare(changes, 'then', '/then', ...both('then'));
+  rows(changes, ...both('rows'));
+  compare(changes, 'default', '/default', ...both('default'));
   const others = new Set([...Object.keys(before), ...Object.keys(after)].filter((key) => !KNOWN.has(key)));
-  for (const key of [...others].sort()) compare(changes, 'other', pointer(key), before[key], after[key]);
+  for (const key of [...others].sort()) compare(changes, 'other', pointer(key), ...both(key));
   return changes;
 }
 
-/** Adds one change when the values differ; `undefined` stands for an absent property. */
-function compare(changes: DefinitionChange[], part: ChangePart, path: string, before: JsonValue | undefined, after: JsonValue | undefined, extra: Partial<DefinitionChange> = {}): void {
+/**
+ * An own property's value, `undefined` when absent. Never an inherited one: a field named
+ * `toString` is absent from an object that does not have it.
+ */
+function own(value: JsonValue | undefined, key: string): JsonValue | undefined {
+  return isPlainObject(value) && Object.hasOwn(value, key) ? (value as Doc)[key] : undefined;
+}
+
+/**
+ * Adds one change when the values differ; `undefined` stands for an absent property. A
+ * removal's path is `removedPath` when given (where the value was in `before`).
+ */
+function compare(
+  changes: DefinitionChange[],
+  part: ChangePart,
+  path: string,
+  before: JsonValue | undefined,
+  after: JsonValue | undefined,
+  extra: Partial<DefinitionChange> = {},
+  removedPath = path,
+): void {
   if (equal(before, after)) return;
-  const change: DefinitionChange = { part, change: before === undefined ? 'added' : after === undefined ? 'removed' : 'changed', path, ...extra };
+  const kind: ChangeKind = before === undefined ? 'added' : after === undefined ? 'removed' : 'changed';
+  const change: DefinitionChange = { part, change: kind, path: kind === 'removed' ? removedPath : path, ...extra };
   if (before !== undefined) change.before = before;
   if (after !== undefined) change.after = after;
   changes.push(change);
@@ -116,23 +137,23 @@ function compare(changes: DefinitionChange[], part: ChangePart, path: string, be
 function schema(changes: DefinitionChange[], kind: 'input' | 'output', before: JsonValue | undefined, after: JsonValue | undefined): void {
   const key = kind + 'Schema';
   const part = kind === 'input' ? 'inputSchema' : 'outputSchema';
-  const fieldsOf = (value: JsonValue | undefined) =>
-    isPlainObject(value) && isPlainObject(value['fields']) && (kind === 'input' || value['type'] === 'object') ? (value['fields'] as Doc) : undefined;
+  const fieldsOf = (value: JsonValue | undefined) => {
+    const fields = own(value, 'fields');
+    return isPlainObject(fields) && (kind === 'input' || own(value, 'type') === 'object') ? (fields as Doc) : undefined;
+  };
   const beforeFields = fieldsOf(before);
   const afterFields = fieldsOf(after);
   if (!beforeFields || !afterFields) {
     compare(changes, part, '/' + key, before, after);
     return;
   }
-  const b = before as Doc;
-  const a = after as Doc;
-  for (const property of new Set([...Object.keys(b), ...Object.keys(a)])) {
-    if (property !== 'fields') compare(changes, part, `/${key}/${pointer(property).slice(1)}`, b[property], a[property]);
+  for (const property of new Set([...Object.keys(before as Doc), ...Object.keys(after as Doc)])) {
+    if (property !== 'fields') compare(changes, part, `/${key}${pointer(property)}`, own(before, property), own(after, property));
   }
   // Fields in the order of `after`, then those only `before` had.
   const ids = [...Object.keys(afterFields), ...Object.keys(beforeFields).filter((id) => !Object.hasOwn(afterFields, id))];
   for (const id of ids) {
-    compare(changes, kind === 'input' ? 'inputField' : 'outputField', `/${key}/fields${pointer(id)}`, beforeFields[id], afterFields[id], { field: id });
+    compare(changes, kind === 'input' ? 'inputField' : 'outputField', `/${key}/fields${pointer(id)}`, own(beforeFields, id), own(afterFields, id), { field: id });
   }
 }
 
@@ -142,14 +163,14 @@ interface Row {
   value: Doc;
 }
 
-/** Rows matched by ID. Rows without a readable ID are compared by position as whole values. */
+/** Rows matched by ID. Rows without a readable, unique ID are compared together as one value. */
 function rows(changes: DefinitionChange[], before: JsonValue | undefined, after: JsonValue | undefined): void {
   const read = (value: JsonValue | undefined): Row[] | undefined => {
     if (!Array.isArray(value)) return undefined;
     const found: Row[] = [];
     const ids = new Set<string>();
     for (const [index, row] of value.entries()) {
-      const id = isPlainObject(row) ? row['id'] : undefined;
+      const id = own(row, 'id');
       if (typeof id !== 'string' || ids.has(id)) return undefined;
       ids.add(id);
       found.push({ id, index, value: row as Doc });
@@ -175,37 +196,41 @@ function rows(changes: DefinitionChange[], before: JsonValue | undefined, after:
       continue;
     }
     if (!stayed.has(row.id)) changes.push({ part: 'row', change: 'moved', path: `/rows/${row.index}`, row: row.id, before: old.index, after: row.index });
-    compare(changes, 'rowCondition', `/rows/${row.index}/when`, old.value['when'], row.value['when'], { row: row.id });
-    compare(changes, 'rowOutput', `/rows/${row.index}/then`, old.value['then'], row.value['then'], { row: row.id });
+    // A property the row lost is found where the row was in `before`.
+    const property = (part: ChangePart, key: string) =>
+      compare(changes, part, `/rows/${row.index}${pointer(key)}`, own(old.value, key), own(row.value, key), { row: row.id }, `/rows/${old.index}${pointer(key)}`);
+    property('rowCondition', 'when');
+    property('rowOutput', 'then');
     const extra = new Set([...Object.keys(old.value), ...Object.keys(row.value)].filter((key) => key !== 'id' && key !== 'when' && key !== 'then'));
-    for (const key of [...extra].sort()) compare(changes, 'row', `/rows/${row.index}${pointer(key)}`, old.value[key], row.value[key], { row: row.id });
+    for (const key of [...extra].sort()) property('row', key);
   }
 }
 
 /**
  * The IDs that kept their relative order: a longest common subsequence of the kept rows in
- * both orders. The others moved. Tables have at most a few hundred rows, so O(n²) is fine.
+ * both orders, the others having moved. IDs are unique, so this is a longest increasing
+ * subsequence of each row's position in `before`, taken in `after` order: O(n log n) time
+ * and O(n) memory, whatever the row count of an unvalidated candidate.
  */
 function inOrder(before: string[], after: string[]): Set<string> {
-  const n = before.length;
-  const m = after.length;
-  const lengths: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      lengths[i]![j] = before[i] === after[j] ? lengths[i + 1]![j + 1]! + 1 : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
+  const position = new Map(before.map((id, index) => [id, index]));
+  const sequence = after.map((id) => position.get(id)!);
+  /** `tails[k]`: index in `sequence` of the smallest last value of an increasing run of length k + 1. */
+  const tails: number[] = [];
+  const previous: number[] = new Array<number>(sequence.length).fill(-1);
+  sequence.forEach((value, index) => {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (sequence[tails[middle]!]! < value) low = middle + 1;
+      else high = middle;
     }
-  }
+    if (low > 0) previous[index] = tails[low - 1]!;
+    tails[low] = index;
+  });
   const stayed = new Set<string>();
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (before[i] === after[j]) {
-      stayed.add(before[i]!);
-      i++;
-      j++;
-    } else if (lengths[i + 1]![j]! >= lengths[i]![j + 1]!) i++;
-    else j++;
-  }
+  for (let index = tails.length > 0 ? tails[tails.length - 1]! : -1; index >= 0; index = previous[index]!) stayed.add(after[index]!);
   return stayed;
 }
 
