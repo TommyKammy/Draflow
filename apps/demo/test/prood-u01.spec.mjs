@@ -44,6 +44,8 @@ async function open() {
         // Prood still delivers I1a's request until I1b-04; I1b-03-P removes the shim.
         adapter: (kit, tenantId) => i1aRequestsAsCurrent(testHostAdapter(kit, tenantId)),
         policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
+        // The harness activates the change-set workflow too; U-01 never starts it.
+        changeSetPolicies: (scene) => ({ adminPolicy: scene.policy, leadPolicy: scene.policy, approvalStepId: scene.approvalStepId }),
       },
     },
   );
