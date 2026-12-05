@@ -141,6 +141,15 @@ The Rules, Approval and State extensions keep these boundaries:
 - **Approver management** belongs to the host. It resolves approvers, checks
   membership and authority, and stores assignments; Draflow never handles
   approvers.
+- **Host businesses** stay in the host. The published packages, the server and
+  the conformance kit's contract name no business of a host; a host routes its
+  operations to workflows by type (I1b).
+- **State** stays a subpath, `@draflow/rules/state`, not its own package. Its
+  guards use the Rule evaluator, and a second business needed no change to it
+  (I1b plan D-B4).
+- **Workflow state delivery** to a host is out of scope. A host shows its users
+  the state of requests, approvals and applies from its own records; run state
+  is for Draflow's operators (I1b plan D-B5).
 
 ## License
 
