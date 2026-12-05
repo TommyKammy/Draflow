@@ -131,7 +131,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: TommyKammy/Prood
-          ref: 90d51621af32d0c374c10c9b335de7aafa202e04
+          ref: 4e3c0ce41c9b64a9a2983e7e09edfe2e09fca322
           path: .prood
           persist-credentials: false
       - uses: pnpm/action-setup@v4
