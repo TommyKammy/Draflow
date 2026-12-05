@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { evaluateRule, validateRuleDefinition } from '../../../packages/rules/dist/index.js';
+import { evaluateDecisionTable } from '../../../packages/rules/dist/table/index.js';
 
 const fields = {
   amount: { type: 'number', integer: true, required: true, nullable: false },
@@ -97,4 +98,31 @@ for (const conditions of [16, 256]) {
   }
   assert.deepEqual(validateRuleDefinition(resolved), { ok: true });
   console.log(JSON.stringify({ conditions, definitionBytes: bytes, validateOnly: true, iterations, ...measure(() => validateRuleDefinition(resolved), iterations) }));
+}
+
+// Decision tables (R2-02): 256 rows of one leaf each, and only the last row matches, so FIRST
+// tries every row; UNIQUE tries every row whatever matches. Each call validates the table too.
+const rows = 256;
+const table = {
+  definition: {
+    schema: 'draflow.decisionTable', schemaVersion: 1, id: 'bench.table', revision: 1, semanticsVersion: 'strict/1',
+    hitPolicy: 'first',
+    inputSchema: { id: 'bench.facts', revision: 1, fields: { amount: fields.amount } },
+    outputSchema: { id: 'bench.route', revision: 1, type: 'number', integer: true },
+    rows: Array.from({ length: rows }, (_, index) => ({ id: `row-${index}`, when: { field: 'amount', op: 'eq', value: index }, then: index })),
+  },
+  contentDigest: 'sha256:bench-table',
+  dependencies: [],
+};
+const tableBytes = Buffer.byteLength(JSON.stringify(table.definition));
+for (const hitPolicy of ['first', 'unique']) {
+  const resolved = { ...table, definition: { ...table.definition, hitPolicy } };
+  for (const trace of ['none', 'conditions']) {
+    const options = { trace };
+    const result = evaluateDecisionTable(resolved, { amount: rows - 1 }, options);
+    assert.equal(result.status, 'matched', JSON.stringify(result));
+    assert.deepEqual(result.hit, { kind: 'row', id: `row-${rows - 1}`, index: rows - 1 });
+    assert.equal(result.trace?.rows.length, trace === 'none' ? undefined : rows);
+    console.log(JSON.stringify({ table: hitPolicy, rows, definitionBytes: tableBytes, trace, iterations: 5_000, ...measure(() => evaluateDecisionTable(resolved, { amount: rows - 1 }, options), 5_000) }));
+  }
 }

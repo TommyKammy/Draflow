@@ -236,7 +236,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
   writeFileSync(join(rulesHost, 'rules.mjs'), `// @ts-check
 import { evaluateRule, RULES_BUILD, validateRuleDefinition } from '@draflow/rules';
 import { planTransition, validateStateDefinition } from '@draflow/rules/state';
-import { validateDecisionTable } from '@draflow/rules/table';
+import { evaluateDecisionTable, validateDecisionTable } from '@draflow/rules/table';
 
 /** The due-date change rule from the extension proposal (6.3). @type {import('@draflow/rules').ResolvedRuleDefinition} */
 const resolved = {
@@ -310,7 +310,13 @@ if (!validateDecisionTable(table).ok) throw new Error('The decision table did no
 const duplicated = validateDecisionTable({ ...table, definition: { ...table.definition, rows: [table.definition.rows[0], { ...JSON.parse(JSON.stringify(table.definition.rows[1])), id: 'long-delay' }] } });
 if (duplicated.ok || duplicated.issues[0]?.reason !== 'duplicate_id') throw new Error('Expected a duplicate row ID');
 if (evaluateRule(/** @type {any} */ (table), { delayDays: 14 }).status !== 'invalid') throw new Error('Expected evaluateRule to refuse a decision table');
-console.log('rules: @draflow/rules/table checks decision tables alone in Node');
+const hit = evaluateDecisionTable(table, { delayDays: 3 });
+if (hit.status !== 'matched' || hit.hit.kind !== 'row' || hit.hit.id !== 'short-delay') throw new Error('Expected the second row to decide');
+const fallback = evaluateDecisionTable(table, { delayDays: 0 }, { trace: 'none' });
+if (fallback.status !== 'matched' || fallback.hit.kind !== 'default' || 'trace' in fallback) throw new Error('Expected the default, without a trace');
+const conflict = evaluateDecisionTable({ ...table, definition: { ...table.definition, hitPolicy: 'unique' } }, { delayDays: 20 });
+if (conflict.status !== 'invalid' || conflict.issues[0]?.code !== 'conflict') throw new Error('Expected a UNIQUE conflict');
+console.log('rules: @draflow/rules/table checks and evaluates decision tables alone in Node (row, default, conflict)');
 `);
   // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
   writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');

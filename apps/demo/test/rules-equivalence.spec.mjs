@@ -81,3 +81,34 @@ test('Chromium plans the due-date change transitions exactly as Node does', asyn
     'planned', 'planned', 'planned', 'planned', 'planned', 'planned', 'planned', 'notAllowed', 'notAllowed', 'invalid',
   ]);
 });
+
+test('Chromium decides every decision table fixture exactly as Node does', async ({ page }) => {
+  const { evaluateDecisionTable } = await import('../../../packages/rules/dist/table/index.js');
+  const tableText = readFileSync(new URL('packages/rules/test/fixtures/table-evaluation.json', root), 'utf8');
+  const tables = JSON.parse(tableText);
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('packages/rules/dist/table/index.js', root))],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'DraflowTable',
+    platform: 'browser',
+    target: 'es2022',
+    minify: true,
+  });
+  await page.setContent('<!doctype html><title>table equivalence</title>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const inBrowser = await page.evaluate(
+    (text) => JSON.parse(text).map((f) => JSON.stringify(globalThis.DraflowTable.evaluateDecisionTable(f.definition, f.input, f.options))),
+    tableText,
+  );
+  const inNode = tables.map((f) => JSON.stringify(evaluateDecisionTable(f.definition, f.input, f.options)));
+  expect(inBrowser).toHaveLength(tables.length);
+  tables.forEach((fixture, index) => {
+    expect(inBrowser[index], fixture.name).toBe(inNode[index]);
+    const result = JSON.parse(inBrowser[index]);
+    const checked = Object.fromEntries(Object.keys(fixture.expected).map((key) => [key, result[key]]));
+    expect(checked, fixture.name).toEqual(fixture.expected);
+    for (const key of fixture.absent ?? []) expect(Object.hasOwn(result, key), `${fixture.name}: ${key}`).toBe(false);
+  });
+});

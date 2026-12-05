@@ -4,7 +4,7 @@ import { type InputValues, readInput } from './input.js';
 import type { DecisionIssue, IssueReason } from './issues.js';
 import { type RuleLimits, resolveLimits } from './limits.js';
 import { copyJson } from './output.js';
-import type { Condition, JsonObject, JsonValue, LeafCondition, Operator, ResolvedRuleDefinition, Scalar } from './types.js';
+import type { Condition, JsonObject, JsonValue, LeafCondition, Operator, ResolvedRuleDefinition, RuleDefinition, Scalar } from './types.js';
 import { truncate } from './utf8.js';
 
 /**
@@ -66,7 +66,7 @@ export type RuleResult =
   | { status: 'notMatched'; value: false; output?: never; evidence: DecisionEvidence; trace?: DecisionTrace }
   | { status: 'invalid'; issues: DecisionIssue[]; output?: never; evidence?: DecisionEvidence; trace?: DecisionTrace };
 
-type Outcome = 'true' | 'false' | 'invalid';
+export type Outcome = 'true' | 'false' | 'invalid';
 
 /**
  * Evaluates a rule purely: checks the whole definition, then the whole input,
@@ -113,7 +113,12 @@ export function evaluateRule(resolved: ResolvedRuleDefinition, input: JsonObject
   }
 }
 
-function evidenceOf({ definition, contentDigest }: CheckedDefinition): DecisionEvidence {
+/** The parts of a checked definition its evidence names; rules and decision tables share them. */
+type EvidenceSource = Pick<CheckedDefinition, 'contentDigest'> & {
+  definition: Pick<RuleDefinition, 'id' | 'revision' | 'semanticsVersion' | 'inputSchema' | 'outputSchema'>;
+};
+
+export function evidenceOf({ definition, contentDigest }: EvidenceSource): DecisionEvidence {
   const evidence: DecisionEvidence = {
     definition: { id: definition.id, revision: definition.revision, contentDigest },
     semanticsVersion: definition.semanticsVersion,
@@ -127,7 +132,7 @@ function evidenceOf({ definition, contentDigest }: CheckedDefinition): DecisionE
 }
 
 /** Evaluates a checked definition; every condition, field and constant is known to be valid. */
-class Evaluator {
+export class Evaluator {
   readonly trace: TraceEntry[] | undefined;
   readonly #withValues: boolean;
 
@@ -178,18 +183,19 @@ class Evaluator {
         break;
       }
     }
-    for (; index < items.length; index++) this.#skip(items[index]!, `${path}/${kind}/${index}`);
+    for (; index < items.length; index++) this.skip(items[index]!, `${path}/${kind}/${index}`);
     entry.result = result;
     return result;
   }
 
-  #skip(condition: Condition, path: string): void {
+  /** Records a condition and everything under it as `skipped`. */
+  skip(condition: Condition, path: string): void {
     if (!this.trace) return;
     for (const kind of ['all', 'any'] as const) {
       if (Object.hasOwn(condition, kind)) {
         this.trace.push({ path, op: kind, result: 'skipped' });
         const items = (condition as Record<typeof kind, Condition[]>)[kind];
-        items.forEach((item, index) => this.#skip(item, `${path}/${kind}/${index}`));
+        items.forEach((item, index) => this.skip(item, `${path}/${kind}/${index}`));
         return;
       }
     }

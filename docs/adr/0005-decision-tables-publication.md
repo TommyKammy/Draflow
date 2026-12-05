@@ -34,7 +34,7 @@ R1a・R1b の時点で、次のことが決まっていなかった。
 | 行に当たった | `matched`、`hit: { kind: 'row', id, index }`、`output` はその行の `then` の複写 |
 | どの行にも当たらず、`default` がある | `matched`、`hit: { kind: 'default' }`、`output` は `default.then` の複写 |
 | どの行にも当たらず、`default` がない | `notMatched`。`output` は持たない |
-| UNIQUE で2行以上に当たった | `invalid`。issue の code は新しい `conflict`、reason は `multiple_rows_matched`。当たった行の `id` を全部持ち、入力値は持たない |
+| UNIQUE で2行以上に当たった | `invalid`。issue の code は新しい `conflict`、reason は `multiple_rows_matched`、path は `/rows`。当たった行の `id` を `DecisionIssue.rows` に定義順で全部持ち、入力値は持たない |
 | 定義・入力・上限の誤り | R1a と同じ `invalid` |
 
 - **状態は3つのまま。** `RuleResult` と同じ `matched`・`notMatched`・`invalid` にし、Rule Evaluate ノードの2出力と `invalid` の扱いをそのまま使えるようにする。既定値と行は `hit.kind` で区別する。

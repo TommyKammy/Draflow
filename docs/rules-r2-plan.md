@@ -208,7 +208,7 @@ R2 の到達点は次のとおり。
 | --- | --- | --- | --- |
 | R2-00 | 本書の決定の記録（完了） | `docs/adr/0005-decision-tables-publication.md`、`docs/adr/0001-rules-package.md` | D-R2-1〜D-R2-10 と PO の決定が記録される。ADR 0001 の subpath の一覧と依存の向きを更新する |
 | R2-01 | 決定表の型と検証、`table` subpath の骨組み（完了） | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
-| R2-02 | 決定表の評価 | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
+| R2-02 | 決定表の評価（完了） | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
 | R2-03 | digest の規約 | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
 | R2-04 | 差分 | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
 | R2-05 | 保存テストと公開前の検証 | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
@@ -241,7 +241,8 @@ R2 の到達点は次のとおり。
 ## 6. 計測
 
 - **サイズ：** `table` と `manage` を単独でバンドルして計測し、計測値 +20% を予算にする。rule-node の予算は R2-06 で見直す。root の予算 6.3 KB は変えない。
-  - **R2-01：** `table`（型と検証だけ）は 4.51 KB（4,622 B）gzip で、予算を 5.4 KB にした。R2-02 で評価器を足したら計測し直す。
+  - **R2-01：** `table`（型と検証だけ）は 4.51 KB（4,622 B）gzip で、予算を 5.4 KB にした。
+  - **R2-02：** 評価器を足して 6.03 KB（6,178 B）gzip になり、予算を 7.3 KB に改めた。root は 5,496 B。
   - **root：** main（`0fecf69`）で 5,437 B。R2-01 で検査の共通部分（版・見出し・出力・条件の検査と、`checkResolved` の文書の検査）を `table` から使えるように切り出し、5,499 B（+62 B）になった。予算 6.3 KB の範囲内である。
 
 ## 7. 実施の記録
@@ -254,3 +255,21 @@ R2 の到達点は次のとおり。
 - **新しい reason：** `not_a_decision_table`・`unknown_hit_policy`・`no_rows`・`too_many_rows`。行の `id` の重複は `state` と同じ `duplicate_id`。
 - **確かめたこと：** vitest 584 件（`packages/rules/test/table.test.ts` 15 件を追加）、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball だけで `table` を import し、検証・重複 ID の拒否・`evaluateRule` の拒否を確かめる）。
 - **評価時間：** `pnpm bench:rules` に、256 行・各行1条件の決定表の FIRST（最後の行で一致）と UNIQUE を足す。R1a と同じく上限は設けず、結果を本書に記録する。
+  - **R2-02 の計測**（Node 22、Apple Silicon、5,000 回、定義 19,483 B）：
+
+    | hitPolicy | trace | p50 | p95 | p99 |
+    | --- | --- | --- | --- | --- |
+    | first | none | 0.322 ms | 0.407 ms | 0.499 ms |
+    | first | conditions | 0.296 ms | 0.402 ms | 0.489 ms |
+    | unique | none | 0.331 ms | 0.407 ms | 0.495 ms |
+    | unique | conditions | 0.299 ms | 0.407 ms | 0.497 ms |
+
+    R1a の 256 条件の規則（約 0.2 ms）と同じく、時間の大半は毎回の定義の検証である。行数が同じなら FIRST と UNIQUE の差は誤差の範囲だった。`compileRule` に当たるものは、R1a と同じ理由で今は足さない。
+
+### R2-02（決定表の評価）
+
+- **入口：** `evaluateDecisionTable(resolved, input, { limits?, tableLimits?, trace? })`。結果は ADR 0005 の2のとおりで、`matched` は `hit` と `output` を必ず持つ。
+- **評価器の共有：** root の `Evaluator` を行ごとに作り、入力の値と issue の collector を共有する。行の trace はその `Evaluator` の trace をそのまま使う。飛ばした行は、R1a の短絡と同じく全条件を `skipped` で記録する。
+- **競合の issue：** `{ code: 'conflict', reason: 'multiple_rows_matched', path: '/rows', rows: [...] }`。`DecisionIssue` に `rows`（当たった行の `id`、定義順）を足した。入力値は持たない。
+- **fixture：** `packages/rules/test/fixtures/table-evaluation.json`（18 件）。FIRST の順序と並べ替え、既定値の有無、UNIQUE の単一一致・全行評価・競合（既定値があっても競合）、行の `invalid` が後ろの行を `skipped` にすること、入力の誤り、検証の失敗、`default` という `id` の行、trace の3種類、未知の trace を含む。vitest と Chromium（`apps/demo/test/rules-equivalence.spec.mjs`）で同じ結果になることを確かめる。
+- **確かめたこと：** vitest 609 件、Playwright の同値試験 3 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から行・既定値・競合を評価する）、`pnpm bench:rules`。
