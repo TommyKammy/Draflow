@@ -138,6 +138,7 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
 - **パラメーターは変えない。** `ruleId`・`revision`・`contentDigest` で固定参照し、解決した文書の `schema` で `evaluateRule` と `evaluateDecisionTable` を使い分ける。
 - **出力は2つのまま。** `matched`（行か既定値）は Matched、`notMatched` は Not matched、`invalid`（UNIQUE の競合を含む）はノードの失敗である。`json.rule.hit` に当たったものを載せる。
 - **既存の契約は変わらない。** `draflow.rule` を参照する Workflow の結果と `json.rule` の形は変えない。
+- **失敗の区別。** UNIQUE の競合はエラーコード `rule_conflict` で、当たった行の `id` を示す。それ以外の `invalid` は `rule_input_invalid` のままである。決定表の行数の上限は、ホストがノードの作成時に `tableLimits` で渡す（R2-06）。
 
 ## 検討した代替案
 

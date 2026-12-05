@@ -7,6 +7,14 @@ import {
   type RuleLimits,
   type RuleResult,
 } from '@draflow/rules';
+import {
+  evaluateDecisionTable,
+  TABLE_SCHEMA,
+  validateDecisionTable,
+  type ResolvedDecisionTable,
+  type TableLimits,
+  type TableResult,
+} from '@draflow/rules/table';
 
 /** Node type of the Rule Evaluate node in workflow JSON. */
 export const RULE_EVALUATE_NODE_TYPE = 'draflow.ruleEvaluate';
@@ -17,19 +25,25 @@ export interface RuleReference {
   revision: number;
 }
 
+/** A published definition the node evaluates: a `draflow.rule` or a `draflow.decisionTable` (R2). */
+export type ResolvedDefinition = ResolvedRuleDefinition | ResolvedDecisionTable;
+
 /**
  * Returns the published definition of exactly that revision, or `undefined` when the
  * host does not have it. It must never fall back to another revision or to latest.
+ * The node tells a rule from a decision table by the definition's `schema`.
  */
 export type RuleResolver = (
   reference: RuleReference,
   signal: AbortSignal,
-) => ResolvedRuleDefinition | undefined | Promise<ResolvedRuleDefinition | undefined>;
+) => ResolvedDefinition | undefined | Promise<ResolvedDefinition | undefined>;
 
 export interface RuleEvaluateNodeOptions {
   resolve: RuleResolver;
   /** Host-set evaluation limits. Workflow authors cannot change them. */
   limits?: Partial<RuleLimits>;
+  /** Host-set limits on decision tables (rows), beside `limits`. */
+  tableLimits?: Partial<TableLimits>;
 }
 
 /** Why the node failed. Every failure stops the node; none is routed as a decision. */
@@ -40,7 +54,8 @@ export type RuleEvaluateErrorCode =
   | 'rule_definition_invalid'
   | 'rule_reference_mismatch'
   | 'unknown_input_mapping'
-  | 'rule_input_invalid';
+  | 'rule_input_invalid'
+  | 'rule_conflict';
 
 /** A node failure. Its message names codes, paths and field IDs, never input values. */
 export class RuleEvaluateError extends Error {
@@ -55,8 +70,16 @@ export class RuleEvaluateError extends Error {
   }
 }
 
-/** What the node writes to `json[resultField]` of each routed item. */
-export type RuleEvaluateResult = Omit<Extract<RuleResult, { status: 'matched' | 'notMatched' }>, 'value'>;
+/**
+ * What the node writes to `json[resultField]` of each routed item. A decision table's
+ * match also carries `hit`: the row (`{ kind: 'row', id, index }`) or `{ kind: 'default' }`.
+ */
+export type RuleEvaluateResult =
+  | Omit<Extract<RuleResult, { status: 'matched' | 'notMatched' }>, 'value'>
+  | Omit<Extract<TableResult, { status: 'matched' | 'notMatched' }>, 'value'>;
+
+type Evaluation = { trace: 'none' | 'conditions'; limits?: Partial<RuleLimits>; tableLimits?: Partial<TableLimits> };
+type Resolved = { table: false; resolved: ResolvedRuleDefinition } | { table: true; resolved: ResolvedDecisionTable };
 
 const MAX_LISTED_ISSUES = 10;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -124,12 +147,15 @@ const parameters: ParamSchema[] = [
  * `registry.register(createRuleEvaluateNode({ resolve }))`.
  *
  * Each run resolves the pinned revision once, checks that it is the one pinned
- * (id, revision and content digest), then evaluates every item with @draflow/rules.
- * Matched items go to the first output, unmatched ones to the second. If any item is
- * invalid, or the rule cannot be resolved, the node fails and routes nothing.
+ * (id, revision and content digest), then evaluates every item with @draflow/rules:
+ * a `draflow.rule` with `evaluateRule`, a `draflow.decisionTable` with
+ * `evaluateDecisionTable`. Matched items (a table's row or default) go to the first
+ * output, unmatched ones to the second. If any item is invalid or a UNIQUE table
+ * matches more than one row, or the definition cannot be resolved, the node fails and
+ * routes nothing.
  */
 export function createRuleEvaluateNode(options: RuleEvaluateNodeOptions): NodeType {
-  const { resolve, limits } = options;
+  const { resolve, limits, tableLimits } = options;
   return {
     type: RULE_EVALUATE_NODE_TYPE,
     version: 1,
@@ -154,19 +180,24 @@ export function createRuleEvaluateNode(options: RuleEvaluateNodeOptions): NodeTy
       const pinned = readReference(ctx);
       const resultField = readResultField(ctx);
       const trace = readTrace(ctx);
-      const resolved = await resolveExactly(resolve, pinned, limits, ctx.signal);
-      const fields = Object.keys(resolved.definition.inputSchema.fields);
+      const evaluation: Evaluation = { trace };
+      if (limits !== undefined) evaluation.limits = limits;
+      if (tableLimits !== undefined) evaluation.tableLimits = tableLimits;
+      const found = await resolveExactly(resolve, pinned, evaluation, ctx.signal);
+      const fields = Object.keys(found.resolved.definition.inputSchema.fields);
 
       const matched: Item[] = [];
       const notMatched: Item[] = [];
-      const evaluation = limits === undefined ? { trace } : { trace, limits };
       await ctx.each((item, itemCtx, index) => {
         const input = project(fields, item.json, itemCtx.param<unknown>('inputs', {}), pinned);
-        const result = evaluateRule(resolved, input, evaluation);
+        const result = found.table
+          ? evaluateDecisionTable(found.resolved, input, evaluation)
+          : evaluateRule(found.resolved, input, evaluation);
         if (result.status === 'invalid') {
+          const conflict = result.issues.some((issue) => issue.code === 'conflict');
           throw new RuleEvaluateError(
-            'rule_input_invalid',
-            `${describe(pinned)} is invalid for item ${index}: ${listIssues(result.issues)}`,
+            conflict ? 'rule_conflict' : 'rule_input_invalid',
+            `${describe(pinned)} ${conflict ? 'matched more than one row' : 'is invalid'} for item ${index}: ${listIssues(result.issues)}`,
             result.issues,
           );
         }
@@ -219,19 +250,26 @@ function readTrace(ctx: NodeContext): 'none' | 'conditions' {
   return trace;
 }
 
-/** Resolves the pinned revision and refuses anything that is not exactly it. */
+/**
+ * Resolves the pinned revision and refuses anything that is not exactly it. A definition
+ * whose `schema` is not the decision table's is checked as a rule, which names the
+ * schema it expected.
+ */
 async function resolveExactly(
   resolve: RuleResolver,
   pinned: RuleReference & { contentDigest: string },
-  limits: Partial<RuleLimits> | undefined,
+  evaluation: Evaluation,
   signal: AbortSignal,
-): Promise<ResolvedRuleDefinition> {
+): Promise<Resolved> {
   const resolved = await resolve({ id: pinned.id, revision: pinned.revision }, signal);
   if (resolved === undefined) {
     throw new RuleEvaluateError('rule_not_found', `${describe(pinned)} is not available`);
   }
+  const table = schemaOf(resolved) === TABLE_SCHEMA;
   // Validation reads only plain data, so the reads below cannot run host code.
-  const checked = validateRuleDefinition(resolved, limits === undefined ? {} : { limits });
+  const checked = table
+    ? validateDecisionTable(resolved as ResolvedDecisionTable, evaluation)
+    : validateRuleDefinition(resolved as ResolvedRuleDefinition, evaluation);
   if (!checked.ok) {
     throw new RuleEvaluateError(
       'rule_definition_invalid',
@@ -246,7 +284,18 @@ async function resolveExactly(
       `${describe(pinned)} resolved to a different definition (rule "${id}" revision ${revision}, or another content digest)`,
     );
   }
-  return resolved;
+  return table ? { table, resolved: resolved as ResolvedDecisionTable } : { table, resolved: resolved as ResolvedRuleDefinition };
+}
+
+/** The definition's `schema`, read as own data so that no host getter runs before validation. */
+function schemaOf(resolved: unknown): unknown {
+  try {
+    const own = (value: unknown, key: string) =>
+      typeof value === 'object' && value !== null ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;
+    return own(own(resolved, 'definition'), 'schema');
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -278,7 +327,12 @@ function project(fields: readonly string[], json: JsonObject, mapping: unknown, 
 
 function listIssues(issues: readonly DecisionIssue[]): string {
   const listed = issues.slice(0, MAX_LISTED_ISSUES).map((issue) => {
-    const where = [issue.path === undefined ? '' : ` at ${issue.path || '/'}`, issue.field === undefined ? '' : ` (field ${issue.field})`];
+    const where = [
+      issue.path === undefined ? '' : ` at ${issue.path || '/'}`,
+      issue.field === undefined ? '' : ` (field ${issue.field})`,
+      // Row IDs come from the published definition, never from the input.
+      issue.rows === undefined ? '' : ` (rows ${issue.rows.join(', ')})`,
+    ];
     return `${issue.code}/${issue.reason}${where.join('')}`;
   });
   const more = issues.length > MAX_LISTED_ISSUES ? `; and ${issues.length - MAX_LISTED_ISSUES} more` : '';

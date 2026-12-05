@@ -103,9 +103,9 @@ const manageBundle = await build({
   target: 'es2022',
   platform: 'browser',
 });
-// The Rule Evaluate node's own code, with @draflow/rules external. It takes only types from
-// @draflow/core, so no core module may be bundled. Budget: the R1b-02 measurement
-// (1.74 KB) plus 20%; see docs/rules-r1b-plan.md.
+// The Rule Evaluate node's own code, with @draflow/rules and its table subpath external. It
+// takes only types from @draflow/core, so no core module may be bundled. Budget: the R2-06
+// measurement with decision tables (1.98 KB) plus 20%; see docs/rules-r2-plan.md.
 const ruleNodeBundle = await build({
   entryPoints: [join(root, 'packages/rule-node/dist/index.js')],
   bundle: true,
@@ -114,7 +114,7 @@ const ruleNodeBundle = await build({
   format: 'esm',
   target: 'es2022',
   platform: 'browser',
-  external: ['@draflow/rules'],
+  external: ['@draflow/rules', '@draflow/rules/table'],
   metafile: true,
 });
 const ruleNodeInputs = Object.keys(ruleNodeBundle.metafile.inputs);
@@ -149,7 +149,7 @@ for (const [name, bytes, budget] of [
   ['rules/state (bundled alone)', gzipSync(stateBundle.outputFiles[0].contents).length, 8.8],
   ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 7.3],
   ['rules/manage (bundled alone)', gzipSync(manageBundle.outputFiles[0].contents).length, 11.5],
-  ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
+  ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.4],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],
 ]) {
