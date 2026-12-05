@@ -383,3 +383,4 @@ Prood #48 が `1a90f32` で main に入った（2026-12-05）。Draflow は報�
   - PostgreSQL 18（ホストと Draflow の台帳の両方）：同じ試験と業務の試験。73 件 pass、`skipped` なし。
   - Playwright：Prood の画面の試験（SQLite で7件、PostgreSQL で U-01・U-02 の5件）が通る。
   - R2 の3件は、テスト用ホストと Prood の両方で `skipped` なしで通る。
+- **Prood 側の対応：** R2-P1 の公開の処理は use case とキットのホストからしか呼べず、Prood のサーバーに公開の API がない。公開の API（headless）、既存2ルールの digest の注記、Draflow の CI が import する入口を変えるときの知らせ方を、[r2-p2-prood-handoff.md](r2-p2-prood-handoff.md) で Prood に依頼する。
