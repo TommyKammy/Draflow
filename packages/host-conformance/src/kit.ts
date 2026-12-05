@@ -30,7 +30,7 @@ export interface ConformanceCase {
   covers: readonly string[];
   title: string;
   /** Host capabilities it needs. Without them the case is skipped, not failed. */
-  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands' | 'changeSets' | 'rulePublication' | 'sendBack')[];
+  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands' | 'changeSets' | 'rulePublication' | 'sendBack' | 'reassignment')[];
   run(host: ConformanceHost): Promise<void>;
 }
 
@@ -55,6 +55,7 @@ export function unsupported(host: ConformanceHost, check: ConformanceCase): stri
   if (check.needs?.includes('changeSets') && !host.changeSets) return 'the host holds no change sets for approval';
   if (check.needs?.includes('rulePublication') && !host.rulePublication) return 'the host publishes no rule definitions';
   if (check.needs?.includes('sendBack') && !host.sendBack) return 'the host takes no send-back';
+  if (check.needs?.includes('reassignment') && !host.reassignment) return 'the host reassigns no approval assignment';
   return undefined;
 }
 
