@@ -2399,6 +2399,7 @@ export class ExecutionLedger {
                 approvalStepId: decision.approvalStepId,
                 occurrence: decision.occurrence,
                 result: decision.result,
+                ...(decision.reason === undefined ? {} : { reason: decision.reason }),
               })
             : JSON.stringify({ eventId }),
         );

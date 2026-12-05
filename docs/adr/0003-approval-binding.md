@@ -1,6 +1,6 @@
 # ADR 0003　承認 wait とホスト承認記録の結び付け（ADR-B）
 
-- **状態**　採用（2026-12-01）。H1a-00〜H1a-05 で実装する。第10節（決定の理由）を H2-00 で追記した（2026-12-06）。H2-01 で実装する。
+- **状態**　採用（2026-12-01）。H1a-00〜H1a-05 で実装する。第10節（決定の理由）を H2-00 で追記し（2026-12-06）、H2-01 で実装した。
 - **対象**　`packages/human-task`（`@draflow/human-task`）、`apps/server` の承認拡張、`packages/host-conformance`、`packages/core` の `SuspensionRequest` と `NodeType.pinnable`
 - **関連**　機能拡張企画書 v0.3 第7章・第9章・第10章、[H1a 計画](../h1a-plan.md)（G0-03 の差分表を含む）、[H2 計画](../h2-plan.md)、[ADR 0002](0002-rule-node.md)
 

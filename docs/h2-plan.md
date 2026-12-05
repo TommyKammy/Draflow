@@ -145,7 +145,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
 | H2-00 | 本書の決定の記録（完了） | `docs/h2-plan.md`、`docs/adr/0003-approval-binding.md` | D-H2-1〜D-H2-5 の PO の決定が記録される。ADR 0003 に `reason` を追記する（差し戻しを採る場合） |
-| H2-01 | 決定の理由 `returned` | `packages/human-task/src/approval.ts`、`node.ts`、`apps/server/src/host.ts`（決定イベントの受付） | `reason` のある決定とない決定の両方で、承認ノードが正しい出力に流れ、`json.approval.reason` が載る。知らない値、`rejected` 以外への `reason` は拒否される。H-A11・H-A12 の試験が変わらず通る |
+| H2-01 | 決定の理由 `returned`（完了） | `packages/human-task/src/approval.ts`、`node.ts`、`apps/server/src/host.ts`（決定イベントの受付） | `reason` のある決定とない決定の両方で、承認ノードが正しい出力に流れ、`json.approval.reason` が載る。知らない値、`rejected` 以外への `reason` は拒否される。H-A11・H-A12 の試験が変わらず通る |
 | H2-02 | キットの差し戻しの契約（kit 0.5.0） | `packages/host-conformance/src/*`、テスト用ホスト | 第5節の `sendBack` の case。テスト用ホストが合格し、契約を破るホストを検出する |
 | H2-03 | キットの再割当の契約 | 同上 | 第5節の `reassignment` の case |
 | H2-04 | キットの委任の契約 | 同上 | 第5節の `delegation` の case |
@@ -192,3 +192,10 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 
 - **PO の決定：** 2026-12-06、D-H2-1〜D-H2-5 をすべて推奨案どおりに決定した（第3節）。
 - **ADR 0003：** 第10節「決定の理由」を足し、`ApprovalDecision` と `json.approval` の任意の `reason`（当面は `returned` だけ）、受付での扱い、展開の順序を記録した。実装は H2-01 で行う。
+
+### H2-01（決定の理由 `returned`）
+
+- **型と検査：** `@draflow/human-task` に `ApprovalReason`（`'returned'`）と `APPROVAL_REASONS`（理由と、それが付く結果の対応）を足した。`ApprovalDecision` の `reason` は任意で、`parseApprovalDecision` は決まった値以外と、`rejected` 以外の結果に付いた `reason` を拒否する。`reason` のない決定のコピーには `reason` の key を残さない。保存した決定の文字列と照合の結果は、今までの決定で変わらない。
+- **承認ノード：** 出力は4つのまま。差し戻しは `Rejected` に流れ、`json.approval.reason` に `'returned'` が入る。普通の却下には `reason` の key がない。
+- **受付・照会・取消：** `NodeHost` は決定を読むとき、`@draflow/human-task` の `APPROVAL_DECISION_FIELDS`（7項目と `reason`）を使う。手元の項目の一覧はなくした。同じ申請の決定で `reason` だけが違うものは `decision_conflict`。運用の監査には結果と並べて `reason` を残す。
+- **確かめたこと：** vitest 688 件（パーサーとノードの試験を追加）、サーバーの試験 344 件 pass・57 件 skip（受付・照会・取消で差し戻しを確かめる試験を追加）、`pnpm typecheck`、`pnpm package:check`。human-task のサイズは 1.8 KB gzip（予算 2 KB）。

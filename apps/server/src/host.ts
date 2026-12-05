@@ -4,7 +4,13 @@ import { type SharedOptions, OwnershipLost } from './postgres.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { isPlainObject, parseWorkflow, type ExecutionEngineOptions, type JsonObject, type Workflow } from '@draflow/core';
-import { isApprovalId, parseApprovalDecision, type ApprovalDecision, type ApprovalPort } from '@draflow/human-task';
+import {
+  APPROVAL_DECISION_FIELDS,
+  isApprovalId,
+  parseApprovalDecision,
+  type ApprovalDecision,
+  type ApprovalPort,
+} from '@draflow/human-task';
 import { APPROVAL_QUERY_BATCH, type ApprovalDecisionOutcome } from './approval.js';
 import { HOST_COMMAND_BATCH } from './host-command.js';
 import { parseHostCommandOutcome, type HostCommandPort, type SettledHostCommandOutcome } from '@draflow/host-command';
@@ -125,10 +131,10 @@ export interface ApprovalDecisionEvent {
     result: 'approved' | 'rejected' | 'expired' | 'canceled';
     decidedAt: number;
     recordRef: string;
+    /** Only on `rejected`: `returned` is a send-back (ADR 0003 §10). */
+    reason?: 'returned';
   };
 }
-
-const DECISION_FIELDS = ['requestId', 'operationId', 'approvalStepId', 'occurrence', 'result', 'decidedAt', 'recordRef'];
 
 /** Reads an own data property without running a getter. */
 function own(value: object, key: string): unknown {
@@ -136,11 +142,11 @@ function own(value: object, key: string): unknown {
   return descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
 }
 
-/** Reads the seven decision fields of `value`, ignoring anything else, and checks them. */
+/** Reads the decision fields of `value` (seven, and `reason` when present), ignoring anything else, and checks them. */
 function readDecision(value: unknown) {
   if (!isPlainObject(value)) return { ok: false as const, reason: 'Expected a decision object' };
   const picked = Object.fromEntries(
-    DECISION_FIELDS.filter((key) => Object.hasOwn(value, key)).map((key) => [key, own(value, key)]),
+    APPROVAL_DECISION_FIELDS.filter((key) => Object.hasOwn(value, key)).map((key) => [key, own(value, key)]),
   );
   return parseApprovalDecision(picked);
 }

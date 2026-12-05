@@ -1,4 +1,4 @@
-import type { Item, NodeContext, NodeType, ParamSchema } from '@draflow/core';
+import type { Item, JsonObject, NodeContext, NodeType, ParamSchema } from '@draflow/core';
 import {
   APPROVAL_NODE_TYPE,
   APPROVAL_RESULTS,
@@ -18,6 +18,8 @@ export interface ApprovalOutcome {
   decidedAt: number;
   /** The host's approval record. Never evidence that permits a business update. */
   recordRef: string;
+  /** Set when the decision carried one: `returned` is a send-back (ADR 0003 §10). */
+  reason?: ApprovalDecision['reason'];
 }
 
 const parameters: ParamSchema[] = [
@@ -144,8 +146,10 @@ export const approvalNode: NodeType = {
       approvalStepId: decision.approvalStepId,
       decidedAt: decision.decidedAt,
       recordRef: decision.recordRef,
+      ...(decision.reason === undefined ? {} : { reason: decision.reason }),
     };
-    const routed: Item = { ...item, json: { ...item.json, approval: { ...approval } }, pairedItem: { item: 0 } };
+    // `reason` is left out, not set to undefined, so the output stays plain JSON.
+    const routed: Item = { ...item, json: { ...item.json, approval: { ...approval } as JsonObject }, pairedItem: { item: 0 } };
     return { main: APPROVAL_RESULTS.map((result) => (result === decision.result ? [routed] : [])) };
   },
 };
