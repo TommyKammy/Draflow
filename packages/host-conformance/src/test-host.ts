@@ -1,4 +1,4 @@
-import type { ApprovalCreateRequest, ApprovalDecision, ApprovalPort, ApprovalResult } from './approval.js';
+import type { ApprovalCreateRequest, ApprovalDecision, ApprovalPort, ApprovalReason, ApprovalResult } from './approval.js';
 import type {
   AnswerInput,
   AnswerOutcome,
@@ -57,6 +57,8 @@ interface Task {
   dueAt: number;
   subjectContentVersion: number;
   state: 'pending' | ApprovalResult;
+  /** `returned` once an assignee sent the request back. */
+  reason?: ApprovalReason;
   receipt?: Receipt;
   /** The cancel key that ended it, when Draflow canceled it. */
   cancelKey?: string;
@@ -88,6 +90,8 @@ interface Policy {
 
 /** The task's result once its answers settle it under its mode, or undefined while pending. */
 function aggregate(task: Task): ApprovalResult | undefined {
+  // One send-back ends the request under every mode (D-H2-3).
+  if (task.answers.some((entry) => entry.answer === 'return')) return 'rejected';
   const approvals = task.answers.filter((entry) => entry.answer === 'approve').length;
   const rejections = task.answers.length - approvals;
   const everyone = task.assignees.length;
@@ -154,6 +158,8 @@ export interface TestHostOptions {
   start?: number;
   idPrefix?: string;
   multiApproval?: boolean;
+  /** `false` makes a host without `sendBack`, which denies `return` as an answer. */
+  sendBack?: boolean;
   /** With it, the test host publishes rule definitions (`rulePublication`); without it, it has no such capability. */
   checkPublication?(request: PublicationRequest): Promise<PublicationResult>;
 }
@@ -164,12 +170,15 @@ export interface TestHostOptions {
  * then changes state in one synchronous step, so each call is atomic, as one database
  * transaction would be in a real host. `idPrefix` keeps IDs apart when several test hosts
  * share one Draflow ledger. `multiApproval: false` makes it an H1a-level host, which
- * refuses policies that resolve to two or more approvers. With `checkPublication`, it
- * publishes rule definitions per tenant: one publish at a time, so the check and the store
- * of a revision are one step.
+ * refuses policies that resolve to two or more approvers. `sendBack: false` makes a host
+ * that denies `return` as an answer. With `checkPublication`, it publishes rule
+ * definitions per tenant: one publish at a time, so the check and the store of a revision
+ * are one step.
  */
 export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const multi = options.multiApproval ?? true;
+  const returns = options.sendBack ?? true;
+  const answers = new Set(['approve', 'reject', ...(returns ? ['return'] : [])]);
   let now = options.start ?? Date.UTC(2027, 0, 4, 9);
   let sequence = 0;
   const next = (prefix: string) => `${options.idPrefix ?? ''}${prefix}-${++sequence}`;
@@ -256,11 +265,13 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
     result: task.state as ApprovalResult,
     decidedAt: task.receipt!.decidedAt,
     recordRef: task.receipt!.receiptId,
+    ...(task.reason && { reason: task.reason }),
   });
   /** Ends a task: the result, its receipt and its decision event, together. */
-  const decide = (t: Tenant, task: Task, result: ApprovalResult) => {
+  const decide = (t: Tenant, task: Task, result: ApprovalResult, reason?: ApprovalReason) => {
     const operation = t.operations.get(task.operationId)!;
     task.state = result;
+    if (reason) task.reason = reason;
     task.receipt = {
       receiptId: next('receipt'),
       requestId: task.requestId,
@@ -279,6 +290,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       mode: task.mode,
       assignees: [...task.assignees],
       decisions: task.answers.map((entry) => ({ ...entry })),
+      ...(reason && { reason }),
     };
     const event: DecisionEvent = { organization: t.id, eventId: next('decision'), decision: decision(task) };
     t.decisionEvents.push(event);
@@ -662,6 +674,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       const task = t?.tasks.get(input.requestId);
       if (!t || !task) return { status: 'denied', reason: 'not_found' };
       if (!active(t, input.actor)) return { status: 'denied', reason: 'forbidden' };
+      if (!answers.has(input.answer)) return { status: 'denied', reason: 'invalid_answer' };
       const previous = t.answers.get(input.requestKey);
       if (previous) {
         if (previous.requestId !== input.requestId || previous.actor !== input.actor || previous.answer !== input.answer)
@@ -679,7 +692,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       return commit(() => {
         task.answers.push({ actor: input.actor, answer: input.answer });
         const result = aggregate(task);
-        if (result) decide(t, task, result);
+        if (result) decide(t, task, result, input.answer === 'return' ? 'returned' : undefined);
         t.answers.set(input.requestKey, {
           requestId: task.requestId,
           actor: input.actor,
@@ -951,6 +964,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       },
     },
     ...(check && { rulePublication: rulePublication(check) }),
+    ...(returns && { sendBack: true as const }),
     ...(multi && {
       multiApproval: {
         async setApprovers(tenantId: string, policyId: string, users: readonly string[]) {

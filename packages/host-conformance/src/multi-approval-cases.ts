@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { ConformanceHost, PolicyRef, Scene } from './contract.js';
+import type { AnswerKind, ConformanceHost, PolicyRef, Scene } from './contract.js';
 import { createRequest, keyFor, signal, type ConformanceCase } from './kit.js';
 
 /** A case of the H1b aggregation table (proposal 7.4), for hosts with several approvers. */
@@ -15,7 +15,7 @@ const sorted = (values: readonly string[]) => [...values].sort();
  * A scene with one open operation whose request resolves under `pick`'s policy, and a
  * way to answer it as anyone. The default request key is one per actor and answer.
  */
-async function multiRequest(host: ConformanceHost, pick: (scene: Scene) => PolicyRef, existing?: Scene) {
+export async function multiRequest(host: ConformanceHost, pick: (scene: Scene) => PolicyRef, existing?: Scene) {
   const scene = existing ?? (await host.setup());
   const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
   const request = createRequest(scene, operationId, { policy: pick(scene) });
@@ -23,7 +23,7 @@ async function multiRequest(host: ConformanceHost, pick: (scene: Scene) => Polic
   const created = await port.create(request, keyFor(request), signal());
   if (created.status !== 'created') throw new Error(`Expected the request to be created, got ${JSON.stringify(created)}`);
   const { requestId } = created;
-  const answer = (actor: string, value: 'approve' | 'reject', requestKey = `${requestId}:${actor}:${value}`) =>
+  const answer = (actor: string, value: AnswerKind, requestKey = `${requestId}:${actor}:${value}`) =>
     host.answer({ tenantId: scene.tenantId, actor, requestId, answer: value, requestKey });
   /** The decision events of this request, as `[result]`. */
   const results = async () =>

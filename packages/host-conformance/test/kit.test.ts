@@ -8,6 +8,7 @@ import {
   keyFor,
   rulePublicationCases,
   runConformance,
+  sendBackCases,
   canonicalDigest,
   kitRule,
   kitTable,
@@ -59,6 +60,26 @@ describe('the conformance kit against the test host', () => {
     for (const id of ['D-B1', 'D-B2', 'D-B3', 'B-01', 'B-02', 'B-03', 'B-05']) expect(covered, id).toContain(id);
     // What R2-07 adds (docs/rules-r2-plan.md, sections 2 and 5).
     for (const id of ['R-07', 'D-R2-3', 'D-R2-5']) expect(covered, id).toContain(id);
+    // What H2-02 adds (docs/h2-plan.md, sections 3 and 8).
+    for (const id of ['H-C01', 'D-H2-2', 'D-H2-3']) expect(covered, id).toContain(id);
+  });
+
+  it('passes every case on a host whose clock advances asynchronously', async () => {
+    const asyncClock = (): ConformanceHost => {
+      const inner = testHost();
+      return {
+        ...inner,
+        clock: {
+          now: () => inner.clock.now(),
+          advance: async (ms: number) => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            await inner.clock.advance(ms);
+          },
+        },
+      };
+    };
+    const results = await runConformance(asyncClock, conformanceCases);
+    expect(results.filter((result) => result.status !== 'passed')).toEqual([]);
   });
 
   it('skips cases that need fault injection when the host has none', async () => {
@@ -624,5 +645,79 @@ describe('rule publication', () => {
       })),
     );
     expect(ids).toEqual(['rule-publication.checked']);
+  });
+});
+
+describe('send-back', () => {
+  it('skips the send-back cases on a test host without sendBack, which denies return', async () => {
+    const results = await runConformance(() => testHost({ sendBack: false }), conformanceCases);
+    expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(
+      sendBackCases.map((check) => check.id).sort(),
+    );
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+
+    const host = testHost({ sendBack: false });
+    expect(host.sendBack).toBeUndefined();
+    const scene = await host.setup();
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
+    const request = createRequest(scene, operationId);
+    const created = await host.approvals(scene.tenantId).create(request, keyFor(request), signal());
+    const requestId = created.status === 'created' ? created.requestId : '';
+    const base = { tenantId: scene.tenantId, actor: scene.approver, requestId };
+    expect(await host.answer({ ...base, answer: 'return', requestKey: 'return' })).toEqual({ status: 'denied', reason: 'invalid_answer' });
+    expect(await host.answer({ ...base, answer: 'approve', requestKey: 'return' })).toEqual({ status: 'accepted', result: 'approved', replayed: false });
+  });
+
+  // Under ANY such a host also waits for the others, where a send-back ends the request.
+  it('fails a host that takes a send-back as a plain rejection', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        answer: (input) => inner.answer({ ...input, answer: input.answer === 'return' ? 'reject' : input.answer }),
+      })),
+    );
+    expect(ids).toEqual(expect.arrayContaining(['send-back.single', 'send-back.all', 'send-back.any', 'send-back.resubmit']));
+  });
+
+  it('fails a host whose decision event drops the reason', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        decisionEvents: async (tenantId) =>
+          (await inner.decisionEvents(tenantId)).map(({ decision: { reason: _reason, ...decision }, ...event }) => ({ ...event, decision })),
+      })),
+    );
+    expect(ids).toEqual(expect.arrayContaining(['send-back.single', 'send-back.all', 'send-back.any']));
+  });
+
+  it('fails a host that marks every rejection as sent back', async () => {
+    const mark = (decision: DecisionEvent['decision']) => (decision.result === 'rejected' ? { ...decision, reason: 'returned' as const } : decision);
+    const ids = await failed(
+      flawed((inner) => ({
+        decisionEvents: async (tenantId) => (await inner.decisionEvents(tenantId)).map((event) => ({ ...event, decision: mark(event.decision) })),
+        approvals: (tenantId) => {
+          const port = inner.approvals(tenantId);
+          return {
+            ...port,
+            query: async (requestId, abort) => {
+              const found = await port.query(requestId, abort);
+              return found.status === 'terminal' ? { ...found, decision: mark(found.decision) } : found;
+            },
+          };
+        },
+      })),
+    );
+    expect(ids).toContain('send-back.single');
+  });
+
+  it('fails a host that applies a sent-back operation', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        execute: async (command) => {
+          const outcome = await inner.execute(command);
+          if (outcome.status !== 'rejected' || outcome.reason !== 'not_approved') return outcome;
+          return { status: 'committed', recordVersion: (await inner.record(command.tenantId)).recordVersion, replayed: false };
+        },
+      })),
+    );
+    expect(ids).toContain('send-back.resubmit');
   });
 });

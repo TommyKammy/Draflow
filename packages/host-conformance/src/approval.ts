@@ -33,6 +33,9 @@ export interface ApprovalCreateRequest extends ApprovalWaitRequest {
 
 export type ApprovalResult = 'approved' | 'rejected' | 'expired' | 'canceled';
 
+/** Why a decision ended as it did, when the result alone does not say. `returned` is a send-back (H2, ADR 0003 section 10). */
+export type ApprovalReason = 'returned';
+
 /**
  * A terminal decision the host has committed. It decides which branch a run takes. It is
  * never evidence that permits a business update: the host verifies its own approval record
@@ -48,6 +51,8 @@ export interface ApprovalDecision {
   decidedAt: number;
   /** Reference to the host's approval record. */
   recordRef: string;
+  /** Only on a `rejected` decision: `returned` when an assignee sent the request back. Absent otherwise. */
+  reason?: ApprovalReason;
 }
 
 /**
