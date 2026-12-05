@@ -91,8 +91,8 @@ const tableBundle = await build({
   target: 'es2022',
   platform: 'browser',
 });
-// Publication helpers, as a host's publishing service would ship them. R2-03: the digest rule
-// only. Budget: the R2-03 measurement (2.25 KB) plus 20%; see docs/rules-r2-plan.md.
+// Publication helpers, as a host's publishing service would ship them: the digest rule and
+// diffs. Budget: the R2-04 measurement (3.59 KB) plus 20%; see docs/rules-r2-plan.md.
 const manageBundle = await build({
   entryPoints: [join(root, 'packages/rules/dist/manage/index.js')],
   bundle: true,
@@ -147,7 +147,7 @@ for (const [name, bytes, budget] of [
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],
   ['rules/state (bundled alone)', gzipSync(stateBundle.outputFiles[0].contents).length, 8.8],
   ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 7.3],
-  ['rules/manage (bundled alone)', gzipSync(manageBundle.outputFiles[0].contents).length, 2.7],
+  ['rules/manage (bundled alone)', gzipSync(manageBundle.outputFiles[0].contents).length, 4.4],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.1],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],

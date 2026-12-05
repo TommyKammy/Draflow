@@ -210,7 +210,7 @@ R2 の到達点は次のとおり。
 | R2-01 | 決定表の型と検証、`table` subpath の骨組み（完了） | `packages/rules/src/table/*.ts`、`packages/rules/package.json`、`scripts/size-report.mjs`、`scripts/package-check.mjs`、境界試験 | `draflow.decisionTable` を path 付きで検証する：未知の `hitPolicy`、空の `rows`、行の `id` の欠落・重複、`outputSchema` に合わない `then`・`default`、`maxRows`・`maxConditions` の境界値。`evaluateRule` に決定表を渡すと `not_a_rule`。tarball だけで import できる |
 | R2-02 | 決定表の評価（完了） | `packages/rules/src/table/evaluate.ts`、`packages/rules/test/fixtures/table-*.json`、`apps/demo/test/rules-equivalence.spec.mjs` | R-10：FIRST は定義順で最初の行、後ろは `skipped`。UNIQUE は全行を評価し、2行以上で `conflict`。既定値は `hit.kind: 'default'`、既定値なしの未一致は `notMatched`、入力の誤りは `invalid` で、それぞれ区別される。同じ fixture を Node と Chromium で評価し一致する。サイズを計測して予算を置く |
 | R2-03 | digest の規約（完了） | `packages/rules/src/manage/digest.ts`、`packages/rules/test/fixtures/digest-vectors.json`、Playwright の同値試験 | test vector が Node と Chromium で一致する。キーの順序だけが違う定義は同じ digest。plain data でない定義は拒否する。root と `table` にハッシュの処理がない（R-12） |
-| R2-04 | 差分 | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
+| R2-04 | 差分（完了） | `packages/rules/src/manage/diff.ts` | D-R2-8 の各種類（行の追加・削除・移動・変更、schema の field、`hitPolicy`、`default`、文書の種類の違い）を fixture で確かめる。入力を変更しない |
 | R2-05 | 保存テストと公開前の検証 | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
 | R2-06 | Rule Evaluate ノードの決定表対応 | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
 | R2-07 | キットの公開契約（kit 0.4.0） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
@@ -243,7 +243,8 @@ R2 の到達点は次のとおり。
 - **サイズ：** `table` と `manage` を単独でバンドルして計測し、計測値 +20% を予算にする。rule-node の予算は R2-06 で見直す。root の予算 6.3 KB は変えない。
   - **R2-01：** `table`（型と検証だけ）は 4.51 KB（4,622 B）gzip で、予算を 5.4 KB にした。
   - **R2-02：** 評価器を足して 6.03 KB（6,178 B）gzip になり、予算を 7.3 KB に改めた。root は 5,496 B。
-  - **R2-03：** `manage`（digest の規約だけ）は 2.25 KB（2,301 B）gzip で、予算を 2.7 KB にした。R2-05 で差分・保存テスト・公開前の検証を足したら計測し直す。root と `table` は変わらない。
+  - **R2-03：** `manage`（digest の規約だけ）は 2.25 KB（2,301 B）gzip で、予算を 2.7 KB にした。root と `table` は変わらない。
+  - **R2-04：** 差分を足して `manage` は 3.59 KB（3,680 B）gzip になり、予算を 4.4 KB に改めた。R2-05 で保存テストと公開前の検証を足したら計測し直す。
   - **root：** main（`0fecf69`）で 5,437 B。R2-01 で検査の共通部分（版・見出し・出力・条件の検査と、`checkResolved` の文書の検査）を `table` から使えるように切り出し、5,499 B（+62 B）になった。予算 6.3 KB の範囲内である。
 
 ## 7. 実施の記録
@@ -284,3 +285,15 @@ R2 の到達点は次のとおり。
 - **ブラウザ：** `crypto.subtle` は安全なコンテキストでしか使えない。Chromium の同値試験は HTTPS のページで vector を計算する。
 - **Prood の digest との違い：** Prood の公開済みの2ルールの digest は、定数の書き順のままの `JSON.stringify` の結果をハッシュしたものである。キーが並べ替えられていないので、規約の digest とは一般に一致しない（vector の `agent-change.route@1` は `sha256:5e58dea4…`）。D-R2-4 のとおり、公開済みの revision は保存した digest のまま使う。
 - **確かめたこと：** vitest 629 件、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から canonical JSON と digest を計算する）。
+
+### R2-04（差分）
+
+- **入口：** `diffDefinitions(before, after, { limits? })` を `@draflow/rules/manage` に足した。結果は `{ ok: true, changes }` か `{ ok: false, issues }` で、例外は投げない。
+- **変更の形：** `{ part, change, path, row?, field?, before?, after? }`。`change` は `added`・`removed`・`changed`・`moved`。`path` は `after` の中の JSON Pointer で、削除だけは `before` の中を指す。`part` は ADR 0005 の7の単位（`document`・`header`・`semantics`・`hitPolicy`・`inputSchema`・`inputField`・`outputSchema`・`outputField`・`when`・`then`・`row`・`rowCondition`・`rowOutput`・`default`・`other`）。
+- **並び：** 見出し、意味論、hitPolicy、入力スキーマ、出力スキーマ、`when`、`then`、行（削除した行を先に、次に `after` の行の順）、既定値、その他。同じ入力からはいつも同じ並びになる。
+- **行の移動：** 両方にある行の並びの最長共通部分列から外れた行を `moved` とする。行の挿入や削除でずれただけの行は移動にしない。2行の入れ替えは、`after` で先に来た行を移動とする。`id` は一意なので、最長共通部分列は `after` の順に並べた `before` の位置の最長増加部分列として O(n log n) の時間と O(n) のメモリで求める。検証前の候補は `maxRows` を超えうるため、行数の2乗のメモリは使わない。
+- **path：** 行に残っていたプロパティが消えた場合（行の `when` や `then` の削除など）、path は `before` でその行があった位置を指す。
+- **プロパティの読み方：** 自分のプロパティだけを読む。`toString` のような名前の field も、継承した値と取り違えない。
+- **検証との関係：** 両方が plain data のオブジェクトであることだけを確かめる。検証に通らない候補とも比べられるようにするためで、検証は R2-05 の `checkPublication` が行う。行の `id` が欠けているか重複していれば、行は `/rows` 全体で比べる。
+- **扱いを決めていない文書：** `draflow.state` などの、規則と決定表以外のプロパティは、`other` として値全体で比べる。
+- **確かめたこと：** vitest 647 件（`packages/rules/test/diff.test.ts` の 18 件を追加）、`pnpm typecheck`、Playwright の同値試験 4 件、サーバーの試験 337 件 pass・54 件 skip（変化なし）、`pnpm size`、`pnpm package:check`（tarball から revision の変更と行の移動を差分にする）。
