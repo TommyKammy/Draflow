@@ -16,6 +16,7 @@ import {
   answer,
   CALENDAR,
   fastClock,
+  faultyCommands,
   NOTIFY,
   nodesRan,
   pump,
@@ -46,54 +47,6 @@ const eventsOf = async (context, operationId) =>
 async function requestItem(context, runId) {
   const run = await context.worker.host.history.get(WORKFLOW_ID, runId);
   return run.tasks.find((task) => task.nodeId === TRIGGER_ID).task.output.main[0][0].json;
-}
-
-/**
- * Wraps the host's command port so a test can break it: `before(type)` throws before the
- * host sees the command, `after(type)` throws after the host committed it, and `hold(type)`
- * commits it and then waits until the caller gives up.
- */
-function faultyCommands() {
-  const faults = [];
-  const seen = [];
-  const lookups = [];
-  const down = new Set();
-  let held;
-  const wrap = (adapter) => ({
-    ...adapter,
-    commands: {
-      async execute(command, signal) {
-        seen.push(command.type);
-        if (down.has(command.type)) throw new Error('host unavailable');
-        const index = faults.findIndex((fault) => fault.type === command.type);
-        const fault = index === -1 ? undefined : faults.splice(index, 1)[0];
-        if (fault?.when === 'before') throw new Error('host unavailable');
-        const outcome = await adapter.commands.execute(command, signal);
-        if (fault?.when === 'after') throw new Error('response lost');
-        if (fault?.when === 'hold') {
-          held?.();
-          await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }));
-        }
-        return outcome;
-      },
-      result(ref, signal) {
-        lookups.push(ref.type);
-        if (down.has(ref.type)) throw new Error('host unavailable');
-        return adapter.commands.result(ref, signal);
-      },
-    },
-  });
-  return {
-    wrap,
-    seen,
-    lookups,
-    arm: (type, when) => faults.push({ type, when }),
-    /** Fails every send and lookup of a command type until `up`. */
-    down: (type) => down.add(type),
-    up: (type) => down.delete(type),
-    /** Resolves once a held command has been committed by the host. */
-    held: () => new Promise((resolve) => (held = resolve)),
-  };
 }
 
 /** Wraps the delivery queue so a test can lose the next confirmations before the host sees them. */
