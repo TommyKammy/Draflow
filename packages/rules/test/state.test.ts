@@ -337,3 +337,47 @@ describe('planTransition', () => {
     });
   });
 });
+
+/**
+ * I1b-05 (I1b plan D-B4): the agent's change set, a second business, written with the same
+ * definition format and planned by the same function, with no change to either. A set is
+ * applied only while every task is unchanged and the delegating person is active.
+ */
+describe('a second business: the agent change set (I1b plan D-B4)', () => {
+  const changeSet = (): ResolvedStateDefinition =>
+    JSON.parse(readFileSync(new URL('./fixtures/change-set-state.json', import.meta.url), 'utf8')) as ResolvedStateDefinition;
+  const planSet = (state: string, type: string, facts: Json = { changedTargets: 0, requesterActive: true }) =>
+    planTransition(changeSet(), { state, recordVersion: 3, facts } as DomainSnapshot, { type });
+
+  it('is a valid state definition', () => {
+    expect(validateStateDefinition(changeSet())).toEqual({ ok: true, warnings: [] });
+  });
+
+  it('plans every outcome of a set, applying it only when no task changed and the requester is active', () => {
+    const rows: [string, string, Json, string][] = [
+      ['Pending', 'approve', {}, 'Approved'],
+      ['Pending', 'reject', {}, 'Rejected'],
+      ['Pending', 'expire', {}, 'Expired'],
+      ['Pending', 'cancel', {}, 'Canceled'],
+      ['Approved', 'apply', { changedTargets: 0, requesterActive: true }, 'Applied'],
+      ['Approved', 'refuse', { changedTargets: 1, requesterActive: true }, 'NotApplied'],
+      ['Approved', 'refuse', { changedTargets: 0, requesterActive: false }, 'NotApplied'],
+    ];
+    for (const [from, event, facts, to] of rows) {
+      expect(planSet(from, event, facts), `${from} ${event} ${JSON.stringify(facts)}`).toMatchObject({
+        status: 'planned',
+        from,
+        to,
+        event,
+        expectedRecordVersion: 3,
+      });
+    }
+  });
+
+  it('does not apply a set one of whose tasks changed, nor refuse one that can be applied', () => {
+    expect(planSet('Approved', 'apply', { changedTargets: 2, requesterActive: true })).toMatchObject({ status: 'notAllowed' });
+    expect(planSet('Approved', 'apply', { changedTargets: 0, requesterActive: false })).toMatchObject({ status: 'notAllowed' });
+    expect(planSet('Approved', 'refuse', { changedTargets: 0, requesterActive: true })).toMatchObject({ status: 'notAllowed' });
+    expect(planSet('Applied', 'apply')).toMatchObject({ status: 'notAllowed' });
+  });
+});

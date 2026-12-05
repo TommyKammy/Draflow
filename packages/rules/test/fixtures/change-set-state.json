@@ -1,0 +1,81 @@
+{
+  "description": "The agent's change set of I1b (I1b plan D-B1, D-B4): one request covering several tasks. Apply needs every task unchanged since the request and the delegating person still active; otherwise the set ends not applied. How many tasks changed, and whether that person is active, are host facts the guards read. Synthetic data.",
+  "definition": {
+    "schema": "draflow.state",
+    "schemaVersion": 1,
+    "id": "agent-change.request",
+    "revision": 1,
+    "semanticsVersion": "flat/1",
+    "initial": "Pending",
+    "states": [
+      { "id": "Pending" },
+      { "id": "Approved" },
+      { "id": "Applied", "terminal": true },
+      { "id": "NotApplied", "terminal": true },
+      { "id": "Rejected", "terminal": true },
+      { "id": "Expired", "terminal": true },
+      { "id": "Canceled", "terminal": true }
+    ],
+    "transitions": [
+      { "from": "Pending", "event": "approve", "to": "Approved" },
+      { "from": "Pending", "event": "reject", "to": "Rejected" },
+      { "from": "Pending", "event": "expire", "to": "Expired" },
+      { "from": "Pending", "event": "cancel", "to": "Canceled" },
+      { "from": "Approved", "event": "apply", "to": "Applied", "guard": { "id": "agent-change.apply-guard", "revision": 1 } },
+      { "from": "Approved", "event": "refuse", "to": "NotApplied", "guard": { "id": "agent-change.refuse-guard", "revision": 1 } }
+    ]
+  },
+  "contentDigest": "sha256:agent-change-request-1",
+  "guards": [
+    {
+      "definition": {
+        "schema": "draflow.rule",
+        "schemaVersion": 1,
+        "id": "agent-change.apply-guard",
+        "revision": 1,
+        "semanticsVersion": "strict/1",
+        "inputSchema": {
+          "id": "agent-change.apply-facts",
+          "revision": 1,
+          "fields": {
+            "changedTargets": { "type": "number", "integer": true, "required": true, "nullable": false },
+            "requesterActive": { "type": "boolean", "required": true, "nullable": false }
+          }
+        },
+        "when": {
+          "all": [
+            { "field": "changedTargets", "op": "eq", "value": 0 },
+            { "field": "requesterActive", "op": "eq", "value": true }
+          ]
+        }
+      },
+      "contentDigest": "sha256:agent-change-apply-guard-1",
+      "dependencies": []
+    },
+    {
+      "definition": {
+        "schema": "draflow.rule",
+        "schemaVersion": 1,
+        "id": "agent-change.refuse-guard",
+        "revision": 1,
+        "semanticsVersion": "strict/1",
+        "inputSchema": {
+          "id": "agent-change.apply-facts",
+          "revision": 1,
+          "fields": {
+            "changedTargets": { "type": "number", "integer": true, "required": true, "nullable": false },
+            "requesterActive": { "type": "boolean", "required": true, "nullable": false }
+          }
+        },
+        "when": {
+          "any": [
+            { "field": "changedTargets", "op": "gte", "value": 1 },
+            { "field": "requesterActive", "op": "eq", "value": false }
+          ]
+        }
+      },
+      "contentDigest": "sha256:agent-change-refuse-guard-1",
+      "dependencies": []
+    }
+  ]
+}

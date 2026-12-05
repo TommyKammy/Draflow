@@ -109,6 +109,11 @@ I1b の到達点は次のとおり。
   - `planTransition` の guard は Rule の評価器を使うので、パッケージを分けても依存はなくならない。
   - 今の利用者は Draflow の試験だけである。
 - **パッケージにする場合：** 公開する入口とサイズの予算を、その時点で決める。
+- **判断（I1b-05、2026-12-05）：独立パッケージにしない。** `@draflow/rules/state` の subpath のままにする。基準ごとの結果は次のとおり。
+  - **第二業務を書けるか：** 書けた。変更セットの状態（Pending・Approved・Applied・NotApplied・Rejected・Expired・Canceled）を `draflow.state` の定義として書き、`planTransition` で全遷移を計画できる（`packages/rules/test/fixtures/change-set-state.json`、`state.test.ts` の「a second business」）。適用の可否は、変わった対象の件数と委任元のユーザーが有効かという host の事実を guard が読む。定義の形式も `planTransition` の API も変えていない。
+  - **Rules と別に版を上げる必要：** なかった。I1b の間、`packages/rules/src` は1行も変わっていない（I1b 着手時の `26a66d5` から）。
+  - **評価器なしで使いたい利用者：** いない。Prood（`5b9908a`）の `packages`・`apps` に `planTransition` も `@draflow/rules` もない。Prood は申請の状態を自分の記録で持ち、Draflow の `state` を使っていない。今の利用者は Draflow の試験だけである。
+  - **見直す条件：** Rule の評価器を使わない guard の利用者が現れたとき、または `state` だけ版を上げる変更が要るとき。そのときは別の計画で、入口とサイズの予算を決める。
 
 ### D-B5　Workflow の状態一般の配送
 
@@ -117,6 +122,11 @@ I1b の到達点は次のとおり。
   - 案 A でエージェントと承認者が知りたいことは、申請・承認・適用の状態である。いずれも Prood の記録から Prood が表示できる。
   - 外部への反映の結果は、I1a の D-I5 のとおり `record` コマンドで Prood に届く。
 - **作る場合：** 第二業務の試験で、Prood の記録だけでは表示できない状態が見つかったときに限る。そのときは別の計画にする。
+- **判断（I1b-05、2026-12-05）：作らない。範囲外として閉じる。** 第二業務の試験で、Prood の記録だけでは表示できない状態は見つからなかった。
+  - **申請者と承認者が見る状態：** Prood の記録から Prood が表示している。変更セットの申請（`GET /api/v1/change-set-requests`）は `pending`・`approved`・`applied`・`notApplied`・`rejected`・`expired`・`canceled` を持ち、U-02 の受信箱は対象ごとの変更前後と snapshot を出す。いずれも Prood の承認記録・operation・業務記録から作られ、Draflow からの配送を待たない。
+  - **Draflow の run の状態：** run の待ち・review・再送は、Draflow の operator が見るもので、申請者や承認者に見せるものではない。operator は Draflow の operator console で見る。
+  - **外部への反映：** I1a の D-I5 のとおり `record` コマンドで Prood に届く。変更セットには外部への反映がない。
+  - **見直す条件：** 業務の利用者に見せるべき状態のうち、Prood の記録から作れないものが出たとき。そのときは別の計画にする。
 
 ## 4. 参照 workflow
 
@@ -151,7 +161,7 @@ I1a と同じく、末尾が `T` の Issue はテスト用ホストに対して�
 | I1b-04 | Prood：第6節の契約の実装と、キット 0.3.0 の取り込み | Prood | I1b-02 のキット | キット 0.3.0 の case が Prood で `skipped` なしで通る。tarball はローカルパッチ0件。**完了（Prood #44・`5b9908a`）。** [第6節の合意](#prood-の実装i1b-04u-02完了)を参照 |
 | U-02 | Prood：変更セットの承認画面（承認者が見た内容を表示し、snapshot を残す） | Prood | I1b-04 | 承認者が対象ごとの変更を確認して回答できる。I1b の完了条件に含める。**完了（Prood #44）。** Draflow の確認用の試験は `apps/demo/test/prood-u02.spec.mjs` |
 | I1b-03-P | I1b-03-T の試験を Prood に流し、CI の Prood 固定コミットを上げる。移行用の `start` と既定値を消す | Draflow | I1b-04 | 同じ試験が Prood で、SQLite と PostgreSQL の両方で `skipped` なしで通る。**完了。** CI の固定コミットは `5b9908a`。I1a の形の読み替え（`i1aRequestsAsCurrent`・`i1aPayload`）、`WorkflowWorker` の `start`、`prood-worker.mjs` の既定値（`DRAFLOW_WORKFLOW_ID`・`DRAFLOW_TRIGGER_NODE_ID`）と業務語彙の試験の例外を消した。ワーカーは `operationType` のない申請を `invalid` で confirm する。`prood-worker.mjs` は `DRAFLOW_WORKFLOW_ROUTES` がなければ Phase 8 の業務 run だけを動かす。ワーカーの試験は、Prood の MCP のユースケースで出した変更セットを、Prood の `agent-change.route` で振り分けて適用する。U-01・U-02 の試験は Prood のアプリの開き方を `apps/demo/test/prood-app.mjs` で共有する |
-| I1b-05 | D-B4・D-B5 の判断の記録。README の非目標と企画書との対応を更新する | Draflow | I1b-03-T | 判断と理由が本計画に書かれる |
+| I1b-05 | D-B4・D-B5 の判断の記録。README の非目標と企画書との対応を更新する | Draflow | I1b-03-T | 判断と理由が本計画に書かれる。**完了。** D-B4 は subpath のまま、D-B5 は範囲外（第3節）。根拠の試験は `state.test.ts` の第二業務。README の非目標と、[企画書との対応](#8-企画書との対応)を更新した |
 
 ### 完了の定義
 
@@ -209,6 +219,21 @@ Prood #44 が `5b9908a` で main に入った（2026-12-05）。Draflow はそ�
 | — | `state` の独立パッケージ（D-B4）と Workflow の状態の配送（D-B5）の判断 | I1b-05 |
 
 I1a と同じく、拒否された要求では、業務レコード、承認の確定結果、成功用の outbox、外部 mock の副作用が変わらないことを各試験で確かめる。
+
+## 8. 企画書との対応
+
+機能拡張企画書 v0.3 の I1b に挙がっていることと、その結果を対応させる（2026-12-05、I1b-05）。
+
+| 企画書 | 求めること | 結果 |
+| --- | --- | --- |
+| 第13.1節 I1b | 第二業務が、I1a と同じ Draflow の部品だけで動く | 満たした。エージェントの変更セットが、同じワーカー・承認ノード・ホスト業務コマンドのノード・Rule Evaluate・run を越える副作用キー・適合試験キットで動く。新しい部品はない（B-01〜B-03、B-05） |
+| 第13.1節 I1b の完了条件 | 業務固有の型・状態・権限が、Draflow の配布物とキットの契約にない | 満たした。業務語彙の境界試験（`business-vocabulary.test.mjs`）に例外はない。キットの契約の型は業務を名指ししない（B-04、D-B3） |
+| 第4.2節 `state` | 独立パッケージにするかの判断 | subpath のまま（D-B4） |
+| 第8章の末尾 | Workflow の状態一般を host に配送する仕組みの判断（I1a の D-I5 で先送り） | 作らない（D-B5） |
+| 第7.5節 `immutableSnapshotRef` | 承認者が見た内容を承認記録から参照できる | Prood が U-02 で実装し、Draflow の U-02 の試験が確かめる |
+| — | SQLite と PostgreSQL で同じ結果 | テスト用ホストと Prood `5b9908a` の両方で確かめた（P-01） |
+
+**I1b の状態：** Draflow 側（I1b-01・02・03-T・05）も Prood 側（I1b-04・U-02・03-P）も終わった。受入表の各項目は、テスト用ホストと Prood の両方で、SQLite と PostgreSQL の両方で `skipped` なしで通る。
 
 ## 検証コマンド
 
