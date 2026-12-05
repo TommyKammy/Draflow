@@ -636,3 +636,9 @@ PostgreSQL at `DATABASE_URL` with `PROOD_TEST_DB=postgres`. That host is TypeScr
 needs Node 22.18 or later, or `NODE_OPTIONS=--experimental-strip-types` from Node 22.6. Its
 tests are skipped, with the reason, on an older Node and while that host has no
 `workflowDelivery` or `commands`.
+
+`test/i1b.test.mjs` (each outcome of an agent's change set end to end, and both businesses
+in one worker) and `test/i1b-faults.test.mjs` (stale sets, faults, recovery and who may
+approve) run against the same drivers. The harness keeps both reference workflows active
+in one ledger, routed by operation type; the change-set workflow is in
+`test/fixtures/i1b/change-set.mjs`. They are skipped while the host has no `changeSets`.
