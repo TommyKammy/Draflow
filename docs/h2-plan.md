@@ -108,14 +108,14 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 
 | 対象 | 今 | H2 |
 | --- | --- | --- |
-| `ApprovalDecision`（`@draflow/human-task`） | 7項目。`parseApprovalDecision` は知らない項目を拒否する | 任意の `reason` を足す。値は `returned` だけを受け付け、`rejected` 以外の結果に付いていたら拒否する |
+| `ApprovalDecision`（`@draflow/human-task`） | 7項目。`parseApprovalDecision` は知らない項目を拒否するが、`NodeHost` は7項目だけを取り出してから渡す | 任意の `reason` を足す。値は `returned` だけを受け付け、`rejected` 以外の結果に付いていたら拒否する |
 | `ApprovalOutcome`（`json.approval`） | `result`・`requestId`・`operationId`・`approvalStepId`・`decidedAt`・`recordRef` | 決定に `reason` があれば載せる |
-| 決定イベントの受付（`NodeHost`） | 決定の7項目だけを読む（ADR 0003 の6） | `reason` も読む。照合と binding への記録は今のまま |
+| 決定イベントの受付（`NodeHost`） | 決定の7項目だけを読み、他の項目は捨てる（ADR 0003 の6） | `reason` も読む。照合と binding への記録は今のまま |
 | 照会（`query`）と取消（`cancel`） | `ApprovalDecision` を返す | 同じ型なので、`reason` もそのまま流れる |
 | 承認ノードの出力 | 4つ | 変えない |
 | ADR 0003 | — | 3と6に `reason` を追記する |
 
-- **展開の順序：** 今の Draflow は知らない項目を含む決定を拒否する。Prood は、Draflow の CI がこの変更を含むコミットを固定するまで、決定に `reason` を載せない。Prood の配備するワーカーが古い Draflow のままなら、`reason` を載せた決定で run が失敗する。
+- **展開の順序：** 今の Draflow は、決定を読むときに知っている7項目だけを取り出す（`apps/server/src/host.ts` の `readDecision`）。`reason` は拒否されずに黙って捨てられ、差し戻しはただの却下として run が進む。Prood は、Draflow の CI がこの変更を含むコミットを固定し、Prood の配備するワーカーがその Draflow になるまで、決定に `reason` を載せない。
 - **業務更新の根拠にしない：** `reason` も、他の項目と同じく分岐を決める情報で、業務更新を許可する証拠ではない（第5.3節の不変条件3）。
 
 ## 5. 適合試験の契約（案）
