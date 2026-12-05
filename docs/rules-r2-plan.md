@@ -214,7 +214,7 @@ R2 の到達点は次のとおり。
 | R2-05 | 保存テストと公開前の検証（完了） | `packages/rules/src/manage/tests.ts`、`packages/rules/src/manage/publication.ts` | `draflow.ruleTests` の検証、各期待値の比較、不合格で `publishable: false`、同じ `id`・`revision` に違う digest の候補を拒否、revision が前より大きくない候補を拒否。`manage` のサイズを計測して予算を置く |
 | R2-06 | Rule Evaluate ノードの決定表対応（完了） | `packages/rule-node/src/node.ts`、`packages/rule-node/test/*.ts`、`apps/server/test/rule-node.test.mjs` | 決定表を固定参照で解決し、行と既定値は Matched、未一致は Not matched、競合はノードの失敗。`json.rule.hit` が載る。既存の `draflow.rule` の試験は変えずに通る。`NodeHost` で再起動後も同じ結果 |
 | R2-07 | キットの公開契約（kit 0.4.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 新しい能力 `rulePublication`：公開した revision を同じ内容で解決できる、同じ `id`・`revision` に違う内容を公開できない、`latest` に解決しない、run が参照中の revision を消さない、新しい公開の digest が `computeContentDigest` と一致する。テスト用ホストが全 case に合格する |
-| R2-08 | 縦断試験 | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
+| R2-08 | 縦断試験（完了） | `apps/server/test/r2.test.mjs`、`apps/server/test/fixtures/r2/*` | テスト用ホストに決定表を `checkPublication` を通して公開し、承認経路の選択を決定表で行う Workflow が3つ以上の経路に振り分ける。保存テストの不合格で公開が止まる。旧 revision を参照する run は、新 revision の公開後も旧 revision で進む |
 | R2-P1 | Prood の定義の保存と公開 | Prood（`draflow-adapter.ts` の定数を置き換える） | kit 0.4.0 の `rulePublication` の case に、SQLite と PostgreSQL で合格する。新しい公開の digest は規約どおり。既存2ルールの扱いは D-R2-4 の決定に従う |
 | R2-P2 | Prood での縦断 | Draflow の `prood-integration` | R2-08 の縦断試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
 
@@ -341,3 +341,16 @@ R2 の到達点は次のとおり。
 - **型：** `PublishRefusal` から `forbidden` を除いたものが `PublicationReason` と同じであること、`checkPublication` がそのまま `PublicationChecker` に合うことを型の試験で確かめる。
 - **確かめたこと：** vitest（キットの試験に、digest の一致、`checkPublication` なしでの `skipped`、契約を破るホスト4種の検出を追加）、`pnpm typecheck`、`pnpm package:check`（キットの tarball だけでは公開の case だけが `skipped` になり、rules の tarball の `checkPublication` を渡すと 66 件すべてが通る）。
 - **Prood への引き渡し：** R2-P1 の依頼は、本 issue のマージ後に kit 0.4.0 の tarball と依頼書で渡す。
+
+### R2-08（縦断試験）
+
+- **試験：** `apps/server/test/r2.test.mjs`（3件）と `apps/server/test/fixtures/r2/approval-route.mjs`。I1a・I1b と同じく、ホストをドライバーとして受け取り、キットの `ConformanceHost` だけを通して観察する。
+- **公開と解決：** テスト用ホストは `checkPublication` を渡して作り（R2-07）、決定表を `rulePublication.publish` で公開する。ワーカーの Rule Evaluate ノードは、ホストの `rulePublication.resolve` から解決する。Workflow は公開の結果（`id`・`revision`・`contentDigest`）を固定参照にする。
+- **承認経路の表：** `due-change.approval-route`（FIRST）。14日以上は `workspaceAdmin`、5日以上は `projectAdmin`（revision 2 では10日以上）、1日以上は `projectLead`、それ以外は既定値の `taskRequester`。標準ノードに Switch はないので、Workflow は `json.rule.output.approvalRoute` を If ノードの連なりで4つの承認に振り分ける。
+- **確かめること：**
+  - 21日・7日・2日・-3日の変更が、行3つと既定値で4つの承認に振り分けられ、それぞれ承認後に適用される。各 run の `json.rule` に revision 1 と `hit` が載る。
+  - 7日の経路を変える revision 2 は、保存テストが前の経路を期待しているので `tests_failed` で公開されない。行を逆順にした候補も止まる。テストを新しい経路に直すと公開できる。
+  - revision 1 で承認待ちの run は、revision 2 の公開と Workflow の切り替え、ワーカーの再起動のあとも revision 1 の経路で進む。次の依頼は revision 2 で振り分けられる。revision 1 は同じ内容のまま解決できる。
+- **ハーネス：** `setup` に、Rule Evaluate ノードの resolver を作る `rules(kit, scene)` を足した。ドライバーに `skipRules` を足し、Prood は `rulePublication` を持つまで `skipped`（理由は R2-P1）になる。I1a の Workflow の部品（`node`・`edge`・`send`）を共有する。
+- **CI：** Prood 上の縦断（CI の `prood-integration`）に `r2.test.mjs` を足すのは R2-P2 で行う。
+- **確かめたこと：** サーバーの試験 342 件 pass・57 件 skip（R2 の3件が加わり、Prood の3件が skip）、`pnpm typecheck`、vitest 685 件、`pnpm package:check`。Prood の checkout（`5b9908a`）を指定すると、R2 の試験は理由付きで skip になる。
