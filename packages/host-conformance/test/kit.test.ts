@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONFORMANCE_CONTRACTS,
+  changeSetCases,
   conformanceCases,
   createRequest,
   createTestHost,
@@ -45,6 +46,8 @@ describe('the conformance kit against the test host', () => {
     for (const id of [...host, '8.3', 'X-01', 'X-02', 'X-03']) expect(covered, id).toContain(id);
     // What I1a-04 adds for Prood (docs/i1a-plan.md, section 6).
     for (const id of ['D-I1', 'D-I3', 'D-I4', 'D-I5', 'X-04', 'X-05', 'I-02', 'I-03']) expect(covered, id).toContain(id);
+    // What I1b-02 adds (docs/i1b-plan.md, sections 3 and 7).
+    for (const id of ['D-B1', 'D-B2', 'D-B3', 'B-01', 'B-02', 'B-03', 'B-05']) expect(covered, id).toContain(id);
   });
 
   it('skips cases that need fault injection when the host has none', async () => {
@@ -206,20 +209,72 @@ describe('the kit fails a host that breaks the contract', () => {
     expect(ids).toContain('delivery.lease');
   });
 
-  it('when a request reaches the queue without delayDays', async () => {
+  it('when a request reaches the queue without its type, or with a wrong delay', async () => {
+    for (const spoil of [
+      (payload: { operationType?: string }) => delete payload.operationType,
+      (payload: { facts: { [key: string]: unknown } }) => (payload.facts['delayDays'] = 0),
+    ]) {
+      const ids = await failed(
+        flawed((inner) => ({
+          workflowDelivery: {
+            claim: async (input) => {
+              const claimed = await inner.workflowDelivery!.claim(input);
+              if (claimed?.eventType === 'operation.requested') spoil(claimed.payload);
+              return claimed;
+            },
+            confirm: (input) => inner.workflowDelivery!.confirm(input),
+          },
+        })),
+      );
+      expect(ids).toContain('delivery.request');
+    }
+  });
+
+  it('when a stale change set is applied in part', async () => {
     const ids = await failed(
       flawed((inner) => ({
-        workflowDelivery: {
-          claim: async (input) => {
-            const claimed = await inner.workflowDelivery!.claim(input);
-            if (claimed?.eventType === 'operation.requested') claimed.payload.delayDays = 0;
-            return claimed;
+        commands: {
+          reflections: (tenantId, operationId) => inner.commands!.reflections(tenantId, operationId),
+          port: (tenantId) => {
+            const port = inner.commands!.port(tenantId);
+            return {
+              result: (ref, signal) => port.result(ref, signal),
+              execute: async (command, signal) => {
+                const outcome = await port.execute(command, signal);
+                if (command.type === 'apply' && outcome.status === 'refused' && outcome.reason === 'stale_subject') {
+                  const [first] = await inner.changeSets!.records(tenantId);
+                  if (first && !first.subject.startsWith('edited'))
+                    await inner.changeSets!.edit({ tenantId, actor: tenantId + '-member', resourceId: first.resourceId, field: 'subject', value: first.subject + '-changed', expectedRecordVersion: first.recordVersion });
+                }
+                return outcome;
+              },
+            };
           },
-          confirm: (input) => inner.workflowDelivery!.confirm(input),
         },
       })),
     );
-    expect(ids).toContain('delivery.request');
+    expect(ids).toContain('change-set.stale');
+  });
+
+  it('when the agent can approve its own change set', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        answer: (input) =>
+          inner.answer(input.actor.endsWith('-agent') ? { ...input, actor: input.tenantId + '-approver' } : input),
+      })),
+    );
+    expect(ids).toContain('change-set.principals');
+  });
+
+  it('skips the change set cases on a host without change sets', async () => {
+    const without = (): ConformanceHost => {
+      const { changeSets: _sets, ...rest } = createTestHost();
+      return rest;
+    };
+    const results = await runConformance(without, conformanceCases);
+    const skipped = results.filter((result) => result.status === 'skipped').map((result) => result.id);
+    expect(skipped.sort()).toEqual(changeSetCases.map((check) => check.id).sort());
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
   });
 
   it('when apply asks for the record version an unrelated edit moved', async () => {

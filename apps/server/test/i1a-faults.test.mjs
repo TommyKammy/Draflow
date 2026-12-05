@@ -338,7 +338,7 @@ for (const driver of DRIVERS) {
     Object.assign(trigger, { type: 'draflow.webhook', parameters: { path: 'due-change-test' } });
     const { path } = worker.host.listenTest(draft, TRIGGER_ID);
     const runId = worker.host.acceptWebhook(path, worker.host.webhook(path), {
-      items: [{ json: { operationId, delayDays: 21 } }],
+      items: [{ json: { operationId, facts: { delayDays: 21 } } }],
     });
     await finished(context, runId);
     assert.equal(worker.host.receipt(runId).outcome, 'error');

@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createTestHost } from '@draflow/host-conformance';
+import { createTestHost, REFERENCE_OPERATIONS } from '@draflow/host-conformance';
 import { createRuleEvaluateNode } from '@draflow/rule-node';
 import { WorkflowWorker } from '../../../dist/workflow-worker.js';
 import { until } from '../../fixture.mjs';
@@ -36,6 +36,31 @@ export const testHostDriver = {
   policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
 };
 
+/**
+ * The host's adapters, with each request Prood still delivers in I1a's shape read as kit
+ * 0.3.0 delivers it (I1b plan D-B3). Only for Prood until I1b-04; I1b-03-P removes it.
+ */
+export function i1aRequestsAsCurrent(adapter) {
+  return {
+    ...adapter,
+    delivery: {
+      ...adapter.delivery,
+      claim: async (input) => {
+        const delivery = await adapter.delivery.claim(input);
+        if (delivery?.eventType !== 'operation.requested' || delivery.payload.operationType !== undefined) return delivery;
+        const { previousSubject, requestedSubject, delayDays, ...rest } = delivery.payload;
+        const payload = {
+          ...rest,
+          operationType: REFERENCE_OPERATIONS.dueChange,
+          subject: { previousDueOn: previousSubject, requestedDueOn: requestedSubject },
+          facts: { delayDays },
+        };
+        return { ...delivery, payload };
+      },
+    },
+  };
+}
+
 /** What the reference flow needs of a host beyond approvals (I1a-01a). */
 const CAPABILITIES = ['workflowDelivery', 'commands'];
 
@@ -47,7 +72,11 @@ const CAPABILITIES = ['workflowDelivery', 'commands'];
  * capabilities the reference flow needs.
  */
 export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
-  const driver = { name: 'Prood', adapter: testHostAdapter, policies: testHostDriver.policies };
+  const driver = {
+    name: 'Prood',
+    adapter: (kit, tenantId) => i1aRequestsAsCurrent(testHostAdapter(kit, tenantId)),
+    policies: testHostDriver.policies,
+  };
   if (!checkout) return { ...driver, skip: 'PROOD_CHECKOUT is not set' };
   const file = resolve(checkout, 'tests/contracts/prood-conformance-host.ts');
   if (!existsSync(file)) return { ...driver, skip: 'the Prood checkout has no conformance host' };
@@ -119,8 +148,8 @@ export function fastClock() {
 /**
  * A fresh host tenant and a worker on its adapters, with the reference workflow active.
  * `adapter` may wrap the host's adapters, and `host` adds NodeHost options. `routes` and
- * `start` name the workflows requests start (I1b plan D-B2); `start: null` leaves out the
- * one for requests without an operation type. `stop` closes
+ * `start` name the workflows requests start (I1b plan D-B2): by default, a due-date change
+ * starts the reference workflow, and a request without a type starts nothing. `stop` closes
  * the worker as a process stop would, and `start` opens a new one on the same ledger; the
  * reference workflow stays active in it.
  */
@@ -131,8 +160,8 @@ export async function setup(
     adapter: wrap = (adapter) => adapter,
     business,
     host = {},
-    routes,
-    start = { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID },
+    routes = { [REFERENCE_OPERATIONS.dueChange]: { workflowId: WORKFLOW_ID, triggerNodeId: TRIGGER_ID } },
+    start,
   } = {},
 ) {
   const kit = await driver.create();

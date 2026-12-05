@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { testHostAdapter } from '../../server/test/fixtures/i1a/due-change.mjs';
-import { nodesRan, pump, setup, shift } from '../../server/test/fixtures/i1a/harness.mjs';
+import { i1aRequestsAsCurrent, nodesRan, pump, setup, shift } from '../../server/test/fixtures/i1a/harness.mjs';
 import { until } from '../../server/test/fixture.mjs';
 
 const ENTRY = 'tests/contracts/prood-u01-app.ts';
@@ -41,7 +41,8 @@ async function open() {
       driver: {
         name: 'Prood U-01',
         create: async () => ({ ...app.host, setup: async () => app.scene, close: undefined }),
-        adapter: testHostAdapter,
+        // Prood still delivers I1a's request until I1b-04; I1b-03-P removes the shim.
+        adapter: (kit, tenantId) => i1aRequestsAsCurrent(testHostAdapter(kit, tenantId)),
         policies: (scene) => ({ adminPolicy: scene.policy, requesterPolicy: scene.policy }),
       },
     },

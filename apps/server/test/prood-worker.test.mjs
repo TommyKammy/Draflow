@@ -140,7 +140,15 @@ test('the Prood worker runs a requested due-date change on Prood\'s adapters thr
     nodes: [createRuleEvaluateNode({ resolve: adapter.resolveRule })],
     ...(shared && { shared: { connectionString: shared } }),
   });
-  const workflow = dueChangeWorkflow({ ...policies, approvalStepId: 'manager', notifyUrl: remote.notifyUrl, calendarUrl: remote.calendarUrl, rule });
+  // Prood still delivers I1a's request until I1b-04 (I1b plan D-B3).
+  const workflow = dueChangeWorkflow({
+    ...policies,
+    approvalStepId: 'manager',
+    notifyUrl: remote.notifyUrl,
+    calendarUrl: remote.calendarUrl,
+    rule,
+    i1aPayload: true,
+  });
   publisher.host.activate(WORKFLOW_ID, publisher.host.publish(workflow));
   await publisher.close();
 

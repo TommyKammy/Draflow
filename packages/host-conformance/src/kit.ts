@@ -1,5 +1,15 @@
 import type { ApprovalCreateRequest } from './approval.js';
-import type { ConformanceHost, PolicyRef, Scene } from './contract.js';
+import type { Change, ConformanceHost, PolicyRef, Scene } from './contract.js';
+
+/**
+ * The operation types of the businesses the kit checks a host with (I1b plan D-B2): the
+ * due-date change of I1a, and the agent's change set of I1b. The contract types name no
+ * business; these cases and the test host do.
+ */
+export const REFERENCE_OPERATIONS = { dueChange: 'task.dueChange', changeSet: 'agent.taskChangeSet' } as const;
+
+/** Most changes one change set may hold. */
+export const MAX_CHANGE_SET_SIZE = 20;
 
 /** The contracts the kit checks. */
 export const CONFORMANCE_CONTRACTS = ['approval-record', 'business-update', 'workflow-delivery', 'host-command'] as const;
@@ -12,13 +22,13 @@ export interface ConformanceCase {
   contract: ConformanceContract;
   /**
    * The acceptance conditions it covers: H-A IDs from proposal 7.9, X and I IDs from 14.2,
-   * `8.3` for the Phase 8.3 receipt contract it keeps from regressing, and D-I IDs for
-   * the I1a plan decisions it checks.
+   * `8.3` for the Phase 8.3 receipt contract it keeps from regressing, D-I IDs for the
+   * I1a plan decisions it checks, and B and D-B IDs from the I1b plan.
    */
   covers: readonly string[];
   title: string;
   /** Host capabilities it needs. Without them the case is skipped, not failed. */
-  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands')[];
+  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands' | 'changeSets')[];
   run(host: ConformanceHost): Promise<void>;
 }
 
@@ -40,6 +50,7 @@ export function unsupported(host: ConformanceHost, check: ConformanceCase): stri
   if (check.needs?.includes('multiApproval') && !host.multiApproval) return 'the host approves with one approver only';
   if (check.needs?.includes('workflowDelivery') && !host.workflowDelivery) return 'the host has no workflow delivery queue';
   if (check.needs?.includes('commands') && !host.commands) return 'the host runs no business commands for Draflow';
+  if (check.needs?.includes('changeSets') && !host.changeSets) return 'the host holds no change sets for approval';
   return undefined;
 }
 
@@ -129,6 +140,32 @@ export async function approvedRequest(host: ConformanceHost, value = '2027-02-15
   const receipt = await host.receipt(scene.tenantId, requestId);
   if (!receipt) throw new Error('The approved request has no receipt');
   return { ...pending, receipt };
+}
+
+/**
+ * A scene with a change set its agent requested, one change per resource (each resource's
+ * subject with `-changed` appended), and its pending request.
+ */
+export async function pendingChangeSet(host: ConformanceHost, count = 3) {
+  const scene = await host.setup();
+  const sets = host.changeSets!;
+  const { agent, resourceIds } = await sets.prepare(scene);
+  const before = await sets.records(scene.tenantId);
+  const changes: Change[] = before.slice(0, count).map((resource) => ({ resourceId: resource.resourceId, value: resource.subject + '-changed' }));
+  const { operationId } = await sets.open({ tenantId: scene.tenantId, actor: scene.requester, agent, changes });
+  const request = createRequest(scene, operationId);
+  const created = await host.approvals(scene.tenantId).create(request, keyFor(request), signal());
+  if (created.status !== 'created') throw new Error(`Expected the request to be created, got ${JSON.stringify(created)}`);
+  return { scene, agent, resourceIds, before, changes, operationId, request, requestId: created.requestId };
+}
+
+/** A scene with a change set whose request the approver has approved. */
+export async function approvedChangeSet(host: ConformanceHost, count = 3) {
+  const pending = await pendingChangeSet(host, count);
+  const { scene, requestId } = pending;
+  const answered = await host.answer({ tenantId: scene.tenantId, actor: scene.approver, requestId, answer: 'approve', requestKey: 'answer-' + requestId });
+  if (answered.status !== 'accepted') throw new Error(`Expected the approval to be accepted, got ${JSON.stringify(answered)}`);
+  return pending;
 }
 
 export { signal };

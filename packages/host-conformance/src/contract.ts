@@ -90,6 +90,11 @@ export interface ConformanceHost {
    * D-I5). Cases that need it are skipped without it.
    */
   readonly commands?: HostCommands;
+  /**
+   * Present on a host that holds an agent's change set for approval before it applies it
+   * (I1b plan D-B1, option A). Cases that need it are skipped without it.
+   */
+  readonly changeSets?: ChangeSets;
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -127,23 +132,29 @@ export type Delivery = {
 );
 
 /**
- * A business request as Draflow starts a workflow from it (in Prood, `dueChange.requested`).
- * Values are the resource's subject: in the reference flow, due dates as `YYYY-MM-DD`.
+ * A business request as Draflow starts a workflow from it (I1b plan D-B3). The shape is the
+ * same for every kind of request: what is business-specific stays in `subject` and `facts`,
+ * which the host fills and the workflow reads. Draflow checks only `operationId`, and picks
+ * the workflow by `operationType` (D-B2). The reference businesses the kit checks are in
+ * `REFERENCE_OPERATIONS`.
  */
 export interface OperationRequested {
   tenantId: string;
   operationId: string;
+  /** The host's name for the kind of request, such as `task.dueChange`. */
+  operationType: string;
+  /** What the request is about, as the host names it: a task, or a set of changes. */
   resourceType: string;
   resourceId: string;
-  previousSubject: string;
-  requestedSubject: string;
-  /** The subject version the request was made against. */
+  /** What the request asks for, as the host describes it. Never changes for the operation. */
+  subject: { [key: string]: unknown };
+  /** The version of the request's content the approval is for. */
   subjectContentVersion: number;
   /**
-   * Whole days from the previous to the requested date, as the host counts them in the
-   * resource's time zone (proposal 6.3). Negative when the date moves earlier.
+   * Values the host derived for the workflow to route by, such as a delay counted in the
+   * resource's time zone (proposal 6.3). Draflow does no business arithmetic itself.
    */
-  delayDays: number;
+  facts: { [key: string]: unknown };
 }
 
 /**
@@ -170,6 +181,39 @@ export interface HostCommands {
   port(tenantId: string): CommandPort;
   /** What `record` saved for an operation, in commit order. */
   reflections(tenantId: string, operationId: string): Promise<Reflection[]>;
+}
+
+/**
+ * An agent's change set (I1b plan D-B1): an agent, acting for a person who delegated to it,
+ * asks to change the subject of several resources at once. The host holds the set as one
+ * operation of type `agent.taskChangeSet` and queues its request in the same commit. The
+ * set never changes once requested. `apply` changes every resource in one commit, or
+ * none: if any of them changed its subject since the request, it is refused with
+ * `stale_subject`. It runs as the delegating person, who must still have access; the agent
+ * and that person never approve the set.
+ */
+export interface ChangeSets {
+  /**
+   * Prepares a scene's tenant for change sets: an agent the requester delegates to, and at
+   * least four resources a set may change. The agent is not a member who can answer.
+   */
+  prepare(scene: Scene): Promise<{ agent: string; resourceIds: string[] }>;
+  /**
+   * Requests a change set. Throws when the actor has no access, the agent is not theirs,
+   * or the changes are empty, more than `MAX_CHANGE_SET_SIZE`, repeat a resource or name
+   * one the tenant does not have.
+   */
+  open(input: { tenantId: string; actor: string; agent: string; changes: readonly Change[] }): Promise<{ operationId: string }>;
+  /** A person edits one of the resources directly, outside any operation. */
+  edit(input: Omit<EditInput, 'tenantId'> & { tenantId: string; resourceId: string }): ReturnType<ConformanceHost['edit']>;
+  /** The resources change sets act on, as the host holds them now, in `prepare`'s order. */
+  records(tenantId: string): Promise<ResourceState[]>;
+}
+
+/** One change of a change set: the subject a resource should have. */
+export interface Change {
+  resourceId: string;
+  value: string;
 }
 
 export interface CommandPort {

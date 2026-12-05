@@ -1,10 +1,11 @@
 /**
- * @draflow/host-conformance — conformance kit and minimal test host (H1a-05, H1b, I1a-04).
+ * @draflow/host-conformance — conformance kit and minimal test host (H1a-05, H1b, I1a-04, I1b-02).
  *
  * Checks a host against the approval record contract (proposal v0.3, chapter 7), the
  * business update contract (chapter 9, with the Phase 8.3 receipt contract), and what
  * I1a needs from a host: workflow delivery and business commands run for Draflow
- * (docs/i1a-plan.md, section 6), using synthetic data only. A host implements `ConformanceHost` over its own
+ * (docs/i1a-plan.md, section 6), and the agent's change set of I1b (docs/i1b-plan.md),
+ * using synthetic data only. A host implements `ConformanceHost` over its own
  * application layer and runs `conformanceCases` against it. It is not published to npm:
  * hosts vendor its tarball (`pnpm package:check --out`), which has no runtime dependencies
  * (I1a-05). The test host is not a reference implementation for business use.
@@ -13,14 +14,16 @@
 
 import { approvalCases } from './approval-cases.js';
 import { businessCases } from './business-cases.js';
+import { changeSetCases } from './change-set-cases.js';
 import { commandCases } from './command-cases.js';
 import { deliveryCases } from './delivery-cases.js';
 import { multiApprovalCases } from './multi-approval-cases.js';
 import type { ConformanceCase } from './kit.js';
 
 /**
- * Every case: approval records, several approvers (H1b), business updates, then what I1a
- * adds (I1a-04): workflow delivery and the business commands Draflow runs.
+ * Every case: approval records, several approvers (H1b), business updates, what I1a adds
+ * (I1a-04): workflow delivery and the business commands Draflow runs, then the agent's
+ * change set of I1b (I1b-02).
  */
 export const conformanceCases: readonly ConformanceCase[] = [
   ...approvalCases,
@@ -28,15 +31,20 @@ export const conformanceCases: readonly ConformanceCase[] = [
   ...businessCases,
   ...deliveryCases,
   ...commandCases,
+  ...changeSetCases,
 ];
 
-export { approvalCases, businessCases, commandCases, deliveryCases, multiApprovalCases };
+export { approvalCases, businessCases, changeSetCases, commandCases, deliveryCases, multiApprovalCases };
 export {
   CONFORMANCE_CONTRACTS,
+  approvedChangeSet,
   approvedRequest,
   createRequest,
   keyFor,
+  MAX_CHANGE_SET_SIZE,
+  pendingChangeSet,
   pendingRequest,
+  REFERENCE_OPERATIONS,
   runConformance,
   unsupported,
 } from './kit.js';

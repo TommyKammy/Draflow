@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ConformanceHost, Delivery, Scene } from './contract.js';
-import { approvedRequest, pendingRequest, type ConformanceCase } from './kit.js';
+import { approvedRequest, pendingRequest, REFERENCE_OPERATIONS, type ConformanceCase } from './kit.js';
 
 const delivery = (c: Omit<ConformanceCase, 'contract'>): ConformanceCase => ({
   ...c,
@@ -34,8 +34,8 @@ async function drain(host: ConformanceHost, scene: Scene): Promise<Delivery[]> {
 export const deliveryCases: readonly ConformanceCase[] = [
   delivery({
     id: 'delivery.request',
-    covers: ['D-I1', 'X-04'],
-    title: 'a business request queues one delivery with its subject, version and delayDays, in the same commit',
+    covers: ['D-I1', 'X-04', 'D-B2', 'D-B3'],
+    title: 'a due-date change request queues one delivery with its type, subject, version and delay in days, in the same commit',
     async run(host) {
       const scene = await host.setup();
       const before = await host.record(scene.tenantId);
@@ -56,15 +56,16 @@ export const deliveryCases: readonly ConformanceCase[] = [
         assert.deepEqual(claimed.payload, {
           tenantId: scene.tenantId,
           operationId,
+          operationType: REFERENCE_OPERATIONS.dueChange,
           resourceType: before.resourceType,
           resourceId: before.resourceId,
-          previousSubject: before.subject,
-          requestedSubject: requested,
+          subject: { previousDueOn: before.subject, requestedDueOn: requested },
           subjectContentVersion: before.subjectContentVersion,
-          delayDays: days(before.subject, requested),
+          facts: { delayDays: days(before.subject, requested) },
         });
       }
-      const delay = (entry: Delivery | undefined) => (entry?.eventType === 'operation.requested' ? entry.payload.delayDays : NaN);
+      const delay = (entry: Delivery | undefined) =>
+        entry?.eventType === 'operation.requested' ? (entry.payload.facts['delayDays'] as number) : NaN;
       assert.ok(delay(first) > 0 && delay(second) < 0, 'an earlier date counts down');
       assert.notEqual(first!.eventId, second!.eventId);
     },
