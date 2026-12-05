@@ -14,9 +14,10 @@ const approvals: [
   Interchangeable<kit.ApprovalWaitRequest, human.ApprovalWaitRequest>,
   Interchangeable<kit.ApprovalCreateRequest, human.ApprovalCreateRequest>,
   Interchangeable<kit.ApprovalResult, human.ApprovalResult>,
+  Interchangeable<kit.ApprovalReason, human.ApprovalReason>,
   Interchangeable<kit.ApprovalDecision, human.ApprovalDecision>,
   Interchangeable<kit.ApprovalPort, human.ApprovalPort>,
-] = [true, true, true, true, true];
+] = [true, true, true, true, true, true];
 
 /** `true` when `A` is assignable to `B`. */
 type Assignable<A, B> = [A] extends [B] ? true : false;

@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ApprovalPort, ApprovalResult } from './approval.js';
+import type { ApprovalDecision, ApprovalPort, ApprovalReason, ApprovalResult } from './approval.js';
 
 /**
  * What a host exposes to the conformance kit. A host implements it over its own
@@ -100,6 +100,13 @@ export interface ConformanceHost {
    * R2-07). Cases that need it are skipped without it.
    */
   readonly rulePublication?: RulePublication;
+  /**
+   * Present on a host that takes `return` as an answer (H2, D-H2-2 and D-H2-3): one
+   * assignee's send-back ends the request at once as `rejected` with the reason `returned`,
+   * under every mode. The requester asks again with a new operation. Cases that need it are
+   * skipped without it.
+   */
+  readonly sendBack?: true;
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -360,10 +367,14 @@ export interface AnswerInput {
   tenantId: string;
   actor: string;
   requestId: string;
-  answer: 'approve' | 'reject';
+  /** `return` is a send-back, for a host with `sendBack` (H2). */
+  answer: AnswerKind;
   /** Identifies this answer request. The same key with the same answer is a resend. */
   requestKey: string;
 }
+
+/** An assignee's answer. `return` sends the request back to the requester (H2, D-H2-2). */
+export type AnswerKind = 'approve' | 'reject' | 'return';
 
 export type AnswerOutcome =
   /** The answer decided the task. `replayed` is true for a resend of the same request. */
@@ -405,7 +416,9 @@ export interface Receipt {
    * Every answer accepted before the task ended, in order. An expiry or cancel keeps the
    * answers given until then.
    */
-  decisions: { actor: string; answer: 'approve' | 'reject' }[];
+  decisions: { actor: string; answer: AnswerKind }[];
+  /** As on the decision: `returned` on a send-back, absent otherwise. */
+  reason?: ApprovalReason;
 }
 
 /** `single` is one assignee (H1a). `all` and `any` follow the table in proposal 7.4. */

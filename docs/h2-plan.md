@@ -146,7 +146,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | --- | --- | --- | --- |
 | H2-00 | 本書の決定の記録（完了） | `docs/h2-plan.md`、`docs/adr/0003-approval-binding.md` | D-H2-1〜D-H2-5 の PO の決定が記録される。ADR 0003 に `reason` を追記する（差し戻しを採る場合） |
 | H2-01 | 決定の理由 `returned`（完了） | `packages/human-task/src/approval.ts`、`node.ts`、`apps/server/src/host.ts`（決定イベントの受付） | `reason` のある決定とない決定の両方で、承認ノードが正しい出力に流れ、`json.approval.reason` が載る。知らない値、`rejected` 以外への `reason` は拒否される。H-A11・H-A12 の試験が変わらず通る |
-| H2-02 | キットの差し戻しの契約（kit 0.5.0） | `packages/host-conformance/src/*`、テスト用ホスト | 第5節の `sendBack` の case。テスト用ホストが合格し、契約を破るホストを検出する |
+| H2-02 | キットの差し戻しの契約（kit 0.5.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 第5節の `sendBack` の case。テスト用ホストが合格し、契約を破るホストを検出する |
 | H2-03 | キットの再割当の契約 | 同上 | 第5節の `reassignment` の case |
 | H2-04 | キットの委任の契約 | 同上 | 第5節の `delegation` の case |
 | H2-05 | 縦断試験 | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
@@ -199,3 +199,18 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 - **承認ノード：** 出力は4つのまま。差し戻しは `Rejected` に流れ、`json.approval.reason` に `'returned'` が入る。普通の却下には `reason` の key がない。
 - **受付・照会・取消：** `NodeHost` は決定を読むとき、`@draflow/human-task` の `APPROVAL_DECISION_FIELDS`（7項目と `reason`）を使う。手元の項目の一覧はなくした。同じ申請の決定で `reason` だけが違うものは `decision_conflict`。運用の監査には結果と並べて `reason` を残す。
 - **確かめたこと：** vitest 688 件（パーサーとノードの試験を追加）、サーバーの試験 344 件 pass・57 件 skip（受付・照会・取消で差し戻しを確かめる試験を追加）、`pnpm typecheck`、`pnpm package:check`。human-task のサイズは 1.8 KB gzip（予算 2 KB）。
+
+### H2-02（キットの差し戻しの契約、kit 0.5.0）
+
+- **型：** キットの `ApprovalDecision` に任意の `reason`（`ApprovalReason`、当面は `returned` だけ）を足した。`@draflow/human-task` の型と互換であることを `types.test.ts` で確かめる。`AnswerInput.answer` は `AnswerKind`（`approve`・`reject`・`return`）になり、`Receipt` の `decisions[].answer` も同じ型にした。`Receipt` に任意の `reason` を足した。0.4.0 までの型は、値の種類が増えただけで変わらない。
+- **capability：** `sendBack`（`true`）。持たないホストでは、`needs` に `sendBack` を持つ case が `skipped` になる。
+- **case（5件、`approval-record`）：**
+  - `send-back.single`：単独承認の差し戻しが `rejected`・`returned` で一度だけ終わり、決定イベント・receipt・照会のすべてに理由が載る。再送は replay、同じ key の別の回答と、別の key の回答は conflict。担当でない人は拒否される。普通の却下には、どこにも `reason` がない。
+  - `send-back.all`：ALL で、他の承認の前でも後でも1件の差し戻しで終わり、それまでの回答が receipt に残る（D-H2-3）。
+  - `send-back.any`：ANY で、却下なら他の回答を待つところ、差し戻しはその場で終わる。却下の後の差し戻しも終わる。承認で終わった後の差し戻しは closed。
+  - `send-back.after-end`：承認・期限切れ・取消の後の差し戻しは、回答済みの担当者なら conflict、それ以外は closed で、何も変えない。
+  - `send-back.resubmit`：差し戻した operation は `execute` でも `apply` コマンドでも適用されない（`not_approved`）。`rejected` で閉じたあと、同じ申請者の再申請は新しい operation と新しい申請になり、承認されれば適用できる。
+- **テスト用ホスト：** 既定で `sendBack` を持つ。1件の `return` で、どの方式でも `rejected`・`returned` で終わる。`createTestHost({ sendBack: false })` で持たないホストを作れ、`return` を `invalid_answer` で拒否する。
+- **契約を破るホストの検出：** 差し戻しを普通の却下として扱うホスト、決定イベントから理由を落とすホスト、すべての却下に理由を付けるホスト、差し戻した operation を適用するホスト。
+- **確かめたこと：** vitest 698 件（キットの試験に、`sendBack` なしでの `skipped` と、契約を破るホスト4種を追加）、サーバーの試験 344 件 pass・57 件 skip、`pnpm typecheck`、`pnpm package:check`（キットの tarball だけで 71 件が通る。うち公開の5件は rules の tarball の `checkPublication` を渡して通る）。
+- **Prood への引き渡し：** キット 0.5.0 は H2-03・H2-04 の case も入れてから、H2-P1 の依頼書と一緒に渡す。それまで Prood は 0.4.0 のままでよい。
