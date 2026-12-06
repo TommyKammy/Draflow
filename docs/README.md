@@ -12,6 +12,7 @@
 - [Implementation status](./implementation.md) — what exists today, tests, size, next steps
 - [Rules R1a plan](./rules-r1a-plan.md) — `@draflow/rules` semantics, limits, issues, measurements
 - [Rules R1b plan](./rules-r1b-plan.md) — optional Rule Evaluate node, fixed references, Phase 8.4 fit
+- [Rules R1c plan](./rules-r1c-plan.md) — Rule Designer / Simulator: the `@draflow/rule-designer` package, JSON round trips, unreadable definitions, the host boundary, the editor hooks, issue split
 - [H1a plan](./h1a-plan.md) — single approval on the Draflow side: G0-03 diff table, ADR-B draft, approval port, issue split
 - [H1b plan](./h1b-plan.md) — multi-approver ALL/ANY: host-owned aggregation, conformance contract changes, issue split
 - [H2 plan](./h2-plan.md) — approval extensions: send-back, reassignment, delegation; what each changes, the PO decisions, kit 0.5.0, issue split
