@@ -149,7 +149,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | H2-02 | キットの差し戻しの契約（kit 0.5.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 第5節の `sendBack` の case。テスト用ホストが合格し、契約を破るホストを検出する |
 | H2-03 | キットの再割当の契約（完了） | 同上 | 第5節の `reassignment` の case |
 | H2-04 | キットの委任の契約（完了） | 同上 | 第5節の `delegation` の case |
-| H2-05 | 縦断試験 | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
+| H2-05 | 縦断試験（完了） | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
 | H2-P1 | Prood の差し戻し・再割当・委任 | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
 | H2-P2 | Prood での縦断 | Draflow の `prood-integration` | H2-05 の試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
 
@@ -282,3 +282,27 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
   - `pnpm typecheck`
   - `pnpm package:check`（キットの tarball だけで 80 件が通る）
 - **キット 0.5.0 の完成：** 3つの capability（`sendBack`・`reassignment`・`delegation`）と case 14件がそろった。0.4.0 までの case は変わらない。型に足した項目はどれも任意で、ほかには回答の種類に `return` が増えただけである。Prood には H2-P1 の依頼書と一緒に渡す。
+
+### H2-05（縦断試験）
+
+- **試験：** `apps/server/test/h2.test.mjs`。I1a・I1b・R2 と同じく、ホストをドライバーとして受け取り、キットの `ConformanceHost` だけを通して観察する。Workflow は `apps/server/test/fixtures/h2/approval-flow.mjs`。承認ノードの Rejected の後に If を置き、`json.approval.reason` が `returned` かどうかで分ける。
+- **差し戻し：**
+  - 差し戻しは Rejected に流れ、`json.approval.reason` が `returned` になる。If から `close-returned` に進み、申請者に出し直しを知らせる。
+  - 差し戻した operation は、run の外から適用しても拒否され、記録は変わらない。決定イベントは1件だけである。
+  - 同じ申請者の再申請は、新しい operation・申請・run になる。承認されれば適用される。
+  - 普通の却下には `reason` がなく、If から `close` に進む。
+- **再割当：**
+  - ALL の承認待ちで1人が承認した後、管理者が2人目の割当を別の利用者に移す。移動では決定イベントも配送も出ず、run は待ったままである。
+  - ワーカーを止めている間に新しい担当者が承認する。再起動したワーカーは、照会（`approvalQueryMs`）で決定を知って run を再開する。その後に届く決定イベントは何も変えない。
+  - 適用は1回だけで、receipt に担当者・回答・移動の履歴が残る。
+- **委任：** 代理人が `onBehalfOf` で回答すると、run が承認の分岐に進み、適用される。receipt の担当者は委任した人のままで、回答には代理元が載る。
+- **Prood：** `skipH2` を足した。Prood のホストが `sendBack`・`reassignment`・`delegation` を持つまで、理由を付けて `skipped` になる（H2-P1 の後に H2-P2 で通す）。CI の `prood-integration` では、SQLite と PostgreSQL の両方の一覧に `h2.test.mjs` を足した。
+- **受入条件との対応：**
+  - H-C01〜H-C03 は、ホストの側をキット（H2-02〜H2-04）で、Draflow の側を本試験で確かめる。
+  - H-C04 のうち「再割当と代理の回答では決定イベントが出ず、run は終端の決定で1回だけ再開する」は本試験で確かめる。運用者の操作と redrive で、差し戻しの決定が承認の分岐に変わらないことは、H2-01 の受付の試験（`reason` だけが違う決定は `decision_conflict`）で確かめた。
+  - H-C05 は H2-01 の試験で確かめた。
+- **確かめたこと：**
+  - `h2.test.mjs` がテスト用ホストで、SQLite と PostgreSQL 18 の両方で通る。
+  - Prood（`9ac62ff`）の checkout を渡すと、理由を付けて `skipped` になる。
+  - サーバーの試験 347 件 pass・60 件 skip（Prood の3件が増えた）。
+  - `pnpm typecheck`。
