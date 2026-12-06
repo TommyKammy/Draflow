@@ -299,6 +299,33 @@ test('shows a definition with accessors read-only without running them', async (
   await expect(designer.locator('[part~=source]')).toContainText('"title": [accessor]');
 });
 
+test('shows shared references and very large definitions read-only in bounded text', async ({ page }) => {
+  const designer = await mount(page, rule());
+  const length = await page.evaluate(() => {
+    // 40 objects, each referring twice to the one before: written out in full, 2^40 leaves.
+    let value = { leaf: 1 };
+    for (let i = 0; i < 40; i++) value = { a: value, b: value };
+    const definition = { schema: 'draflow.rule', schemaVersion: 1, id: 'shared', revision: 1, when: value };
+    const element = document.querySelector('draflow-rule-designer');
+    element.definition = definition;
+    return element.shadowRoot.querySelector('[part~=source]').textContent.length;
+  });
+  await expect(designer.getByRole('status')).toHaveText('Read only');
+  await expect(designer.locator('[part~=source]')).toContainText('"b": [shared]');
+  expect(length).toBeLessThan(20_000);
+
+  const wide = await page.evaluate(() => {
+    const definition = { schema: 'draflow.rule', schemaVersion: 1, id: 'wide', revision: 1, when: Array.from({ length: 200_000 }, (_, i) => i) };
+    Object.defineProperty(definition, 'title', { enumerable: true, get: () => 'from a getter' });
+    const element = document.querySelector('draflow-rule-designer');
+    element.definition = definition;
+    return element.shadowRoot.querySelector('[part~=source]').textContent;
+  });
+  expect(wide.length).toBeLessThan(200_000);
+  expect(wide).toContain('…');
+  expect(wide).not.toContain('199999');
+});
+
 test('opens a definition it cannot read read-only, and keeps it as it was', async ({ page }) => {
   const definition = rule();
   definition.when.all[0] = { field: 'priority', op: 'matches', value: 'h.*' };

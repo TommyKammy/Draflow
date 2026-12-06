@@ -72,17 +72,27 @@ function own(value: unknown, key: string): unknown {
 }
 
 const SOURCE_DEPTH = 64;
+const SOURCE_VALUES = 10_000;
+
+/** What `source` has walked: the objects it is inside, those it has shown, and how many values. */
+interface Walk { readonly open: Set<object>; readonly shown: Set<object>; values: number }
 
 /**
  * JSON-like text for showing a value as it is, read-only definitions included. Only own data
  * properties are read, from their descriptors: no getter or `toJSON` runs. What JSON cannot
- * hold is named in brackets, and nesting past `SOURCE_DEPTH` is cut off.
+ * hold is named in brackets. An object is written out once: a reference back to an object it
+ * is inside is `[circular]`, and any later reference to one already shown is `[shared]`, so
+ * shared references cannot multiply the text. Nesting past `SOURCE_DEPTH` is cut off, and so is
+ * everything after the first `SOURCE_VALUES` values: the text grows with the objects there are,
+ * never faster.
  */
-function source(value: unknown, depth = 0, seen = new Set<object>()): string {
+function source(value: unknown, depth = 0, walk: Walk = { open: new Set(), shown: new Set(), values: 0 }): string {
+  walk.values++;
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
   if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? '-0' : String(value)) : `[${String(value)}]`;
   if (typeof value !== 'object') return `[${typeof value}]`;
-  if (seen.has(value)) return '[circular]';
+  if (walk.open.has(value)) return '[circular]';
+  if (walk.shown.has(value)) return '[shared]';
   const indent = '  '.repeat(depth + 1);
   const close = '  '.repeat(depth);
   const array = Array.isArray(value);
@@ -91,13 +101,19 @@ function source(value: unknown, depth = 0, seen = new Set<object>()): string {
   const keys = Reflect.ownKeys(value).filter((key): key is string => typeof key === 'string' && !(array && key === 'length'));
   if (keys.length === 0) return array ? '[]' : '{}';
   if (depth >= SOURCE_DEPTH) return array ? '[…]' : '{…}';
-  seen.add(value);
-  const items = keys.map((key) => {
+  walk.open.add(value);
+  walk.shown.add(value);
+  const items: string[] = [];
+  for (const key of keys) {
+    if (walk.values >= SOURCE_VALUES) {
+      items.push(`${indent}…`);
+      break;
+    }
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-    const shown = 'value' in descriptor ? source(descriptor.value, depth + 1, seen) : '[accessor]';
-    return array ? `${indent}${shown}` : `${indent}${JSON.stringify(key)}: ${shown}`;
-  });
-  seen.delete(value);
+    const shown = 'value' in descriptor ? source(descriptor.value, depth + 1, walk) : '[accessor]';
+    items.push(array ? `${indent}${shown}` : `${indent}${JSON.stringify(key)}: ${shown}`);
+  }
+  walk.open.delete(value);
   return `${array ? '[' : '{'}\n${items.join(',\n')}\n${close}${array ? ']' : '}'}`;
 }
 
