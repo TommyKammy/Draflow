@@ -324,6 +324,9 @@ describe('editing a rule', () => {
       ['a property that is not enumerable', Object.defineProperty({}, 'level', { value: 'manager', enumerable: false })],
       ['a symbol key', { level: 'manager', [Symbol('s')]: 1 }],
       ['undefined', { level: undefined }],
+      ['an own __proto__ key', JSON.parse('{"__proto__":null,"level":"director"}')],
+      ['a constructor key', { constructor: 'x', level: 'director' }],
+      ['a nested prototype key', { level: { prototype: 1 } }],
       ['nesting past what a draft can read', Array.from({ length: 600 }).reduce<unknown>((inner) => [inner], 1)],
     ];
     for (const [label, value] of values) {

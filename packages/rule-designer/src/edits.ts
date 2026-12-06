@@ -116,10 +116,17 @@ function groupArray(draft: Draft, pointer: string): string[] | undefined {
 }
 
 /**
+ * Keys that could reach an object's prototype, as `@draflow/rules` refuses them
+ * (`dangerous_key`). Assigning `__proto__` would set the copy's prototype instead of keeping
+ * the key, so the value would lose it silently and pass the check.
+ */
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
  * Copies an edit's value, so later changes to the caller's object do not reach the draft;
  * `undefined` when it is not plain JSON data, so nothing is turned into something else
  * silently. Not plain: a class instance, a function, `undefined`, a number that is not
- * finite, a symbol key, an accessor or a property that is not enumerable, an array with a
+ * finite, a symbol key, a key that could reach a prototype (`DANGEROUS_KEYS`), an accessor or a property that is not enumerable, an array with a
  * hole or an extra property, a value that contains itself or the same object twice, or
  * nesting past what a draft can read (`READABLE_NESTING`). `seen` holds every object of the
  * value, not only those on the path: a shared object would be copied once per reference, so a
@@ -138,7 +145,7 @@ function copyValue<T>(value: T, seen = new Set<unknown>(), depth = 1): T | undef
   const copy: Record<string, unknown> | unknown[] = array ? [] : {};
   for (const key of keys) {
     if (array && key === 'length') continue;
-    if (typeof key !== 'string' || (array && arrayIndex(key) === undefined)) return undefined;
+    if (typeof key !== 'string' || DANGEROUS_KEYS.has(key) || (array && arrayIndex(key) === undefined)) return undefined;
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (!('value' in descriptor) || !descriptor.enumerable) return undefined;
     const item = copyValue(descriptor.value, seen, depth + 1);

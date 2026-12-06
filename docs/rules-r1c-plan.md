@@ -193,7 +193,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 結果を毎回検査し直す。誤りが残る編集（空のグループ、整数でない値など）は受け付けて、`invalid` として示す。値は丸めない（R-11）。
   - 次の編集は受け付けない：
     - 読めない内容が残る編集（未知の演算子、未知のヒットポリシーなど）は `unreadable_result`。Designer は、開けないものを書かない。
-    - plain data でない値（`Date`、関数、`NaN`、自分を含む値、同じオブジェクトを2回以上含む値（共有された参照は写すたびに増え、小さな値でも指数的に大きくなる。headless の検査も拒否する）、穴のある配列、getter、列挙できない項目、symbol のキー、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
+    - plain data でない値（`Date`、関数、`NaN`、自分を含む値、同じオブジェクトを2回以上含む値（共有された参照は写すたびに増え、小さな値でも指数的に大きくなる。headless の検査も拒否する）、穴のある配列、getter、列挙できない項目、symbol のキー、プロトタイプに届くキー（`__proto__`・`constructor`・`prototype`。代入するとキーが消えて検査を通ってしまう）、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
   - `replaceCondition` は、ない `when`（規則の根、行の根）にも条件を置ける。ほかの操作は、ある条件だけを指す。
 - **補助：** `operatorsFor(field)` は、field に使える演算子を返す。検査が受け付ける組み合わせと一致することを、すべての field と演算子で確かめた。
 - **試験：** `packages/rule-designer/test/model.test.ts`（43件）と `boundary.test.ts`（4件）。
