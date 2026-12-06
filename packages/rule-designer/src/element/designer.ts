@@ -1,7 +1,7 @@
 import type { Condition, DecisionIssue, LeafCondition, Operator } from '@draflow/rules';
 import { openDraft, type Draft, type DraftKind, type DraftOptions, type DraftStatus } from '../draft.js';
 import { applyEdit, type Edit, type GroupKind } from '../edits.js';
-import { fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, parseValues, placeIssues, withField, withOperator, type Fields, type ParseFailure } from '../leaf.js';
+import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withOperator, type Fields, type ParseFailure } from '../leaf.js';
 import { clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
 import { h, morph } from './dom.js';
 import { GROUP_LABELS, OPERATOR_LABELS, issueMessage, translator, type Translate } from './locale.js';
@@ -50,9 +50,6 @@ function groupOf(value: unknown): { kind: GroupKind; members: unknown[] } | unde
   return Array.isArray(members) ? { kind, members } : undefined;
 }
 
-function isLeaf(value: unknown): value is LeafCondition {
-  return typeof value === 'object' && value !== null && typeof (value as Record<string, unknown>)['field'] === 'string' && typeof (value as Record<string, unknown>)['op'] === 'string';
-}
 
 /** The pointers of every condition under `pointer`, groups and leaves alike. */
 function places(value: unknown, pointer: string, into: string[] = []): string[] {
@@ -67,12 +64,41 @@ function sameValue(a: unknown, b: unknown): boolean {
   return Object.is(a, b);
 }
 
-function source(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2) ?? String(value);
-  } catch {
-    return String(value);
-  }
+/** An own data property of `value`, read from its descriptor so no accessor runs. */
+function own(value: unknown, key: string): unknown {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined;
+}
+
+const SOURCE_DEPTH = 64;
+
+/**
+ * JSON-like text for showing a value as it is, read-only definitions included. Only own data
+ * properties are read, from their descriptors: no getter or `toJSON` runs. What JSON cannot
+ * hold is named in brackets, and nesting past `SOURCE_DEPTH` is cut off.
+ */
+function source(value: unknown, depth = 0, seen = new Set<object>()): string {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? '-0' : String(value)) : `[${String(value)}]`;
+  if (typeof value !== 'object') return `[${typeof value}]`;
+  if (seen.has(value)) return '[circular]';
+  const indent = '  '.repeat(depth + 1);
+  const close = '  '.repeat(depth);
+  const array = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== (array ? Array.prototype : Object.prototype) && prototype !== null) return '[object]';
+  const keys = Reflect.ownKeys(value).filter((key): key is string => typeof key === 'string' && !(array && key === 'length'));
+  if (keys.length === 0) return array ? '[]' : '{}';
+  if (depth >= SOURCE_DEPTH) return array ? '[…]' : '{…}';
+  seen.add(value);
+  const items = keys.map((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    const shown = 'value' in descriptor ? source(descriptor.value, depth + 1, seen) : '[accessor]';
+    return array ? `${indent}${shown}` : `${indent}${JSON.stringify(key)}: ${shown}`;
+  });
+  seen.delete(value);
+  return `${array ? '[' : '{'}\n${items.join(',\n')}\n${close}${array ? ']' : '}'}`;
 }
 
 /** A control's key is `pointer#role` (`/when/all/0#value`), or `title` and `description`. */
@@ -84,7 +110,7 @@ function splitKey(key: string): [pointer: string, role: string] {
 const PARSE_MESSAGES: Record<ParseFailure, string> = {
   not_a_number: 'Enter a number.',
   not_exact: 'This number is too large to keep exactly.',
-  not_a_boolean: 'Enter true or false, one per line.',
+  not_a_boolean: 'Enter true or false.',
 };
 
 interface Context {
@@ -179,9 +205,10 @@ export function defineRuleDesigner(): void {
       });
       root.addEventListener('keydown', (event) => {
         const control = event.target as HTMLElement;
-        // Enter commits a single-line value at once; a textarea takes it as a new line.
-        if ((event as KeyboardEvent).key === 'Enter' && control instanceof HTMLInputElement && control.dataset['focus']?.endsWith('#value')) {
-          this.#commitValue(control.dataset['focus'], control);
+        // Enter commits a value at once.
+        const key = control.dataset['focus'];
+        if ((event as KeyboardEvent).key === 'Enter' && control instanceof HTMLInputElement && key !== undefined && /#value(?:\.\d+)?$/.test(key)) {
+          this.#commitValue(key, control);
         }
       });
       root.addEventListener('click', (event) => {
@@ -220,28 +247,40 @@ export function defineRuleDesigner(): void {
       const fields = fieldsOf(document_);
       const value = this.#at(pointer);
       if (role === 'kind' && groupOf(value)) return this.#edit([{ type: 'setGroupKind', at: pointer, kind: control.value as GroupKind }]);
-      if (!isLeaf(value)) return;
-      if (role === 'field') return this.#edit([{ type: 'replaceCondition', at: pointer, condition: withField(value, control.value, fields) }]);
-      if (role === 'op') return this.#edit([{ type: 'replaceCondition', at: pointer, condition: withOperator(value, control.value as Operator, fields) }]);
-      if (role !== 'value') return;
-      if (control instanceof HTMLSelectElement) {
-        return this.#edit([{ type: 'replaceCondition', at: pointer, condition: { ...value, value: control.value === 'true' } as LeafCondition }]);
-      }
+      const leaf = asLeaf(value);
+      if (!leaf) return;
+      if (role === 'field') return this.#edit([{ type: 'replaceCondition', at: pointer, condition: withField(leaf, control.value, fields) }]);
+      if (role === 'op') return this.#edit([{ type: 'replaceCondition', at: pointer, condition: withOperator(leaf, control.value as Operator, fields) }]);
+      if (role !== 'value' && !role.startsWith('value.')) return;
+      if (control instanceof HTMLSelectElement) return this.#setValue(pointer, role, leaf, control.value === 'true');
       this.#commitValue(key, control);
     }
 
+    /** Sets a condition's value, or with role `value.N` the Nth value of its list. */
+    #setValue(pointer: string, role: string, leaf: LeafCondition, value: unknown) {
+      const current = 'value' in leaf ? leaf.value : undefined;
+      let next: unknown = value;
+      if (role !== 'value') {
+        const list: unknown[] = Array.isArray(current) ? [...current] : [];
+        list[Number(role.slice('value.'.length))] = value;
+        next = list;
+      }
+      if (sameValue(next, current)) return false;
+      this.#edit([{ type: 'replaceCondition', at: pointer, condition: { ...leaf, value: next } as LeafCondition }]);
+      return true;
+    }
+
     #commitValue(key: string, control: HTMLInputElement | HTMLTextAreaElement) {
-      const [pointer] = splitKey(key);
-      const leaf = this.#at(pointer);
-      if (!isLeaf(leaf) || !('value' in leaf)) return;
-      const type = fieldFor(leaf, fieldsOf(this.#draft!.document)).type;
-      const parsed = leaf.op === 'in' ? parseValues(control.value, type) : parseScalar(control.value, type);
+      const [pointer, role] = splitKey(key);
+      const leaf = asLeaf(this.#at(pointer));
+      if (!leaf || !hasValue(leaf.op)) return;
+      const parsed = parseScalar(control.value, fieldFor(leaf, fieldsOf(this.#draft!.document)).type);
       if (!parsed.ok) {
         const t = translator(this.#locale());
         this.#pending.set(key, { text: control.value, message: t(PARSE_MESSAGES[parsed.reason]) });
         return this.#render();
       }
-      if (!sameValue(parsed.value, leaf.value)) return this.#edit([{ type: 'replaceCondition', at: pointer, condition: { ...leaf, value: parsed.value } as LeafCondition }]);
+      if (this.#setValue(pointer, role, leaf, parsed.value)) return;
       // Back to the stored value: nothing changes; show it as stored.
       this.#pending.delete(key);
       this.#render();
@@ -252,6 +291,17 @@ export function defineRuleDesigner(): void {
       const value = this.#at(pointer);
       const leaf = newLeaf(fieldsOf(this.#draft?.document));
       const group = groupOf(value);
+      const current = asLeaf(value);
+      if (current && (role === 'addValue' || role.startsWith('removeValue.'))) {
+        const list = 'value' in current && Array.isArray(current.value) ? [...current.value] : [];
+        if (role === 'addValue') {
+          list.push(defaultValue(fieldFor(current, fieldsOf(this.#draft?.document))));
+          return this.#edit([{ type: 'replaceCondition', at: pointer, condition: { ...current, value: list } as LeafCondition }], `${pointer}#value.${list.length - 1}`);
+        }
+        const index = Number(role.slice('removeValue.'.length));
+        list.splice(index, 1);
+        return this.#edit([{ type: 'replaceCondition', at: pointer, condition: { ...current, value: list } as LeafCondition }], [`${pointer}#removeValue.${index}`, `${pointer}#removeValue.${index - 1}`, `${pointer}#addValue`]);
+      }
       if (role === 'add' && leaf) {
         if (group) {
           const next = `${pointer}/${group.kind}/${group.members.length}`;
@@ -344,7 +394,10 @@ export function defineRuleDesigner(): void {
 
     #content(draft: Draft, t: Translate): Array<Node | false> {
       const document_ = draft.document as Record<string, unknown>;
-      const name = typeof document_?.['title'] === 'string' && document_['title'] !== '' ? document_['title'] : typeof document_?.['id'] === 'string' ? document_['id'] : t('Rule designer');
+      // Read-only documents may hold accessors: the header reads own data properties only.
+      const title = own(document_, 'title');
+      const id = own(document_, 'id');
+      const name = typeof title === 'string' && title !== '' ? title : typeof id === 'string' ? id : t('Rule designer');
       const count = draft.issues.length;
       const status = draft.status === 'readOnly' ? t('Read only') : count === 0 ? t('No issues') : count === 1 ? t('1 issue') : t('{n} issues', { n: count });
       const header = h('header', { part: 'header' }, h('h2', { part: 'title' }, name), h('p', { part: 'status', role: 'status', 'data-status': draft.status }, status));
@@ -385,11 +438,12 @@ export function defineRuleDesigner(): void {
       );
     }
 
+    /** Issue lists sit in a slot of their own, so showing or clearing one keeps its neighbours (`morph`). */
     #issueList(issues: readonly DecisionIssue[] | undefined, t: Translate, id?: string): HTMLElement | false {
       if (!issues || issues.length === 0) return false;
       return h(
         'ul',
-        { part: 'issues', id },
+        { part: 'issues', id, 'data-slot': 'issues' },
         ...issues.map((issue) => h('li', { part: 'issue', 'data-reason': issue.reason, 'data-path': issue.path }, issueMessage(issue.reason, t))),
       );
     }
@@ -397,12 +451,15 @@ export function defineRuleDesigner(): void {
     #condition(pointer: string, value: unknown, context: Context, member: Member | undefined, position: string): HTMLElement {
       const group = groupOf(value);
       if (group) return this.#group(pointer, group, context, member, position);
-      if (isLeaf(value)) return this.#leaf(pointer, value, context, member, position);
-      return h('pre', { part: 'source', 'data-pointer': pointer }, source(value));
+      const leaf = asLeaf(value);
+      if (leaf) return this.#leaf(pointer, leaf, context, member, position);
+      // Not a condition at all: such a draft opens read-only, so this is only a safeguard.
+      const actions = context.editable && member ? h('div', { class: 'actions', 'data-slot': 'actions' }, ...this.#memberActions(pointer, member, context.t)) : false;
+      return h('div', { part: 'condition', 'data-pointer': pointer }, h('pre', { part: 'source' }, source(value)), this.#issueList(context.placed.get(pointer), context.t), actions);
     }
 
-    #button(t: Translate, label: string, key: string, options: { disabled?: boolean; add?: boolean } = {}) {
-      return h('button', { part: options.add ? 'button add-button' : 'button', type: 'button', 'data-focus': key, disabled: options.disabled }, t(label));
+    #button(t: Translate, label: string, key: string, options: { disabled?: boolean; add?: boolean; name?: string } = {}) {
+      return h('button', { part: options.add ? 'button add-button' : 'button', type: 'button', 'data-focus': key, disabled: options.disabled, 'aria-label': options.name }, t(label));
     }
 
     /** Move up, move down and remove, for a member of a group. */
@@ -427,12 +484,12 @@ export function defineRuleDesigner(): void {
       const count = group.members.length;
       const list = h(
         'ol',
-        {},
+        { 'data-slot': 'members' },
         ...group.members.map((child, index) =>
           h('li', {}, this.#condition(`${pointer}/${group.kind}/${index}`, child, context, { group: pointer, kind: group.kind, index, count }, position === '' ? `${index + 1}` : `${position}.${index + 1}`)),
         ),
       );
-      const actions = h('div', { class: 'actions' });
+      const actions = h('div', { class: 'actions', 'data-slot': 'actions' });
       if (editable) {
         const none = Object.keys(fields).length === 0;
         actions.append(this.#button(t, 'Add condition', `${pointer}#add`, { disabled: none, add: true }), this.#button(t, 'Add group', `${pointer}#addGroup`, { disabled: none, add: true }));
@@ -449,6 +506,10 @@ export function defineRuleDesigner(): void {
       );
     }
 
+    /**
+     * One condition. `leaf` is what `asLeaf` makes of it: a missing or wrongly typed field or
+     * operator shows as an empty choice, so an incomplete condition can be completed.
+     */
     #leaf(pointer: string, leaf: LeafCondition, context: Context, member: Member | undefined, position: string): HTMLElement {
       const { t, editable, fields } = context;
       const field = fieldFor(leaf, fields);
@@ -460,72 +521,106 @@ export function defineRuleDesigner(): void {
           const rest = (issue.path ?? '').slice(pointer.length);
           return rest === '' || rest === suffix || rest.startsWith(suffix + '/');
         });
-      const control = <E extends HTMLElement>(element: E, suffix: string): E => {
+      const describe = <E extends HTMLElement>(element: E, suffix: string): E => {
         element.setAttribute('aria-describedby', `${issuesId} ${errorId}`);
         if (invalid(suffix)) element.setAttribute('aria-invalid', 'true');
         return element;
       };
+      const pendingFor = (key: string) => this.#pending.get(key);
 
       const known = Object.hasOwn(fields, leaf.field);
       const fieldSelect = h(
         'select',
         { part: 'control', 'data-focus': `${pointer}#field`, disabled: !editable },
         ...Object.keys(fields).map((id) => h('option', { value: id, selected: id === leaf.field, title: id }, this.#labels[id]?.label ?? id)),
-        !known && h('option', { value: leaf.field, selected: true }, `${leaf.field} (${t('unknown field')})`),
+        !known && h('option', { value: leaf.field, selected: true, disabled: leaf.field === '' }, leaf.field === '' ? `(${t('no field')})` : `${leaf.field} (${t('unknown field')})`),
       );
       fieldSelect.value = leaf.field;
       const operator = h(
         'select',
         { part: 'control', 'data-focus': `${pointer}#op`, disabled: !editable },
-        ...operatorChoices(leaf, fields).map((op) => h('option', { value: op, selected: op === leaf.op }, t(OPERATOR_LABELS[op] ?? op))),
+        ...operatorChoices(leaf, fields).map((op: string) =>
+          op === '' ? h('option', { value: '', selected: true, disabled: true }, `(${t('Choose an operator')})`) : h('option', { value: op, selected: op === leaf.op }, t(OPERATOR_LABELS[op] ?? op)),
+        ),
       );
       operator.value = leaf.op;
 
-      const valueKey = `${pointer}#value`;
-      const pending = this.#pending.get(valueKey);
       const condition = h(
         'div',
         { part: 'condition', role: 'group', 'aria-label': position === '' ? t('Condition') : `${t('Condition')} ${position}`, 'data-pointer': pointer },
-        h('label', {}, t('Field'), control(fieldSelect, '/field')),
-        h('label', {}, t('Operator'), control(operator, '/op')),
+        h('label', {}, t('Field'), describe(fieldSelect, '/field')),
+        h('label', {}, t('Operator'), describe(operator, '/op')),
       );
-      if (hasValue(leaf.op) && 'value' in leaf) {
-        const value = control(this.#value(valueKey, leaf, field.type, t, editable), '/value');
-        if (pending) {
-          (value as HTMLInputElement).value = pending.text;
-          value.setAttribute('aria-invalid', 'true');
-        }
-        condition.append(h('label', {}, t(leaf.op === 'in' ? 'Values' : 'Value'), value));
+      const value = 'value' in leaf ? leaf.value : undefined;
+      if (leaf.op === 'in') {
+        condition.append(this.#values(pointer, Array.isArray(value) ? value : [], field.type, t, editable, describe, pendingFor));
+      } else if (hasValue(leaf.op)) {
+        const key = `${pointer}#value`;
+        condition.append(h('label', { 'data-slot': 'value' }, t('Value'), describe(this.#scalar(key, value, field.type, t, editable, pendingFor(key)), '/value')));
       }
-      condition.append(h('span', { class: 'local-error', id: errorId, role: 'alert' }, pending?.message ?? ''));
+      const message = [...this.#pending].find(([key]) => key.startsWith(`${pointer}#value`))?.[1].message ?? '';
+      condition.append(h('span', { class: 'local-error', id: errorId, role: 'alert', 'data-slot': 'error' }, message));
       const issueList = this.#issueList(issues, t, issuesId);
       if (issueList) condition.append(issueList);
-      const actions = h('div', { class: 'actions' });
+      const actions = h('div', { class: 'actions', 'data-slot': 'actions' });
       if (editable && member) actions.append(...this.#memberActions(pointer, member, t));
       if (editable && !member) actions.append(this.#button(t, 'Add condition', `${pointer}#add`, { disabled: Object.keys(fields).length === 0, add: true }));
       if (actions.childElementCount > 0) condition.append(actions);
       return condition;
     }
 
-    #value(key: string, leaf: LeafCondition & { value: unknown }, type: 'boolean' | 'number' | 'string', t: Translate, editable: boolean): HTMLElement {
-      if (type === 'boolean' && leaf.op !== 'in') {
+    /** One value: a choice for booleans, a text input otherwise; typed text that is no value yet is kept. */
+    #scalar(key: string, value: unknown, type: 'boolean' | 'number' | 'string', t: Translate, editable: boolean, pending: { text: string } | undefined): HTMLElement {
+      if (type === 'boolean') {
         const select = h(
           'select',
           { part: 'control', 'data-focus': key, disabled: !editable },
-          typeof leaf.value !== 'boolean' && h('option', { value: '', selected: true, disabled: true }, formatScalar(leaf.value)),
-          ...['true', 'false'].map((option) => h('option', { value: option, selected: leaf.value === (option === 'true') }, t(option))),
+          typeof value !== 'boolean' && h('option', { value: '', selected: true, disabled: true }, formatScalar(value)),
+          ...['true', 'false'].map((option) => h('option', { value: option, selected: value === (option === 'true') }, t(option))),
         );
-        select.value = typeof leaf.value === 'boolean' ? String(leaf.value) : '';
+        select.value = typeof value === 'boolean' ? String(value) : '';
         return select;
       }
-      if (leaf.op === 'in') {
-        const area = h('textarea', { part: 'control', 'data-focus': key, rows: '3', disabled: !editable, placeholder: t('One value per line') });
-        area.value = Array.isArray(leaf.value) ? leaf.value.map(formatScalar).join('\n') : '';
-        return area;
-      }
-      const input = h('input', { part: 'control', 'data-focus': key, type: 'text', inputmode: type === 'number' ? 'decimal' : undefined, disabled: !editable });
-      input.value = formatScalar(leaf.value);
+      // A text input drops line breaks; a value that has some is edited in a text area.
+      const text = pending?.text ?? formatScalar(value);
+      const input = text.includes('\n')
+        ? h('textarea', { part: 'control', 'data-focus': key, rows: String(text.split('\n').length), disabled: !editable })
+        : h('input', { part: 'control', 'data-focus': key, type: 'text', inputmode: type === 'number' ? 'decimal' : undefined, disabled: !editable });
+      input.value = text;
+      if (pending) input.setAttribute('aria-invalid', 'true');
       return input;
+    }
+
+    /**
+     * The values of an `in` condition, one input each: any string, empty or spanning lines,
+     * is kept as it is when another value is edited.
+     */
+    #values(
+      pointer: string,
+      values: readonly unknown[],
+      type: 'boolean' | 'number' | 'string',
+      t: Translate,
+      editable: boolean,
+      describe: <E extends HTMLElement>(element: E, suffix: string) => E,
+      pendingFor: (key: string) => { text: string } | undefined,
+    ): HTMLElement {
+      const items = values.map((item, index) => {
+        const key = `${pointer}#value.${index}`;
+        const label = t('Value {n}', { n: index + 1 });
+        return h(
+          'li',
+          {},
+          h('label', {}, label, describe(this.#scalar(key, item, type, t, editable, pendingFor(key)), `/value/${index}`)),
+          editable && this.#button(t, 'Remove value', `${pointer}#removeValue.${index}`, { name: `${t('Remove value')} ${index + 1}` }),
+        );
+      });
+      return h(
+        'fieldset',
+        { part: 'values', 'data-slot': 'value', 'aria-label': t('Values') },
+        h('legend', {}, t('Values')),
+        items.length > 0 && h('ol', { 'data-slot': 'items' }, ...items),
+        editable && this.#button(t, 'Add value', `${pointer}#addValue`, { add: true }),
+      );
     }
   }
 

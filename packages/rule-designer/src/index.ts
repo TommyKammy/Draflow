@@ -17,5 +17,5 @@ export { operatorsFor } from './operators.js';
 export { formatPointer, parsePointer } from './pointer.js';
 export { defineRuleDesigner } from './element/designer.js';
 export type { FieldLabel, FieldLabels, RuleChangeDetail, RuleDesignerElement } from './element/designer.js';
-export { fieldsOf, operatorChoices, parseScalar, parseValues, withField, withOperator } from './leaf.js';
+export { asLeaf, fieldsOf, operatorChoices, parseScalar, withField, withOperator } from './leaf.js';
 export type { Fields, ParseFailure, Parsed } from './leaf.js';

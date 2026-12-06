@@ -27,7 +27,11 @@ const japanese: Record<string, string> = {
   Operator: '演算子',
   Value: '値',
   Values: '値',
-  'One value per line': '1行に1つの値',
+  'Value {n}': '値 {n}',
+  'Add value': '値を追加',
+  'Remove value': '値を削除',
+  'no field': '項目なし',
+  'Choose an operator': '演算子を選ぶ',
   'unknown field': '不明な項目',
   'Add condition': '条件を追加',
   'Add group': 'グループを追加',
@@ -53,7 +57,7 @@ const japanese: Record<string, string> = {
   // Values the designer could not take from an input.
   'Enter a number.': '数値を入力してください。',
   'This number is too large to keep exactly.': 'この数値は正確に保てない大きさです。',
-  'Enter true or false, one per line.': '1行に1つ、true か false を入力してください。',
+  'Enter true or false.': 'true か false を入力してください。',
   // Issues of the headless check, by reason.
   'A group needs at least one condition.': 'グループには条件が1つ以上必要です。',
   'This field is not in the input schema.': '入力スキーマにない項目です。',

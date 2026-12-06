@@ -54,6 +54,11 @@ export const styles = `
   [part~=condition] > label { flex:1 1 9rem }
   .actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px }
   [part~=condition] > .actions { margin-top:0; flex:none }
+  [part~=values] { flex:1 1 100%; margin:0; padding:4px 8px 8px; border:1px solid var(--line); border-radius:6px }
+  [part~=values] > legend { font-size:12px; color:var(--muted); padding:0 4px }
+  [part~=values] li { display:flex; align-items:flex-end; gap:6px }
+  [part~=values] li > label { flex:1 }
+  [part~=values] > button { margin-top:6px }
   .member { display:grid; gap:4px }
   .member > .actions { justify-content:flex-end; margin-top:0 }
   [part~=issues] { margin:8px 0 0; padding:0; list-style:none; display:grid; gap:2px }

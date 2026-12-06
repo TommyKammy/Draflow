@@ -15,15 +15,20 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-/** Elements stand for the same thing when their tag and key (`data-focus`, `data-pointer`) match. */
+const KEYS = ['data-focus', 'data-pointer', 'data-slot'] as const;
+
+/** An element's key: what it stands for (`data-focus`, `data-pointer`) or its place (`data-slot`). */
+function key(node: Node): string | undefined {
+  if (!(node instanceof Element)) return undefined;
+  const parts = KEYS.map((name) => node.getAttribute(name));
+  return parts.every((part) => part === null) ? undefined : parts.join('\u0000');
+}
+
+/** Nodes stand for the same thing when their type, tag and key match. */
 function same(a: Node, b: Node): boolean {
   if (a.nodeType !== b.nodeType) return false;
   if (!(a instanceof Element) || !(b instanceof Element)) return true;
-  return (
-    a.tagName === b.tagName &&
-    a.getAttribute('data-focus') === b.getAttribute('data-focus') &&
-    a.getAttribute('data-pointer') === b.getAttribute('data-pointer')
-  );
+  return a.tagName === b.tagName && key(a) === key(b);
 }
 
 /**
@@ -42,15 +47,27 @@ export function morph(from: Node, to: Node): void {
     const value = to.getAttribute(name)!;
     if (from.getAttribute(name) !== value) from.setAttribute(name, value);
   }
-  const before = [...from.childNodes];
+  // Children are matched in order. A keyed child that is further on (an issue list was
+  // removed before it) is kept, and what lies between is removed; one that is not there (an
+  // issue list was inserted) is inserted. Kept elements are never moved: moving one would
+  // take the focus off it, or the click off a button being pressed.
   const after = [...to.childNodes];
-  after.forEach((child, index) => {
-    const current = before[index];
-    if (current && same(current, child)) morph(current, child);
-    else if (current) from.replaceChild(child, current);
-    else from.appendChild(child);
-  });
-  for (const extra of before.slice(after.length)) extra.remove();
+  let index = 0;
+  for (const child of after) {
+    const current: ChildNode | undefined = from.childNodes[index];
+    let match = current && same(current, child) ? current : undefined;
+    if (!match && current && key(child) !== undefined) {
+      const later = [...from.childNodes].slice(index + 1).find((node) => same(node, child));
+      if (later) {
+        while (from.childNodes[index] !== later) from.childNodes[index]!.remove();
+        match = later;
+      }
+    }
+    if (match) morph(match, child);
+    else from.insertBefore(child, current ?? null);
+    index++;
+  }
+  while (from.childNodes.length > after.length) from.lastChild!.remove();
   // What a control shows is its state, not an attribute.
   if (from instanceof HTMLInputElement || from instanceof HTMLTextAreaElement || from instanceof HTMLSelectElement) {
     const value = (to as HTMLInputElement).value;

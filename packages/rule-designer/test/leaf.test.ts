@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldSchema, LeafCondition } from '@draflow/rules';
-import { fieldFor, fieldsOf, formatScalar, newLeaf, operatorChoices, parseScalar, parseValues, placeIssues, withField, withOperator } from '../src/leaf.js';
+import { asLeaf, fieldFor, fieldsOf, formatScalar, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withOperator } from '../src/leaf.js';
 
 const fields: Record<string, FieldSchema> = {
   priority: { type: 'string', required: true, nullable: false },
@@ -68,7 +68,11 @@ describe('values from inputs', () => {
     expect(parseScalar(' -12 ', 'number')).toEqual({ ok: true, value: -12 });
     expect(parseScalar('1e3', 'number')).toEqual({ ok: true, value: 1000 });
     expect(parseScalar('9007199254740991', 'number')).toEqual({ ok: true, value: 9007199254740991 });
-    expect(parseScalar('9007199254740993', 'number')).toEqual({ ok: false, reason: 'not_exact' });
+    // Past the safe range, however it is written.
+    for (const text of ['9007199254740993', '9007199254740993.0', '9007199254740993e0', '9.007199254740993e15', '-9007199254740993.4', '1e300']) {
+      expect(parseScalar(text, 'number'), text).toEqual({ ok: false, reason: 'not_exact' });
+    }
+    expect(parseScalar('9007199254740991.0', 'number')).toEqual({ ok: true, value: 9007199254740991 });
     for (const text of ['', 'abc', '0x10', '1,000', 'Infinity', 'NaN', '1e999']) expect(parseScalar(text, 'number'), text).toEqual({ ok: false, reason: 'not_a_number' });
     expect(Object.is((parseScalar('-0', 'number') as { value: number }).value, -0)).toBe(true);
     expect(Object.is((parseScalar('0', 'number') as { value: number }).value, 0)).toBe(true);
@@ -80,10 +84,18 @@ describe('values from inputs', () => {
     expect(parseScalar('yes', 'boolean')).toEqual({ ok: false, reason: 'not_a_boolean' });
   });
 
-  it('reads the values of an "in" condition one per line', () => {
-    expect(parseValues('high\n\n  low\n', 'string')).toEqual({ ok: true, value: ['high', '  low'] });
-    expect(parseValues('1\r\n2.5', 'number')).toEqual({ ok: true, value: [1, 2.5] });
-    expect(parseValues('1\ntwo', 'number')).toEqual({ ok: false, reason: 'not_a_number' });
+  it('shows an incomplete condition with what it lacks left empty', () => {
+    expect(asLeaf({ op: 'eq', value: 'high' })).toEqual({ field: '', op: 'eq', value: 'high' });
+    expect(asLeaf({ field: 3, op: 'eq', value: 'high' })).toEqual({ field: '', op: 'eq', value: 'high' });
+    expect(asLeaf({ field: 'priority', value: 'x' })).toEqual({ field: 'priority', op: '', value: 'x' });
+    expect(asLeaf({ field: 'priority', op: 'eq' })).toEqual({ field: 'priority', op: 'eq' });
+    expect(asLeaf({ field: 'priority', op: 'in', value: 'x' })).toEqual({ field: 'priority', op: 'in', value: ['x'] });
+    expect([asLeaf({ all: [] }), asLeaf(null), asLeaf([]), asLeaf('x')]).toEqual([undefined, undefined, undefined, undefined]);
+    // An empty choice is offered with the others, and changing it completes the condition.
+    const missing = asLeaf({ field: 'priority', value: 'x' })!;
+    expect(operatorChoices(missing, fields)).toEqual(['eq', 'neq', 'in', '']);
+    expect(withOperator(missing, 'eq', fields)).toEqual({ field: 'priority', op: 'eq', value: 'x' });
+    expect(withField(asLeaf({ op: 'gte', value: 5 })!, 'amount', fields)).toEqual({ field: 'amount', op: 'gte', value: 5 });
   });
 
   it('shows values as their inputs hold them', () => {

@@ -100,7 +100,7 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 /**
  * The value `text` stands for, as a field of `type` takes it. Numbers are never rounded:
  * an integer written past the safe range would change on the way to a number, so it is
- * refused rather than stored as another integer. Whether a number suits an integer field is
+ * refused rather than stored as another integer, in any notation. Whether a number suits an integer field is
  * the check's to say (`not_integer`), at the condition (R-11).
  */
 export function parseScalar(text: string, type: FieldType): Parsed<Scalar> {
@@ -112,20 +112,26 @@ export function parseScalar(text: string, type: FieldType): Parsed<Scalar> {
   if (!NUMBER.test(trimmed)) return { ok: false, reason: 'not_a_number' };
   const value = Number(trimmed);
   if (!Number.isFinite(value)) return { ok: false, reason: 'not_a_number' };
-  if (/^[+-]?\d+$/.test(trimmed) && !Number.isSafeInteger(value)) return { ok: false, reason: 'not_exact' };
+  // Past the safe range, neighbouring integers share one number, however the value is written
+  // (`9007199254740993`, `9007199254740993.0`, `9.007199254740993e15`).
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return { ok: false, reason: 'not_exact' };
   return { ok: true, value: Object.is(value, -0) && !trimmed.startsWith('-') ? 0 : value };
 }
 
-/** The values of an `in` condition, one per line; blank lines are skipped. */
-export function parseValues(text: string, type: FieldType): Parsed<Scalar[]> {
-  const values: Scalar[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === '') continue;
-    const parsed = parseScalar(type === 'string' ? line : line.trim(), type);
-    if (!parsed.ok) return parsed;
-    values.push(parsed.value);
-  }
-  return { ok: true, value: values };
+/**
+ * A condition as the builder shows it: any object that is not a group. What it lacks, or has
+ * in the wrong type, is shown empty (`field` and `op` as `''`), so a condition the check
+ * finds incomplete (`missing_property`, `invalid_type`) can still be completed. A value of
+ * an `in` condition that is not a list is shown as a list of one.
+ */
+export function asLeaf(value: unknown): LeafCondition | undefined {
+  if (!isObject(value) || Object.hasOwn(value, 'all') || Object.hasOwn(value, 'any')) return undefined;
+  const leaf: Record<string, unknown> = {
+    field: typeof value['field'] === 'string' ? value['field'] : '',
+    op: typeof value['op'] === 'string' ? value['op'] : '',
+  };
+  if (Object.hasOwn(value, 'value')) leaf['value'] = leaf['op'] === 'in' && !Array.isArray(value['value']) ? [value['value']] : value['value'];
+  return leaf as unknown as LeafCondition;
 }
 
 /** A value as its input shows it; `-0` keeps its sign. */

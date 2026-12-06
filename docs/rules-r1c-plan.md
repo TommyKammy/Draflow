@@ -148,7 +148,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
-  - **R1c-02：** 文書のモデルと `<draflow-rule-designer>` を合わせて 11.4 KB（11,673 B）gzip。予算を 13.7 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 15.2 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない（demo は Designer を載せていない）。
+  - **R1c-02：** 文書のモデルと `<draflow-rule-designer>` を合わせて 12.3 KB（12,584 B）gzip（Codex の指摘への対応で、値ごとの入力欄と不完全な条件の表示を足した後。最初は 11,673 B）。予算を 14.8 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 16.1 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない（demo は Designer を載せていない）。
   - **R1c-01：** 文書のモデルだけで 3.22 KB（3,300 B）gzip（Codex の指摘への対応で、値の厳密な検査と読める深さの上限を足した後。最初は 3,121 B）。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
 - **画面の速さ：** 上限いっぱいの定義（条件 256、行 256）で、初回の表示と、1回の編集から再検査・再表示までの時間を、headless Chromium で計測する。予算は R1c-02・R1c-03 の計測で決め、`bench` に置く。
   - **R1c-02：** 条件 256 の規則で、初回の表示が中央値 50 ms、値の1回の編集から再検査・再表示（2フレーム）までが中央値 33 ms（手元の macOS、8回）。予算は CI の余裕を見て、表示の中央値 150 ms、編集の中央値 100 ms・p95 200 ms とした（`apps/demo/bench/rule-designer.spec.mjs`、`pnpm bench:canvas` で走る）。
@@ -216,14 +216,18 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 項目は入力 schema の field から選ぶ。schema にない field の条件は「不明な項目」として表示し、選び直せる。
   - 演算子は `operatorsFor` の結果だけを出す。今の演算子が合わないとき（必須の field に「値がない」など）は、それも出して誤りを示す。
   - 項目や演算子を変えたとき、値は型が合えば残し、合わなければ型の既定値（`''`・`0`・`true`）にする。別の型に変換しない。
-  - 数値は丸めない。小数を整数の field に入れると、検査の `not_integer` をその条件に示す（R-11）。数値として読めない文字列（`0x10`・`1,000` など）と、安全な範囲を超える整数（書いた値と違う数値になる）は、文書に入れず入力欄で知らせる。
+  - 数値は丸めない。小数を整数の field に入れると、検査の `not_integer` をその条件に示す（R-11）。数値として読めない文字列（`0x10`・`1,000` など）と、安全な範囲を超える整数（書いた値と違う数値になる。`9007199254740993.0` や `9.007199254740993e15` と書いても同じ）は、文書に入れず入力欄で知らせる。
+  - 「いずれかに等しい」の値は、1つずつ入力欄を持つ（追加・削除のボタン付き）。1つの値を編集しても、ほかの値（空文字列、改行を含む文字列、前後の空白を含む）はそのまま残る。改行を含む文字列は複数行の欄で編集する。
+  - 項目や演算子が欠けた条件、型の違う条件（`missing_property`・`invalid_type`）も、空の選択肢として表示し、選べば直せる（`asLeaf`）。グループの中にあれば、移動・削除のボタンも出す。
 - **誤りの位置：** 検査の issue を、パスが入る最も深い条件に示す。入力欄に `aria-invalid` と `aria-describedby` を付ける。条件の外の誤りは上にまとめる。
+- **読取専用の表示：** 見出しの名前と JSON の表示は、自身のデータ項目を記述子から読む。getter や `toJSON` は実行せず、`[accessor]` と示す。
 - **描き方：** 編集のたびに全体を組み立て、表示中の DOM に差分だけを当てる（`src/element/dom.ts` の `morph`）。要素は `data-focus`（`pointer#role`）と `data-pointer` で同じものと見なす。イベントは shadow root で1回だけ受け、そのときの draft を pointer で読む。
   - 全体を置き換える最初の作りでは、値を入力して Tab で離れると focus が値の欄に戻り、値を入力してすぐボタンを押すとクリックが失われた。差分を当てる作りに改め、2つの場合をブラウザ試験に加えた。
-- **見た目：** element と同じ `--draflow-*` の CSS 変数を受ける。部品名は `designer`・`header`・`title`・`status`・`conditions`・`output`・`group`・`condition`・`control`・`button`・`add-button`・`issues`・`issue`・`source` とし、公開 API として扱う。
+  - 子の対応は順番どおりだが、`data-slot`（`issues`・`error`・`actions` など）も鍵として扱い、誤りの一覧が現れたり消えたりしても、後ろのボタンの要素を保つ（Codex の指摘）。保つ要素は動かさない。
+- **見た目：** element と同じ `--draflow-*` の CSS 変数を受ける。部品名は `designer`・`header`・`title`・`status`・`conditions`・`output`・`group`・`condition`・`values`・`control`・`button`・`add-button`・`issues`・`issue`・`source` とし、公開 API として扱う。
 - **境界：** 境界の試験を、文書のモデル（clock・乱数・IO・DOM なし）と要素（DOM を使うが clock・乱数・IO・保存なし）に分けた。tsconfig の `lib` に DOM を足した。依存は `@draflow/rules` だけのまま。
 - **試験：**
   - Node：`leaf.test.ts`（12件）、`boundary.test.ts`（6件）。`model.test.ts` は変わらない。
-  - ブラウザ：`apps/demo/test/rule-designer.spec.mjs`（8件）。dist を esbuild で束ねて空のページに置き、demo と element を使わない。キーボードだけでの値・演算子・項目の変更と追加・移動・削除（focus の移り先を含む）、文書全体とキーの順序と `metadata` の保持、整数の誤りと丸めないこと、不明な項目の修正、1つの条件とグループの行き来、読取専用、`readonly`、日本語・テーマ・部品。10回の繰り返しで安定。
+  - ブラウザ：`apps/demo/test/rule-designer.spec.mjs`（12件）。dist を esbuild で束ねて空のページに置き、demo と element を使わない。キーボードだけでの値・演算子・項目の変更と追加・移動・削除（focus の移り先を含む）、文書全体とキーの順序と `metadata` の保持、整数の誤りと丸めないこと、不明な項目の修正、1つの条件とグループの行き来、読取専用（getter を実行しない）、`readonly`、日本語・テーマ・部品、「いずれかに等しい」の値ごとの編集、欠けた条件の修正、誤りの一覧が変わるときのクリック。10回の繰り返しで安定。
   - 速さ：`apps/demo/bench/rule-designer.spec.mjs`（第7節）。
 

@@ -96,7 +96,7 @@ test('edits conditions with the keyboard alone, sending the whole document after
   await expect.poll(async () => (await changes(page)).length).toBe(2);
   await expect.poll(() => focused(page)).toBe('/when/all/0#op');
   const first = designer.getByRole('group', { name: 'Condition 1', exact: true });
-  await expect(first.getByLabel('Values')).toHaveValue('critical');
+  await expect(first.getByLabel('Value 1', { exact: true })).toHaveValue('critical');
 
   // Add a condition at the end of the root group: focus moves to its field.
   await designer.locator('[data-focus="/when#add"]').focus();
@@ -212,6 +212,91 @@ test('turns a single condition into a group to add another, and back', async ({ 
     { all: [{ field: 'priority', op: 'eq', value: 'high' }] },
     { field: 'priority', op: 'eq', value: 'high' },
   ]);
+});
+
+test('edits each value of an "is one of" condition on its own, keeping the others exactly', async ({ page }) => {
+  const definition = rule();
+  definition.when.all[0] = { field: 'priority', op: 'in', value: ['', 'a\nb', '  old  ', 'last'] };
+  const designer = await mount(page, definition);
+  const first = designer.getByRole('group', { name: 'Condition 1', exact: true });
+  await expect(first.getByLabel('Value 2', { exact: true })).toHaveValue('a\nb');
+  await first.getByLabel('Value 3', { exact: true }).fill('new');
+  await first.getByLabel('Value 3', { exact: true }).press('Enter');
+  await expect.poll(() => focused(page)).toBe('/when/all/0#value.2');
+  await first.getByRole('button', { name: 'Add value' }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => focused(page)).toBe('/when/all/0#value.4');
+  await page.keyboard.type('extra');
+  await page.keyboard.press('Enter');
+  await first.getByRole('button', { name: 'Remove value 4' }).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => focused(page)).toBe('/when/all/0#removeValue.3');
+  const sent = await changes(page);
+  expect(sent.map((change) => change.definition.when.all[0].value)).toEqual([
+    ['', 'a\nb', 'new', 'last'],
+    ['', 'a\nb', 'new', 'last', ''],
+    ['', 'a\nb', 'new', 'last', 'extra'],
+    ['', 'a\nb', 'new', 'extra'],
+  ]);
+});
+
+test('completes a condition that lacks its field or operator, and keeps the member buttons', async ({ page }) => {
+  const definition = rule();
+  definition.when.all[0] = { op: 'eq', value: 'high' };
+  const designer = await mount(page, definition);
+  const first = designer.getByRole('group', { name: 'Condition 1', exact: true });
+  await expect(first.locator('[part~=issue]')).toHaveText(['Required content is missing.']);
+  await expect(first.getByLabel('Field').locator('option:checked')).toHaveText('(no field)');
+  await expect(first.getByLabel('Field')).toHaveAttribute('aria-invalid', 'true');
+  await expect(first.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await first.getByLabel('Field').selectOption('priority');
+  await expect(designer.getByRole('status')).toHaveText('No issues');
+  expect((await changes(page)).at(-1).definition.when.all[0]).toEqual({ field: 'priority', op: 'eq', value: 'high' });
+
+  // A rule's own condition without an operator.
+  const lone = rule();
+  lone.when = { field: 'priority', value: 'high' };
+  await mount(page, lone);
+  const condition = designer.getByRole('group', { name: 'Condition', exact: true });
+  await expect(condition.getByLabel('Operator').locator('option:checked')).toHaveText('(Choose an operator)');
+  await condition.getByLabel('Operator').selectOption('neq');
+  await expect(designer.getByRole('status')).toHaveText('No issues');
+  expect((await changes(page)).at(-1).definition.when).toEqual({ field: 'priority', op: 'neq', value: 'high' });
+});
+
+test('lands a click on a condition\'s buttons when committing its value shows or clears an issue', async ({ page }) => {
+  const designer = await mount(page, rule());
+  const amount = designer.getByRole('group', { name: 'Condition 2.1' });
+  await amount.getByLabel('Value').fill('1.5');
+  await amount.getByRole('button', { name: 'Move down' }).click();
+  await expect(designer.getByRole('group', { name: 'Condition 2.2' }).getByLabel('Value')).toHaveValue('1.5');
+  const moved = designer.getByRole('group', { name: 'Condition 2.2' });
+  await expect(moved.locator('[part~=issue]')).toHaveCount(1);
+  await moved.getByLabel('Value').fill('150');
+  await moved.getByRole('button', { name: 'Move up' }).click();
+  await expect(designer.getByRole('group', { name: 'Condition 2.1' }).getByLabel('Value')).toHaveValue('150');
+  await expect(designer.getByRole('status')).toHaveText('No issues');
+  const sent = await changes(page);
+  expect(sent.map((change) => change.definition.when.all[1].any.map((leaf) => leaf.field))).toEqual([
+    ['amount', 'urgent'], ['urgent', 'amount'], ['urgent', 'amount'], ['amount', 'urgent'],
+  ]);
+});
+
+test('shows a definition with accessors read-only without running them', async ({ page }) => {
+  const designer = await mount(page, rule());
+  const calls = await page.evaluate(() => {
+    let calls = 0;
+    const definition = { schema: 'draflow.rule', schemaVersion: 1, revision: 1 };
+    Object.defineProperty(definition, 'title', { enumerable: true, get: () => { calls++; throw new Error('title getter'); } });
+    Object.defineProperty(definition, 'id', { enumerable: true, get: () => { calls++; return 'from a getter'; } });
+    Object.defineProperty(definition, 'toJSON', { enumerable: false, value: () => { calls++; return {}; } });
+    document.querySelector('draflow-rule-designer').definition = definition;
+    return calls;
+  });
+  expect(calls).toBe(0);
+  await expect(designer.getByRole('status')).toHaveText('Read only');
+  await expect(designer.getByRole('heading', { level: 2 })).toHaveText('Rule designer');
+  await expect(designer.locator('[part~=source]')).toContainText('"title": [accessor]');
 });
 
 test('opens a definition it cannot read read-only, and keeps it as it was', async ({ page }) => {
