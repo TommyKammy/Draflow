@@ -255,7 +255,9 @@ test('shows a table read-only with the readonly attribute, in Japanese, with its
   const definition = table();
   definition.rows[1].then.note = null;
   const designer = await mount(page, definition, { attributes: 'readonly locale="ja"' });
-  await expect(designer.getByRole('button')).toHaveCount(0);
+  // Nothing edits the definition; the Simulator still runs, but saves no case.
+  await expect(designer.locator(':is([part~=header], .details, [part~=conditions], [part~=output], [part~=rows], [part~=default]) button')).toHaveCount(0);
+  await expect(designer.locator('[data-focus="tests#saveCase"]')).toHaveCount(0);
   await expect(control(designer, 'hitPolicy')).toBeDisabled();
   await expect(control(designer, '/rows/0/then/queue#out')).toBeDisabled();
   await expect(control(designer, '/rows/1/then/note#outNull')).toBeDisabled();

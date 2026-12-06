@@ -450,7 +450,9 @@ test('opens a definition it cannot read read-only, and keeps it as it was', asyn
 test('shows everything but edits nothing with the readonly attribute', async ({ page }) => {
   const designer = await mount(page, rule(), { attributes: 'readonly' });
   await expect(designer.getByRole('group', { name: 'Condition 1', exact: true }).getByLabel('Value')).toBeDisabled();
-  await expect(designer.getByRole('button')).toHaveCount(0);
+  // Nothing edits the definition; the Simulator still runs, but saves no case.
+  await expect(designer.locator(':is([part~=header], .details, [part~=conditions], [part~=output], [part~=rows], [part~=default]) button')).toHaveCount(0);
+  await expect(designer.locator('[data-focus="tests#saveCase"]')).toHaveCount(0);
   await designer.evaluate((element) => element.removeAttribute('readonly'));
   await expect(designer.getByRole('group', { name: 'Condition 1', exact: true }).getByLabel('Value')).toBeEnabled();
   expect(await changes(page)).toEqual([]);

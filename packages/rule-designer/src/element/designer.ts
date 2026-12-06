@@ -5,8 +5,11 @@ import { applyEdit, type Edit, type GroupKind } from '../edits.js';
 import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withLineBreaks, withOperator, type Fields, type ParseFailure } from '../leaf.js';
 import { defaultOutput, outputPlace, outputPlaces, partAt, schemaAt, withItemMoved, withPart } from '../output.js';
 import { arrayIndex, clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
+import { canAddCase, inputOf, runTests, sampleFor, sampleFromInput, simulate, startValue, traceDepth, withCase, type SampleValue, type SimulationResult } from '../simulate.js';
+import type { SavedTestResult, SavedTests } from '@draflow/rules/manage';
+import type { TraceEntry } from '@draflow/rules';
 import { h, morph } from './dom.js';
-import { GROUP_LABELS, OPERATOR_LABELS, issueMessage, translator, type Translate } from './locale.js';
+import { GROUP_LABELS, OPERATOR_LABELS, issueMessage, resultIssueMessage, translator, type Translate } from './locale.js';
 import { styles } from './styles.js';
 
 /** How the host names an input field in the current locale. Not part of the definition. */
@@ -24,12 +27,22 @@ export interface RuleChangeDetail {
   issues: DecisionIssue[];
 }
 
+/**
+ * `draflow-rule-tests-change`: sent when the user saves a sample as a test case, with the whole
+ * test document. Cases hold an input and what to expect, never a trace (R-12).
+ */
+export interface RuleTestsChangeDetail {
+  tests: SavedTests;
+}
+
 export interface RuleDesignerElement extends HTMLElement {
   /** The definition shown. Reading returns a copy of the edited document. */
   definition: unknown;
   /** Limits the host checks definitions with. */
   options: DraftOptions;
   fieldLabels: FieldLabels;
+  /** The definition's saved tests (`draflow.ruleTests`), from the host. */
+  tests: unknown;
   readonly status: DraftStatus | undefined;
   readonly issues: readonly DecisionIssue[];
 }
@@ -37,6 +50,7 @@ export interface RuleDesignerElement extends HTMLElement {
 declare global {
   interface HTMLElementEventMap {
     'draflow-rule-change': CustomEvent<RuleChangeDetail>;
+    'draflow-rule-tests-change': CustomEvent<RuleTestsChangeDetail>;
   }
   interface HTMLElementTagNameMap {
     'draflow-rule-designer': RuleDesignerElement;
@@ -147,6 +161,11 @@ const TABLE_ROLES = new Set(['addRow', 'rowUp', 'rowDown', 'rowRemove', 'addDefa
 /** Issues that a rule's output presence fixes, shown at its output though they name the schema. */
 const OUTPUT_PRESENCE = new Set(['then_without_output_schema', 'output_schema_without_then']);
 
+const SAMPLE_STATES = { value: 'A value', null: 'null', missing: 'Not given' } as const;
+const RESULT_LABELS: Record<SimulationResult['status'], string> = { matched: 'Matched', notMatched: 'Not matched', invalid: 'Invalid' };
+const OUTCOME_LABELS = { true: 'True', false: 'False', skipped: 'Not evaluated', invalid: 'Invalid' } as const;
+const MISMATCH_LABELS = { status: 'status', output: 'output', hit: 'hit', issueCode: 'issue code' } as const;
+
 const HIT_POLICY_LABELS: Record<HitPolicy, string> = { first: 'The first matching row', unique: 'Only one row may match' };
 
 /** Whether `value` is of the type `schema` describes (null aside). */
@@ -161,6 +180,15 @@ interface Context {
   editable: boolean;
   fields: Fields;
   placed: Map<string, DecisionIssue[]>;
+  /** The ID of the row the Simulator's sample matched, if any. */
+  hit?: string | undefined;
+}
+
+/** What the Simulator shows: the sample, its input and the draft's result with it. */
+interface Simulation {
+  sample: Map<string, SampleValue>;
+  /** `undefined` while the definition has issues: it is tried once it is valid. */
+  result: SimulationResult | undefined;
 }
 
 interface Member {
@@ -200,6 +228,11 @@ export function defineRuleDesigner(): void {
      */
     #rendering = false;
     #ids = 0;
+    /** The Simulator's sample, by field ID. Screen state only: never sent to the host. */
+    #sample = new Map<string, SampleValue>();
+    #tests: unknown;
+    /** The last run of the saved tests; cleared when the definition or the tests change. */
+    #report: SavedTestResult | undefined;
 
     get definition(): unknown {
       const draft = this.#draft;
@@ -209,6 +242,7 @@ export function defineRuleDesigner(): void {
     set definition(value: unknown) {
       this.#pending.clear();
       this.#typed.clear();
+      this.#report = undefined;
       this.#draft = value === undefined ? undefined : openDraft(value, this.#options);
       this.#render();
     }
@@ -227,6 +261,14 @@ export function defineRuleDesigner(): void {
       this.#labels = { ...value };
       this.#render();
     }
+    get tests(): unknown {
+      return this.#tests;
+    }
+    set tests(value: unknown) {
+      this.#tests = value;
+      this.#report = undefined;
+      this.#render();
+    }
     get status() {
       return this.#draft?.status;
     }
@@ -237,7 +279,7 @@ export function defineRuleDesigner(): void {
     connectedCallback() {
       // Replay properties assigned before the element was registered; options first, so the
       // definition opens under them.
-      for (const key of ['options', 'fieldLabels', 'definition'] as const) {
+      for (const key of ['options', 'fieldLabels', 'tests', 'definition'] as const) {
         if (Object.hasOwn(this, key)) {
           const value: unknown = Reflect.get(this, key);
           Reflect.deleteProperty(this, key);
@@ -267,9 +309,10 @@ export function defineRuleDesigner(): void {
         // Enter that confirms an input method's composition is the input method's.
         const key = control.dataset['focus'];
         if (keyboard.key !== 'Enter' || keyboard.isComposing || keyboard.shiftKey || keyboard.altKey || keyboard.ctrlKey || keyboard.metaKey) return;
-        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined && /#(?:value(?:\.\d+)?|out)$/.test(key)) {
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined && /#(?:value(?:\.\d+)?|out|simValue)$/.test(key)) {
           event.preventDefault();
           if (key.endsWith('#out')) this.#commitOutput(key, control);
+          else if (key.endsWith('#simValue')) this.#commitSample(key, control);
           else this.#commitValue(key, control);
         }
       });
@@ -307,7 +350,8 @@ export function defineRuleDesigner(): void {
 
     #changed(key: string, control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
       const document_ = this.#draft?.document as Record<string, unknown> | undefined;
-      if (!document_) return;
+      if (!document_ || key === 'caseTitle') return;
+      if (key.endsWith('#simState') || key.endsWith('#simValue')) return this.#changedSample(key, control);
       if (key === 'title' || key === 'description') {
         const current = typeof document_[key] === 'string' ? document_[key] : '';
         if (control.value === current) return void this.#typed.delete(key);
@@ -368,6 +412,7 @@ export function defineRuleDesigner(): void {
       const [pointer, role] = splitKey(key);
       if (role.startsWith('out') || role === 'removeOutput') return this.#clickedOutput(pointer, role);
       if (TABLE_ROLES.has(role)) return this.#clickedTable(pointer, role);
+      if (role === 'runTests' || role === 'saveCase' || role === 'useInput') return this.#clickedTests(pointer, role);
       const value = this.#at(pointer);
       const leaf = newLeaf(fieldsOf(this.#draft?.document));
       const group = groupOf(value);
@@ -414,6 +459,98 @@ export function defineRuleDesigner(): void {
       }
       if (role === 'remove') {
         return this.#edit([{ type: 'removeCondition', at: pointer }], [`${pointer}#remove`, `${at(index - 1)}#remove`, `${member.group}#add`, `${member.group}#kind`]);
+      }
+    }
+
+    // Simulator ------------------------------------------------------------------------
+
+    /** The sample for the current input schema, from what the Simulator holds. */
+    #currentSample(): Map<string, SampleValue> {
+      return sampleFor(fieldsOf(this.#draft?.document), this.#sample);
+    }
+
+    #changedSample(key: string, control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
+      const [pointer, role] = splitKey(key);
+      const id = pointer.slice('sample/'.length);
+      const field = fieldsOf(this.#draft?.document)[id];
+      if (!field) return;
+      const sample = this.#currentSample();
+      if (role === 'simState') {
+        const state = control.value as SampleValue['state'];
+        const current = sample.get(id);
+        const value = current?.state === 'value' && typeof current.value === field.type ? current.value : startValue(field);
+        sample.set(id, state === 'value' ? { state, value } : ({ state } as SampleValue));
+        this.#sample = sample;
+        this.#pending.delete(`${pointer}#simValue`);
+        this.#typed.delete(`${pointer}#simValue`);
+        return this.#render();
+      }
+      if (control instanceof HTMLSelectElement) {
+        sample.set(id, { state: 'value', value: control.value === 'true' });
+        this.#sample = sample;
+        return this.#render();
+      }
+      this.#commitSample(key, control);
+    }
+
+    /** Commits the text of a sample value, as `#commitValue` does a condition's; nothing goes to the host. */
+    #commitSample(key: string, control: HTMLInputElement | HTMLTextAreaElement) {
+      const [pointer] = splitKey(key);
+      const id = pointer.slice('sample/'.length);
+      const field = fieldsOf(this.#draft?.document)[id];
+      const sample = this.#currentSample();
+      const current = sample.get(id);
+      if (!field || current?.state !== 'value') return;
+      const parsed = parseScalar(control.value, field.type);
+      if (!parsed.ok) {
+        const t = translator(this.#locale());
+        this.#pending.set(key, { text: control.value, message: t(PARSE_MESSAGES[parsed.reason]) });
+        return this.#render();
+      }
+      const value = typeof parsed.value === 'string' ? withLineBreaks(parsed.value, current.value) : parsed.value;
+      sample.set(id, { state: 'value', value });
+      this.#sample = sample;
+      this.#pending.delete(key);
+      this.#typed.delete(key);
+      this.#render();
+    }
+
+    #clickedTests(pointer: string, role: string) {
+      const draft = this.#draft;
+      if (!draft || draft.status === 'readOnly') return;
+      if (role === 'runTests') {
+        if (this.#tests === undefined || draft.status !== 'valid') return;
+        this.#report = runTests(draft, this.#tests);
+        return this.#render();
+      }
+      if (role === 'useInput') {
+        const index = arrayIndex(pointer.slice('tests/'.length));
+        const cases = (this.#tests as { cases?: unknown } | undefined)?.cases;
+        const test = index !== undefined && Array.isArray(cases) ? cases[index] : undefined;
+        const sample = sampleFromInput(fieldsOf(draft.document), (test as { input?: unknown } | undefined)?.input);
+        if (!sample) return;
+        this.#sample = sample;
+        for (const key of [...this.#pending.keys(), ...this.#typed.keys()]) {
+          if (key.startsWith('sample/')) {
+            this.#pending.delete(key);
+            this.#typed.delete(key);
+          }
+        }
+        return this.#render('@sample');
+      }
+      if (role === 'saveCase' && draft.status === 'valid' && !this.hasAttribute('readonly') && canAddCase(this.#tests)) {
+        const id = (draft.document as Record<string, unknown>)['id'];
+        if (typeof id !== 'string') return;
+        const input = inputOf(this.#currentSample());
+        const titleControl = this.#root?.querySelector<HTMLInputElement>('[data-focus="caseTitle"]');
+        const title = titleControl?.value.trim() ?? '';
+        const tests = withCase(this.#tests, id, input, simulate(draft, input), title === '' ? undefined : title);
+        this.#tests = tests;
+        this.#report = undefined;
+        this.#typed.delete('caseTitle');
+        if (titleControl) titleControl.value = '';
+        this.#render();
+        this.dispatchEvent(new CustomEvent('draflow-rule-tests-change', { bubbles: true, composed: true, detail: { tests } }));
       }
     }
 
@@ -545,6 +682,7 @@ export function defineRuleDesigner(): void {
       this.#draft = draft;
       this.#pending.clear();
       this.#typed.clear();
+      this.#report = undefined;
       this.#render(focus);
       const detail: RuleChangeDetail = { definition: clonePlain(draft.document), kind: draft.kind, status: draft.status, issues: draft.issues.map((issue) => ({ ...issue })) };
       this.dispatchEvent(new CustomEvent('draflow-rule-change', { bubbles: true, composed: true, detail }));
@@ -622,6 +760,10 @@ export function defineRuleDesigner(): void {
       }
       const editable = !this.hasAttribute('readonly');
       const fields = fieldsOf(document_);
+      const sample = this.#currentSample();
+      const result = draft.status === 'valid' ? simulate(draft, inputOf(sample)) : undefined;
+      const simulation: Simulation = { sample, result };
+      const hit = result?.status === 'matched' && 'hit' in result && result.hit.kind === 'row' ? result.hit.id : undefined;
       // A rule's output presence issues name the schema, but adding or removing the output fixes them.
       const issues = draft.issues.map((issue) => (OUTPUT_PRESENCE.has(issue.reason) ? { ...issue, path: '/then' } : issue));
       if (draft.kind === 'rule') {
@@ -633,6 +775,7 @@ export function defineRuleDesigner(): void {
           this.#rest(context),
           h('section', { part: 'conditions', 'aria-label': t('Conditions'), 'data-pointer': '/when' }, h('h3', {}, t('When')), this.#condition('/when', when, context, undefined, '')),
           h('section', { part: 'output', 'aria-label': t('Then'), 'data-slot': 'then' }, h('h3', {}, t('Then')), ...this.#outputRoot('/then', document_['then'], context, t('Output'))),
+          this.#simulator(draft, simulation, context),
         ];
       }
       const rows = Array.isArray(document_['rows']) ? (document_['rows'] as Record<string, unknown>[]) : [];
@@ -640,8 +783,16 @@ export function defineRuleDesigner(): void {
       const at = ['/rows', '/default'];
       rows.forEach((row, index) => at.push(`/rows/${index}`, ...places(row['when'], `/rows/${index}/when`), ...outputPlaces(row['then'], `/rows/${index}/then`)));
       if (fallback) at.push(...outputPlaces(fallback['then'], '/default/then'));
-      const context: Context = { t, editable, fields, placed: placeIssues(issues, at) };
-      return [header, this.#details(document_, context), this.#hitPolicy(document_, context), this.#rest(context), this.#rows(rows, context), this.#default(fallback, context)];
+      const context: Context = { t, editable, fields, placed: placeIssues(issues, at), hit };
+      return [
+        header,
+        this.#details(document_, context),
+        this.#hitPolicy(document_, context),
+        this.#rest(context),
+        this.#rows(rows, context),
+        this.#default(fallback, context),
+        this.#simulator(draft, simulation, context),
+      ];
     }
 
     /** Issues that belong to no part on screen, listed above the parts. */
@@ -678,14 +829,16 @@ export function defineRuleDesigner(): void {
       const pointer = `/rows/${index}`;
       const name = t('Row {n}', { n: index + 1 });
       const id = typeof row['id'] === 'string' ? row['id'] : '';
+      const hit = id !== '' && context.hit === id;
       return h(
         'section',
-        { part: 'row', 'aria-label': name, 'data-pointer': pointer },
+        { part: 'row', 'aria-label': name, 'data-pointer': pointer, 'data-hit': hit ? 'true' : undefined },
         h(
           'div',
           { class: 'row-header' },
           h('h4', {}, name),
           h('span', { class: 'row-id', title: t('Row ID') }, id),
+          hit && h('span', { class: 'hit-badge' }, t('Matched by the sample')),
           editable &&
             h(
               'div',
@@ -715,6 +868,122 @@ export function defineRuleDesigner(): void {
             editable && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Add default output', '/default#addDefault', { add: true })),
           ];
       return h('section', { part: 'default', 'aria-label': t('Default output'), 'data-pointer': '/default' }, h('h3', {}, t('Default output')), this.#issueList(context.placed.get('/default'), t), ...body);
+    }
+
+    /**
+     * The Simulator: a sample input made from the input schema, the draft's result with it and
+     * the trace of every condition with the value it read, and the saved tests. The sample and
+     * the trace stay on screen; only a case the user saves goes to the host (R-12).
+     */
+    #simulator(draft: Draft, { sample, result }: Simulation, context: Context): HTMLElement {
+      const { t, editable, fields } = context;
+      const label = (id: string) => this.#labels[id]?.label ?? id;
+      const fieldsView = [...sample].map(([id, value]) => {
+        const field = fields[id]!;
+        const pointer = `sample/${id}`;
+        const state = h(
+          'select',
+          { part: 'control', 'data-focus': `${pointer}#simState`, 'aria-label': t('How {name} is given', { name: label(id) }) },
+          ...(['value', 'null', 'missing'] as const).map((option) => h('option', { value: option, selected: value.state === option }, t(SAMPLE_STATES[option]))),
+        );
+        state.value = value.state;
+        const key = `${pointer}#simValue`;
+        const errorId = this.#id();
+        const control = value.state === 'value' && this.#scalar(key, value.value, field.type, t, true, this.#pending.get(key));
+        if (control) control.setAttribute('aria-describedby', errorId);
+        return h(
+          'div',
+          { class: 'sample-field', role: 'group', 'aria-label': label(id), 'data-pointer': pointer },
+          h('span', { class: 'output-label' }, label(id)),
+          state,
+          control && h('label', {}, t('Value'), control),
+          h('span', { class: 'local-error', id: errorId, role: 'alert', 'data-slot': 'error' }, this.#pending.get(key)?.message ?? ''),
+        );
+      });
+      return h(
+        'section',
+        { part: 'simulator', 'aria-label': t('Simulator'), 'data-pointer': 'simulator' },
+        h('h3', {}, t('Simulator')),
+        h('p', { class: 'empty' }, t('Try the definition with a sample input. The sample and its trace stay on this screen.')),
+        h('fieldset', { part: 'sample', 'data-pointer': 'sample' }, h('legend', {}, t('Sample input')), fieldsView.length > 0 ? h('div', { class: 'sample-fields', 'data-slot': 'fields' }, ...fieldsView) : h('p', { class: 'empty' }, t('The input schema has no fields.'))),
+        result ? this.#result(draft, result, t, label) : h('div', { part: 'result', role: 'region', 'aria-label': t('Result'), 'aria-live': 'polite', 'data-slot': 'result' }, h('p', { class: 'notice' }, t('Fix the issues in the definition to try it.'))),
+        this.#savedTests(draft, t, editable, result !== undefined),
+      );
+    }
+
+    #result(draft: Draft, result: SimulationResult, t: Translate, label: (id: string) => string): HTMLElement {
+      const rows = (draft.document as Record<string, unknown>)['rows'];
+      const rowName = (id: string) => {
+        const index = Array.isArray(rows) ? rows.findIndex((row) => (row as Record<string, unknown>)?.['id'] === id) : -1;
+        return index < 0 ? id : `${t('Row {n}', { n: index + 1 })} (${id})`;
+      };
+      const parts: Array<Node | false> = [h('p', { class: 'result-status', 'data-status': result.status }, t(RESULT_LABELS[result.status]))];
+      if (result.status === 'matched' && 'hit' in result) {
+        parts.push(h('p', { class: 'hit' }, `${t('Hit')}: ${result.hit.kind === 'row' ? rowName(result.hit.id) : t('Default output')}`));
+      }
+      if (result.status === 'matched' && result.output !== undefined) parts.push(h('div', { class: 'result-output' }, h('span', { class: 'output-label' }, t('Output')), h('pre', { part: 'source' }, source(result.output))));
+      if (result.status === 'invalid') {
+        parts.push(
+          h('ul', { part: 'issues' }, ...result.issues.map((issue) => h('li', { part: 'issue', 'data-reason': issue.reason }, issue.field !== undefined ? `${label(issue.field)}: ${resultIssueMessage(issue, t)}` : resultIssueMessage(issue, t)))),
+        );
+      }
+      const entry = (item: TraceEntry) => {
+        const what = item.op === 'all' || item.op === 'any' ? t(GROUP_LABELS[item.op]) : `${item.field === undefined ? '' : label(item.field)} ${t(OPERATOR_LABELS[item.op] ?? item.op)}`;
+        const read = 'value' in item ? ` (${t('read {value}', { value: item.value === null ? 'null' : JSON.stringify(item.value) })}${item.truncated ? '…' : ''})` : '';
+        return h('li', { 'data-outcome': item.result, 'data-path': item.path, style: `--depth:${traceDepth(item.path)}` }, h('span', { class: 'outcome' }, t(OUTCOME_LABELS[item.result])), ` ${what}${read}`);
+      };
+      const trace = result.trace;
+      if (trace && 'rows' in trace) {
+        parts.push(
+          h('h4', {}, t('Trace')),
+          h('ol', { class: 'trace' }, ...trace.rows.map((row) => h('li', { 'data-outcome': row.result }, h('span', { class: 'outcome' }, t(OUTCOME_LABELS[row.result])), ` ${rowName(row.row)}`, row.conditions.length > 0 && h('ol', {}, ...row.conditions.map(entry))))),
+        );
+      } else if (trace && trace.conditions.length > 0) {
+        parts.push(h('h4', {}, t('Trace')), h('ol', { class: 'trace' }, ...trace.conditions.map(entry)));
+      }
+      return h('div', { part: 'result', role: 'region', 'aria-label': t('Result'), 'aria-live': 'polite', 'data-slot': 'result' }, ...parts);
+    }
+
+    #savedTests(draft: Draft, t: Translate, editable: boolean, valid: boolean): HTMLElement {
+      const tests = this.#tests;
+      const cases = canAddCase(tests) && tests !== undefined ? ((tests as Record<string, unknown>)['cases'] as unknown[]) : [];
+      const report = this.#report;
+      const results = new Map(report?.ok ? report.report.cases.map((item) => [item.case, item]) : []);
+      const fields = fieldsOf(draft.document);
+      const list = cases.map((test, index) => {
+        const item = (typeof test === 'object' && test !== null ? test : {}) as Record<string, unknown>;
+        const id = typeof item['id'] === 'string' ? item['id'] : '';
+        const title = typeof item['title'] === 'string' && item['title'] !== '' ? item['title'] : id;
+        const expected = (item['expect'] as Record<string, unknown> | undefined)?.['status'];
+        const outcome = results.get(id);
+        return h(
+          'li',
+          { 'data-case': id, 'data-passed': outcome ? String(outcome.passed) : undefined },
+          h('span', { class: 'case-title' }, title),
+          typeof expected === 'string' && h('span', { class: 'case-expect' }, `${t('Expects')}: ${t(RESULT_LABELS[expected as SimulationResult['status']] ?? expected)}`),
+          outcome && h('span', { class: 'case-outcome' }, outcome.passed ? t('Passed') : `${t('Failed')}: ${outcome.mismatches.map((mismatch) => t(MISMATCH_LABELS[mismatch])).join(', ')}`),
+          this.#button(t, 'Use input', `tests/${index}#useInput`, { disabled: sampleFromInput(fields, item['input']) === undefined, name: t('Use the input of {name}', { name: title }) }),
+        );
+      });
+      const failure = report && !report.ok ? report.issues : undefined;
+      const summary = report?.ok ? h('p', { class: 'tests-summary', 'data-passed': String(report.report.passed) }, report.report.passed ? t('All saved tests passed.') : t('{n} of {total} saved tests failed.', { n: report.report.cases.filter((item) => !item.passed).length, total: report.report.cases.length })) : false;
+      const title = h('input', { part: 'control', type: 'text', 'data-focus': 'caseTitle' });
+      return h(
+        'section',
+        { part: 'tests', 'aria-label': t('Saved tests'), 'data-pointer': 'tests' },
+        h('h4', {}, t('Saved tests')),
+        tests === undefined ? h('p', { class: 'empty' }, t('No saved tests yet.')) : !canAddCase(tests) && h('p', { class: 'notice' }, t('The saved tests cannot be read here.')),
+        list.length > 0 && h('ol', { class: 'cases', 'data-slot': 'cases' }, ...list),
+        summary,
+        failure && h('ul', { part: 'issues', 'data-slot': 'issues' }, ...failure.map((issue) => h('li', { part: 'issue', 'data-reason': issue.reason, 'data-path': issue.path }, issueMessage(issue.reason, t)))),
+        h(
+          'div',
+          { class: 'actions', 'data-slot': 'actions' },
+          this.#button(t, 'Run saved tests', 'tests#runTests', { disabled: tests === undefined || !valid }),
+          editable && h('label', { class: 'case-title-field' }, t('Name of the case'), title),
+          editable && this.#button(t, 'Save the sample as a test case', 'tests#saveCase', { add: true, disabled: !canAddCase(tests) || !valid }),
+        ),
+      );
     }
 
     /**

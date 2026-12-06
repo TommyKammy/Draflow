@@ -85,4 +85,31 @@ export const styles = `
   .output-label { font-size:12px; color:var(--muted); flex-basis:100% }
   label.null { display:flex; flex-direction:row; align-items:center; gap:4px; min-height:32px }
   label.null > input { min-height:auto }
+  [part~=row][data-hit] { border-color:var(--accent); box-shadow:inset 3px 0 0 var(--accent) }
+  .hit-badge { font-size:12px; color:var(--accent) }
+  [part~=simulator] { margin-top:16px; padding-top:4px; border-top:1px solid var(--line) }
+  [part~=simulator] h4 { margin:12px 0 6px; font-size:13px; font-weight:600 }
+  [part~=sample] { margin:8px 0 0; padding:6px 10px 10px; border:1px solid var(--line); border-radius:8px }
+  [part~=sample] > legend { font-size:12px; color:var(--muted); padding:0 4px }
+  .sample-fields { display:grid; gap:8px }
+  .sample-field { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px }
+  .sample-field > label { flex:1 1 12rem }
+  [part~=result] { margin-top:12px; padding:10px 12px; border-radius:8px; background:color-mix(in srgb, var(--text) 3%, var(--surface)) }
+  .result-status { font-weight:600 }
+  .result-status[data-status=matched] { color:var(--ok) }
+  .result-status[data-status=invalid] { color:var(--error) }
+  .result-output { display:grid; gap:2px; margin-top:6px }
+  .trace, .trace ol { list-style:none; margin:0; padding:0; display:grid; gap:2px; font-size:13px }
+  .trace ol { margin-top:2px }
+  .trace li[style] { padding-inline-start:calc(var(--depth) * 16px) }
+  .outcome { display:inline-block; min-width:6.5em; font-size:12px; color:var(--muted) }
+  [data-outcome=true] > .outcome { color:var(--ok) }
+  [data-outcome=invalid] > .outcome { color:var(--error) }
+  .cases { gap:6px }
+  .cases > li { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px }
+  .case-title { font-weight:500 }
+  .case-expect, .case-outcome { font-size:12px; color:var(--muted) }
+  [data-passed=false] > .case-outcome, .tests-summary[data-passed=false] { color:var(--error) }
+  [data-passed=true] > .case-outcome, .tests-summary[data-passed=true] { color:var(--ok) }
+  .case-title-field { flex:1 1 12rem }
 `;
