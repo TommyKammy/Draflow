@@ -153,6 +153,9 @@ describe('opening a draft', () => {
     ['a missing input schema', (({ inputSchema: _schema, ...rest }) => rest)(rule())],
     ['an unknown hit policy', { ...table, hitPolicy: 'collect' }],
     ['a row that is not an object', { ...table, rows: [table.rows[0], 'second'] }],
+    ['a table without rows, which no row edit can reach', (({ rows: _rows, ...rest }) => rest)(table)],
+    ['rows that are null', { ...table, rows: null }],
+    ['rows that are an object', { ...table, rows: { 0: table.rows[0] } }],
     ['a state machine', { schema: 'draflow.state', schemaVersion: 1 }],
     ['something else', 'not a definition'],
     ['data that is not plain', { ...rule(), metadata: { at: new Date(0) } }],
@@ -430,6 +433,9 @@ describe('editing a decision table', () => {
     expect(draft.status).toBe('invalid');
     expect(reasons(draft)).toEqual(['no_rows /rows']);
     expect(applyEdit(draft, { type: 'moveRow', from: 0, to: 0 })).toEqual({ ok: false, reason: 'invalid_index' });
+    // An empty table is fixed by inserting a row.
+    draft = edit(draft, { type: 'insertRow', index: 0, when: leaf('delayDays', 'gte', 30), then: { approvalRoute: 'director' } });
+    expect(draft.status).toBe('valid');
   });
 
   it("edits a row's condition and output, the default and the hit policy", () => {

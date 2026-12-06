@@ -69,7 +69,6 @@ const UNREADABLE = new Set<string>([
 const EDITABLE: Record<Exclude<DraftKind, 'unknown'>, RegExp[]> = {
   rule: [/^\/when(?:\/|$)/, /^\/then(?:\/|$)/, /^\/(?:title|description)$/],
   decisionTable: [
-    /^\/rows$/,
     /^\/rows\/(?:0|[1-9][0-9]*)\/(?:when|then)(?:\/|$)/,
     /^\/rows\/(?:0|[1-9][0-9]*)\/id$/,
     /^\/default\/then(?:\/|$)/,
@@ -79,6 +78,12 @@ const EDITABLE: Record<Exclude<DraftKind, 'unknown'>, RegExp[]> = {
 
 /** Reasons the designer fixes by adding or removing a rule's output, though they point at the schema. */
 const OUTPUT_PRESENCE = new Set<string>(['output_schema_without_then', 'then_without_output_schema']);
+
+/**
+ * The one issue on a table's `rows` itself that an edit fixes: an empty array, by inserting
+ * a row. Missing or non-array rows cannot be reached by the row edits, so they are read-only.
+ */
+const ROWS_FIXABLE = 'no_rows';
 
 /**
  * Condition depth up to which a document can be read: 16 times the default limit. Deeper
@@ -140,6 +145,7 @@ export function check(kind: DraftKind, document: unknown, options: DraftOptions)
 function unreadable(kind: DraftKind, issue: DecisionIssue): boolean {
   if (kind === 'unknown' || issue.code === 'unsupported_version' || issue.code === 'limit_exceeded' || UNREADABLE.has(issue.reason)) return true;
   if (kind === 'rule' && OUTPUT_PRESENCE.has(issue.reason)) return false;
+  if (kind === 'decisionTable' && issue.path === '/rows') return issue.reason !== ROWS_FIXABLE;
   return issue.path === undefined || !EDITABLE[kind].some((pattern) => pattern.test(issue.path!));
 }
 

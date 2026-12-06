@@ -181,7 +181,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 種類は `schema` で決める（`rule`・`decisionTable`・`unknown`）。`schema` は自身のデータ項目として読み、getter は実行しない（getter の文書は plain data でないので読取専用）。
   - 状態は `valid`・`invalid`・`readOnly`（D-R1c-4）。
     - 読めるかどうかは、上限を外した検査で文書の形だけを見て決める。ホストの上限を超えた定義は `invalid` で、読取専用にはしない。
-    - 読取専用になるのは、`unsupported_version`、未知の演算子・項目・ヒットポリシー・field の型、条件として読めない値、plain data でない値、検査の件数の上限（100件）を超えたとき、または Designer が編集しない部分（schema、`id`、`revision` など）の誤りである。
+    - 読取専用になるのは、`unsupported_version`、未知の演算子・項目・ヒットポリシー・field の型、条件として読めない値、plain data でない値、検査の件数の上限（100件）を超えたとき、または Designer が編集しない部分（schema、`id`、`revision` など）の誤りである。決定表の `rows` がない、または配列でないときも、行の操作が届かないので読取専用にする（空の配列は行を足して直せるので、編集できる誤り）。
     - 規則の `then` と `outputSchema` の片方だけがあるときは、`then` を足すか消して直せるので、編集できる誤りとして扱う。規則や行に `when` がないときも、条件を置けば直せるので編集できる誤りとする。
     - 入れ子は条件の深さ 256（既定の上限の16倍、JSON の入れ子で 520）までを読む。それより深い文書は、条件でも `metadata` でも読取専用にする。検査と写しの手間が有限になり、深い文書でスタックやメモリーが尽きない（深さ 50,000 の `metadata` でも開ける）。
   - 読める定義は写して持つ（キーの順序と `-0` を保つ）。読取専用の定義は、渡された値をそのまま持ち、写さない。
@@ -196,9 +196,9 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
     - plain data でない値（`Date`、関数、`NaN`、自分を含む値、同じオブジェクトを2回以上含む値（共有された参照は写すたびに増え、小さな値でも指数的に大きくなる。headless の検査も拒否する）、穴のある配列、getter、列挙できない項目、symbol のキー、プロトタイプに届くキー（`__proto__`・`constructor`・`prototype`。代入するとキーが消えて検査を通ってしまう）、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
   - `replaceCondition` は、ない `when`（規則の根、行の根）にも条件を置ける。ほかの操作は、ある条件だけを指す。
 - **補助：** `operatorsFor(field)` は、field に使える演算子を返す。検査が受け付ける組み合わせと一致することを、すべての field と演算子で確かめた。
-- **試験：** `packages/rule-designer/test/model.test.ts`（43件）と `boundary.test.ts`（4件）。
+- **試験：** `packages/rule-designer/test/model.test.ts`（46件）と `boundary.test.ts`（4件）。
   - 編集せずに開いた文書は、`canonicalJson` が同じで、`diffDefinitions` の変更がない。1か所の編集では、`diffDefinitions` にその変更だけが出る。
   - JSON で保存して開き直しても、同じ文書になる（R-09）。開いた値は凍結しても書き換えられない。
-  - 読取専用になる14の場合と、循環する値、読める深さを超える文書（深さ 50,000 まで）。
+  - 読取専用になる17の場合と、循環する値、読める深さを超える文書（深さ 50,000 まで）。
 - **配布物：** `package:check` に足した。tarball から入れた `@draflow/rule-designer` が決定表を開き、行を足す。
 - **確かめたこと：** `pnpm typecheck`、vitest 761件、`pnpm size`、`pnpm package:check`。
