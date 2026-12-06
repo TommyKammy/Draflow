@@ -70,4 +70,19 @@ export const styles = `
   [part~=source] { margin:0; padding:12px; overflow:auto; max-height:24rem; font:12px/1.5 var(--mono); white-space:pre-wrap;
     overflow-wrap:anywhere; background:color-mix(in srgb, var(--text) 5%, var(--surface)); border-radius:6px }
   .empty { color:var(--muted); font-size:13px }
+  .rows { gap:12px }
+  [part~=row] { padding:12px; border:1px solid var(--line); border-radius:8px }
+  [part~=row] h4 { margin:0; font-size:14px; font-weight:600 }
+  [part~=row] h5 { margin:12px 0 6px; font-size:12px; font-weight:600; color:var(--muted) }
+  .row-header { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px }
+  .row-header > .actions { margin:0 0 0 auto }
+  .row-id { font:12px/1.5 var(--mono); color:var(--muted); overflow-wrap:anywhere }
+  [part~=output-object], [part~=output-list] { margin:0; padding:6px 10px 10px; border:1px solid var(--line); border-radius:8px }
+  :is([part~=output-object], [part~=output-list]) > legend { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); padding:0 4px }
+  [part~=output-value] { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px }
+  [part~=output-value] > label { flex:1 1 12rem }
+  [part~=output-value] > .actions { margin-top:0 }
+  .output-label { font-size:12px; color:var(--muted); flex-basis:100% }
+  label.null { display:flex; flex-direction:row; align-items:center; gap:4px; min-height:32px }
+  label.null > input { min-height:auto }
 `;
