@@ -87,7 +87,7 @@ function fits(field: ParamSchema | undefined, value: unknown): boolean {
     case 'boolean':
       return typeof value === 'boolean';
     case 'select':
-      return typeof value === 'string' && (value !== '' || !field.required) &&
+      return typeof value === 'string' && (value !== '' || !field.required) && !value.startsWith('=') &&
         (!Array.isArray(field.options) || field.options.some(option => option.value === value));
     case 'string': case 'text': case 'code':
       return typeof value === 'string' && (value !== '' || !field.required) && !value.startsWith('=');

@@ -10,7 +10,7 @@ const type: NodeType = {
   parameters: [
     { name: 'id', label: 'ID', type: 'string', noExpression: true, required: true },
     { name: 'revision', label: 'Revision', type: 'number', min: 1, precision: 0 },
-    { name: 'kind', label: 'Kind', type: 'select', options: [{ label: 'Rule', value: 'rule' }] },
+    { name: 'kind', label: 'Kind', type: 'select', options: [{ label: 'Rule', value: 'rule' }, { label: 'Odd', value: '=rule' }] },
     { name: 'extra', label: 'Extra', type: 'json' },
     { name: 'rate', label: 'Rate', type: 'number', min: 0.5, precision: 2 },
     { name: 'config', label: 'Config', type: 'json' },
@@ -33,10 +33,12 @@ it('keeps the entries that give every parameter of the set a value its field tak
     entry({ id: 'routing', revision: 2, kind: 'rule', extra: {} }),
     entry({ id: 'routing', revision: 2, kind: 'rule' }, ''),
     entry({ id: '', revision: 2, kind: 'rule' }),
+    // Even an option's own value is refused when it would be read as an expression.
+    entry({ id: 'routing', revision: 2, kind: '=rule' }),
     { label: 'No values' },
     null,
   ], type, set);
-  expect(list).toEqual({ state: 'done', entries: [{ label: 'Routing r2', description: 'Published by kim', values: good.values }], ignored: 11 });
+  expect(list).toEqual({ state: 'done', entries: [{ label: 'Routing r2', description: 'Published by kim', values: good.values }], ignored: 12 });
   // The entry is a copy: the host changing its list later changes nothing chosen from it.
   expect(list.state === 'done' && list.entries[0]!.values).not.toBe(good.values);
   expect(readEntries({ length: 0 }, type, set)).toEqual({ state: 'failed' });

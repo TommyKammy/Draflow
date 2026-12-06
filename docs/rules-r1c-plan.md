@@ -325,6 +325,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - JSON などの構造のある値の中に `=` で始まる文字列があると、その項目を受け付け、実行時に式として評価されていた。入れ子の文字列も確かめる。
   - 数値の `precision` が 0 以外のとき、欄の刻み（`min` から 10^-precision）に乗らない値を受け付け、選んでも保存されなかった。すべての `precision` で刻みを確かめる。
   - 必須の文字列の欄に空の値を入れる項目を受け付け、選んでも保存されなかった。この項目は並べない。
+  - select の欄では `=` で始まる値を受け付け、式として評価されていた（選択肢が動的なとき、または選択肢にその値があるとき）。文字列の欄と同じく拒否する。
   - collection の項目は JSON であることしか確かめず、中の欄の制約（数値の `min` など）に合わない値を受け付けていた。組に入れられる欄を値が1つのもの（string・text・code・number・boolean・select・json・hidden）に限り、core の登録の時点で拒否する。中の欄ごとの検査を element に持たないためである。
 - **境界：** element は `@draflow/rules`・`@draflow/rule-node`・`@draflow/rule-designer` に依存しない（`packages/rule-node/test/boundary.test.ts` に試験を足した）。core に足したのは宣言の型と登録時の検査だけで、engine の動作は変わらない。
 - **文書：** [embedding.md](embedding.md#rule-evaluate-ノードをつなぐ) に「Rule Evaluate ノードをつなぐ」を足した。例は `pnpm package:check` で、インストールした packages に対して型検査する。ADR 0002 の「エディターは未対応」に、R1c-06 で加えたことを追記した。
