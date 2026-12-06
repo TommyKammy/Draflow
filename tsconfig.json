@@ -8,6 +8,7 @@
     { "path": "packages/storage" },
     { "path": "packages/rules" },
     { "path": "packages/rule-node" },
+    { "path": "packages/rule-designer" },
     { "path": "packages/human-task" },
     { "path": "packages/host-command" },
     { "path": "packages/host-conformance" },
