@@ -299,6 +299,8 @@ export function defineRuleDesigner(): void {
     #checking: Draft | undefined;
     /** Counts the host's assignments that make revisions read before them stale. */
     #generation = 0;
+    /** Counts assignments of `tests`: the same document assigned again may have been changed in place. */
+    #testsGeneration = 0;
 
     get definition(): unknown {
       const draft = this.#draft;
@@ -338,7 +340,10 @@ export function defineRuleDesigner(): void {
       this.#tests = value;
       this.#report = undefined;
       this.#saveIssues = undefined;
-      // A check in progress ran with the old tests: its result is dropped, and a new one can start.
+      // A check made, or in progress, with the tests as they were is dropped, even when the same
+      // document is assigned again (it may have been changed in place); a new one can start.
+      this.#testsGeneration++;
+      this.#check = undefined;
       this.#checking = undefined;
       this.#render();
     }
@@ -730,13 +735,14 @@ export function defineRuleDesigner(): void {
       if (draft.status !== 'valid' || this.#checking === draft) return;
       const tests = this.#tests;
       const generation = this.#generation;
+      const testsGeneration = this.#testsGeneration;
       this.#checking = draft;
       this.#render();
       const latest = entries.at(-1)?.revision;
       const previous = latest === undefined ? undefined : await this.#load(latest);
       const failed = latest !== undefined && previous === undefined;
       const result = failed ? undefined : await checkDraft(draft, previous, tests);
-      if (generation !== this.#generation || this.#draft !== draft || this.#tests !== tests) {
+      if (generation !== this.#generation || testsGeneration !== this.#testsGeneration || this.#draft !== draft || this.#tests !== tests) {
         // Stale: dropped. A check of the same draft that is still marked as running is ended.
         if (this.#checking === draft) {
           this.#checking = undefined;

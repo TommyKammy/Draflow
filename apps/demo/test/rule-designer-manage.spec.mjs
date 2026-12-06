@@ -210,6 +210,18 @@ test('checks the draft before publishing, fixes its revision and sends the publi
   await page.keyboard.press('Enter');
   await expect(publication.locator('.publication-status')).toHaveText('Ready to publish.');
 
+  // The host changes its tests in place and assigns them again: the check is dropped.
+  await designer.evaluate((element) => {
+    const saved = element.tests;
+    saved.cases[0].expect.output.level = 9;
+    element.tests = saved;
+  });
+  await expect(control(designer, 'manage#publish')).toHaveCount(0);
+  await expect(publication).toContainText('Check the draft before publishing it.');
+  await designer.evaluate((element, saved) => (element.tests = saved), tests(1));
+  await control(designer, 'manage#check').click();
+  await expect(publication.locator('.publication-status')).toHaveText('Ready to publish.');
+
   await control(designer, 'manage#publish').click();
   const [request] = await page.evaluate(() => globalThis.published);
   expect(request.definition).toEqual(table(3, 1));
