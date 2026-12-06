@@ -6,7 +6,8 @@ import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLe
 import { defaultOutput, outputPlace, outputPlaces, partAt, schemaAt, withItemMoved, withPart } from '../output.js';
 import { arrayIndex, clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
 import { canAddCase, inputOf, itemsOf, runTests, sampleFor, sampleFromInput, simulate, startValue, traceDepth, withCase, type SampleValue, type SimulationResult } from '../simulate.js';
-import type { SavedTestResult, SavedTests } from '@draflow/rules/manage';
+import type { DefinitionChange, PublicationCheck, PublicationReason, SavedTestResult, SavedTests } from '@draflow/rules/manage';
+import { changesBetween, checkDraft, loadedRevision, nextRevision, revisionFixes, revisionList, type LoadedRevision, type RevisionEntry } from '../manage.js';
 import type { TraceEntry } from '@draflow/rules';
 import { h, morph } from './dom.js';
 import { GROUP_LABELS, OPERATOR_LABELS, issueMessage, resultIssueMessage, translator, type Translate } from './locale.js';
@@ -35,6 +36,20 @@ export interface RuleTestsChangeDetail {
   tests: SavedTests;
 }
 
+/**
+ * `draflow-rule-publish`: sent when the user asks to publish the draft, after the checks a
+ * host runs before publishing passed here. The host publishes, and checks again (D-R1c-5).
+ */
+export interface RulePublishDetail {
+  definition: unknown;
+  /** The saved tests the check ran, as the host passed them; `undefined` when there are none. */
+  tests: unknown;
+  check: PublicationCheck;
+}
+
+/** Reads one published revision for the management views: `{ definition, contentDigest }`. */
+export type RevisionLoader = (revision: number) => unknown;
+
 export interface RuleDesignerElement extends HTMLElement {
   /** The definition shown. Reading returns a copy of the edited document. */
   definition: unknown;
@@ -43,6 +58,10 @@ export interface RuleDesignerElement extends HTMLElement {
   fieldLabels: FieldLabels;
   /** The definition's saved tests (`draflow.ruleTests`), from the host. */
   tests: unknown;
+  /** The definition's published revisions: `{ revision, contentDigest, publishedBy?, publishedAt? }[]`. */
+  revisions: unknown;
+  /** Reads a published revision; may return a promise. */
+  loadRevision: RevisionLoader | undefined;
   readonly status: DraftStatus | undefined;
   readonly issues: readonly DecisionIssue[];
 }
@@ -51,6 +70,7 @@ declare global {
   interface HTMLElementEventMap {
     'draflow-rule-change': CustomEvent<RuleChangeDetail>;
     'draflow-rule-tests-change': CustomEvent<RuleTestsChangeDetail>;
+    'draflow-rule-publish': CustomEvent<RulePublishDetail>;
   }
   interface HTMLElementTagNameMap {
     'draflow-rule-designer': RuleDesignerElement;
@@ -165,6 +185,39 @@ const SAMPLE_STATES = { value: 'A value', null: 'null', missing: 'Not given' } a
 const RESULT_LABELS: Record<SimulationResult['status'], string> = { matched: 'Matched', notMatched: 'Not matched', invalid: 'Invalid' };
 const OUTCOME_LABELS = { true: 'True', false: 'False', skipped: 'Not evaluated', invalid: 'Invalid' } as const;
 const MISMATCH_LABELS = { status: 'status', output: 'output', hit: 'hit', issueCode: 'issue code' } as const;
+const PART_LABELS = {
+  document: 'Document kind',
+  header: 'Header',
+  semantics: 'Semantics',
+  hitPolicy: 'Hit policy',
+  default: 'Default output',
+  inputSchema: 'Input schema',
+  inputField: 'Input field',
+  outputSchema: 'Output schema',
+  outputField: 'Output property',
+  when: 'Conditions',
+  then: 'Output',
+  row: 'Row',
+  rowCondition: 'Row condition',
+  rowOutput: 'Row output',
+  other: 'Other',
+} as const satisfies Record<DefinitionChange['part'], string>;
+const CHANGE_LABELS = { added: 'Added', removed: 'Removed', changed: 'Changed', moved: 'Moved' } as const satisfies Record<DefinitionChange['change'], string>;
+const REASON_LABELS = {
+  invalid_definition: 'The definition has issues.',
+  id_mismatch: 'Its ID is not the ID of the published revisions.',
+  already_published: 'It is the latest published revision, unchanged: there is nothing to publish.',
+  revision_conflict: 'Its revision is already published with other content.',
+  revision_not_newer: 'Its revision is below the latest published revision.',
+  invalid_tests: 'The saved tests cannot be read.',
+  tests_failed: 'A saved test failed.',
+} as const satisfies Record<PublicationReason, string>;
+
+/** A digest as a list shows it: the algorithm and the first 12 characters; the whole digest is its title. */
+function shortDigest(digest: string): string {
+  const [algorithm, value] = digest.includes(':') ? [digest.slice(0, digest.indexOf(':') + 1), digest.slice(digest.indexOf(':') + 1)] : ['', digest];
+  return value.length > 12 ? `${algorithm}${value.slice(0, 12)}…` : digest;
+}
 
 const HIT_POLICY_LABELS: Record<HitPolicy, string> = { first: 'The first matching row', unique: 'Only one row may match' };
 
@@ -235,6 +288,17 @@ export function defineRuleDesigner(): void {
     #report: SavedTestResult | undefined;
     /** Why the last case could not be saved: the issues of the test document it would make. */
     #saveIssues: readonly DecisionIssue[] | undefined;
+    #revisions: unknown;
+    #loader: RevisionLoader | undefined;
+    /** Published revisions read from the host, by revision: a promise of the revision, or `undefined` when it could not be read. */
+    #loaded = new Map<number, { done: boolean; revision: LoadedRevision | undefined; promise: Promise<LoadedRevision | undefined> }>();
+    /** What the diff compares: a revision number or `draft`, chosen by the user. */
+    #compare: { from?: string; to?: string } = {};
+    /** The last check before publishing, with the draft and tests it checked; shown only while they are current. */
+    #check: { draft: Draft; tests: unknown; result: PublicationCheck | undefined; previous: number | undefined } | undefined;
+    #checking: Draft | undefined;
+    /** Counts the host's assignments that make revisions read before them stale. */
+    #generation = 0;
 
     get definition(): unknown {
       const draft = this.#draft;
@@ -276,6 +340,28 @@ export function defineRuleDesigner(): void {
       this.#saveIssues = undefined;
       this.#render();
     }
+    get revisions(): unknown {
+      return this.#revisions;
+    }
+    set revisions(value: unknown) {
+      this.#revisions = value;
+      this.#forgetRevisions();
+    }
+    get loadRevision(): RevisionLoader | undefined {
+      return this.#loader;
+    }
+    set loadRevision(value: RevisionLoader | undefined) {
+      this.#loader = typeof value === 'function' ? value : undefined;
+      this.#forgetRevisions();
+    }
+    /** Revisions read, and checks made, against what the host gave before are dropped. */
+    #forgetRevisions() {
+      this.#generation++;
+      this.#loaded.clear();
+      this.#check = undefined;
+      this.#checking = undefined;
+      this.#render();
+    }
     get status() {
       return this.#draft?.status;
     }
@@ -286,7 +372,7 @@ export function defineRuleDesigner(): void {
     connectedCallback() {
       // Replay properties assigned before the element was registered; options first, so the
       // definition opens under them.
-      for (const key of ['options', 'fieldLabels', 'tests', 'definition'] as const) {
+      for (const key of ['options', 'fieldLabels', 'tests', 'revisions', 'loadRevision', 'definition'] as const) {
         if (Object.hasOwn(this, key)) {
           const value: unknown = Reflect.get(this, key);
           Reflect.deleteProperty(this, key);
@@ -358,6 +444,10 @@ export function defineRuleDesigner(): void {
     #changed(key: string, control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
       const document_ = this.#draft?.document as Record<string, unknown> | undefined;
       if (!document_ || key === 'caseTitle') return;
+      if (key === 'manage#from' || key === 'manage#to') {
+        this.#compare = { ...this.#compare, [key === 'manage#from' ? 'from' : 'to']: control.value };
+        return this.#render();
+      }
       if (key.endsWith('#simState') || key.endsWith('#simValue')) return this.#changedSample(key, control);
       if (key === 'title' || key === 'description') {
         const current = typeof document_[key] === 'string' ? document_[key] : '';
@@ -420,6 +510,7 @@ export function defineRuleDesigner(): void {
       if (role.startsWith('out') || role === 'removeOutput') return this.#clickedOutput(pointer, role);
       if (TABLE_ROLES.has(role)) return this.#clickedTable(pointer, role);
       if (role === 'runTests' || role === 'saveCase' || role === 'useInput') return this.#clickedTests(pointer, role);
+      if (pointer === 'manage') return this.#clickedManage(role);
       const value = this.#at(pointer);
       const leaf = newLeaf(fieldsOf(this.#draft?.document));
       const group = groupOf(value);
@@ -576,6 +667,68 @@ export function defineRuleDesigner(): void {
         this.#render();
         this.dispatchEvent(new CustomEvent('draflow-rule-tests-change', { bubbles: true, composed: true, detail: { tests } }));
       }
+    }
+
+    // Revisions and publication ------------------------------------------------------
+
+    /** A published revision from the host, read once per revision until the host gives new revisions. */
+    #load(revision: number): Promise<LoadedRevision | undefined> {
+      const known = this.#loaded.get(revision);
+      if (known) return known.promise;
+      const loader = this.#loader;
+      const generation = this.#generation;
+      const entry = { done: false, revision: undefined as LoadedRevision | undefined, promise: Promise.resolve<LoadedRevision | undefined>(undefined) };
+      // The host is called after this render, never inside it.
+      entry.promise = Promise.resolve()
+        .then(() => (loader ? loader(revision) : undefined))
+        .then(loadedRevision, () => undefined)
+        .then((loaded) => {
+          if (generation !== this.#generation) return undefined;
+          entry.done = true;
+          entry.revision = loaded;
+          this.#render();
+          return loaded;
+        });
+      this.#loaded.set(revision, entry);
+      return entry.promise;
+    }
+
+    #clickedManage(role: string) {
+      const draft = this.#draft;
+      if (!draft || draft.status === 'readOnly') return;
+      const { entries } = revisionList(this.#revisions);
+      if (role === 'check') return void this.#runCheck(draft, entries);
+      const check = this.#currentCheck();
+      if (this.hasAttribute('readonly') || !check?.result) return;
+      if (role === 'useRevision' && revisionFixes(check.result)) {
+        return this.#edit([{ type: 'setRevision', value: nextRevision(entries, draft) }], 'manage#check');
+      }
+      if (role === 'publish' && check.result.publishable && draft.status === 'valid') {
+        const detail: RulePublishDetail = { definition: clonePlain(draft.document), tests: check.tests, check: check.result };
+        this.dispatchEvent(new CustomEvent('draflow-rule-publish', { bubbles: true, composed: true, detail }));
+      }
+    }
+
+    /** The last check, while the draft and the tests are the ones it checked. */
+    #currentCheck() {
+      const check = this.#check;
+      return check && check.draft === this.#draft && check.tests === this.#tests ? check : undefined;
+    }
+
+    async #runCheck(draft: Draft, entries: RevisionEntry[]) {
+      if (draft.status !== 'valid' || this.#checking === draft) return;
+      const tests = this.#tests;
+      const generation = this.#generation;
+      this.#checking = draft;
+      this.#render();
+      const latest = entries.at(-1)?.revision;
+      const previous = latest === undefined ? undefined : await this.#load(latest);
+      const failed = latest !== undefined && previous === undefined;
+      const result = failed ? undefined : await checkDraft(draft, previous, tests);
+      if (generation !== this.#generation || this.#draft !== draft || this.#tests !== tests) return;
+      this.#checking = undefined;
+      this.#check = { draft, tests, result, previous: latest };
+      this.#render();
     }
 
     // Outputs and tables ---------------------------------------------------------------
@@ -801,6 +954,7 @@ export function defineRuleDesigner(): void {
           h('section', { part: 'conditions', 'aria-label': t('Conditions'), 'data-pointer': '/when' }, h('h3', {}, t('When')), this.#condition('/when', when, context, undefined, '')),
           h('section', { part: 'output', 'aria-label': t('Then'), 'data-slot': 'then' }, h('h3', {}, t('Then')), ...this.#outputRoot('/then', document_['then'], context, t('Output'))),
           this.#simulator(draft, simulation, context),
+          this.#manage(draft, context),
         ];
       }
       const rows = Array.isArray(document_['rows']) ? (document_['rows'] as Record<string, unknown>[]) : [];
@@ -817,6 +971,7 @@ export function defineRuleDesigner(): void {
         this.#rows(rows, context),
         this.#default(fallback, context),
         this.#simulator(draft, simulation, context),
+        this.#manage(draft, context),
       ];
     }
 
@@ -934,6 +1089,144 @@ export function defineRuleDesigner(): void {
         result ? this.#result(draft, result, t, label) : h('div', { part: 'result', role: 'region', 'aria-label': t('Result'), 'aria-live': 'polite', 'data-slot': 'result' }, h('p', { class: 'notice' }, t('Fix the issues in the definition to try it.'))),
         this.#savedTests(draft, t, editable, result !== undefined),
       );
+    }
+
+    /**
+     * The management views: the published revisions, the changes between two of them or one
+     * and the draft, and the checks before publishing. Publishing is the host's: the designer
+     * sends `draflow-rule-publish` once the checks pass.
+     */
+    #manage(draft: Draft, context: Context): HTMLElement {
+      const { t, editable } = context;
+      const { entries, ignored } = revisionList(this.#revisions);
+      const locale = this.#locale();
+      const time = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+      const latest = entries.at(-1)?.revision;
+      const list =
+        entries.length === 0
+          ? h('p', { class: 'empty' }, t('No published revisions yet.'))
+          : h(
+              'table',
+              { part: 'revisions' },
+              h('thead', {}, h('tr', {}, ...['Revision', 'Digest', 'Published by', 'Published at'].map((name) => h('th', { scope: 'col' }, t(name))))),
+              h(
+                'tbody',
+                {},
+                ...[...entries].reverse().map((entry) =>
+                  h(
+                    'tr',
+                    { 'data-revision': String(entry.revision) },
+                    h('th', { scope: 'row' }, String(entry.revision), entry.revision === latest && h('span', { class: 'badge' }, t('Latest'))),
+                    h('td', {}, h('code', { title: entry.contentDigest }, shortDigest(entry.contentDigest))),
+                    h('td', {}, entry.publishedBy ?? ''),
+                    h('td', {}, entry.publishedAt === undefined ? '' : time.format(entry.publishedAt)),
+                  ),
+                ),
+              ),
+            );
+      return h(
+        'section',
+        { part: 'manage', 'aria-label': t('Revisions and publication'), 'data-pointer': 'manage' },
+        h('h3', {}, t('Revisions')),
+        list,
+        ignored > 0 && h('p', { class: 'notice' }, t('Some entries of the revision list could not be read.')),
+        entries.length > 0 && this.#diff(draft, entries, t),
+        this.#publication(draft, entries, t, editable),
+      );
+    }
+
+    #diff(draft: Draft, entries: RevisionEntry[], t: Translate): HTMLElement {
+      const keys = [...entries.map((entry) => String(entry.revision)), 'draft'];
+      const pick = (value: string | undefined, fallback: string) => (value !== undefined && keys.includes(value) ? value : fallback);
+      const from = pick(this.#compare.from, String(entries.at(-1)!.revision));
+      const to = pick(this.#compare.to, 'draft');
+      const name = (key: string) => (key === 'draft' ? t('Draft') : t('Revision {n}', { n: key }));
+      const select = (role: string, label: string, value: string) => {
+        const control = h('select', { part: 'control', 'data-focus': `manage#${role}` }, ...keys.map((key) => h('option', { value: key, selected: key === value }, name(key))));
+        control.value = value;
+        return h('label', {}, t(label), control);
+      };
+      const side = (key: string): { document: unknown } | { message: string } => {
+        if (key === 'draft') return { document: draft.document };
+        if (!this.#loader) return { message: t('The host gives no way to read revisions.') };
+        const revision = Number(key);
+        const loaded = this.#loaded.get(revision);
+        if (!loaded) void this.#load(revision);
+        if (!loaded?.done) return { message: t('Reading revision {n}…', { n: key }) };
+        return loaded.revision ? { document: loaded.revision.definition } : { message: t('Revision {n} could not be read.', { n: key }) };
+      };
+      const before = side(from);
+      const after = side(to);
+      let body: Array<Node | false>;
+      if ('message' in before || 'message' in after) {
+        body = [...new Set([before, after].flatMap((item) => ('message' in item ? [item.message] : [])))].map((message) => h('p', { class: 'notice' }, message));
+      } else {
+        const diff = changesBetween(draft, before.document, after.document);
+        body = !diff.ok
+          ? [this.#issueList(diff.issues, t) || false]
+          : diff.changes.length === 0
+            ? [h('p', { class: 'empty' }, t('No changes.'))]
+            : [h('ol', { class: 'changes', 'data-slot': 'changes' }, ...diff.changes.map((change) => this.#change(change, t)))];
+      }
+      return h(
+        'div',
+        { part: 'diff', role: 'region', 'aria-label': t('Changes'), 'aria-live': 'polite', 'data-slot': 'diff' },
+        h('h4', {}, t('Changes')),
+        h('div', { class: 'compare', 'data-slot': 'compare' }, select('from', 'From', from), select('to', 'To', to)),
+        ...body,
+      );
+    }
+
+    #change(change: DefinitionChange, t: Translate): HTMLElement {
+      const where = change.row !== undefined ? t('Row {id}', { id: change.row }) : change.field !== undefined ? (this.#labels[change.field]?.label ?? change.field) : change.path;
+      const value = (label: string, part: unknown) => h('div', { class: 'change-value' }, h('span', { class: 'output-label' }, t(label)), h('pre', { part: 'source' }, source(part)));
+      return h(
+        'li',
+        { 'data-part': change.part, 'data-change': change.change, 'data-path': change.path },
+        h('span', { class: 'change-title' }, `${t(PART_LABELS[change.part])}: ${t(CHANGE_LABELS[change.change])}`, ' ', h('code', {}, where)),
+        change.change === 'moved' && h('span', { class: 'change-move' }, t('From position {from} to {to}', { from: Number(change.before) + 1, to: Number(change.after) + 1 })),
+        change.change !== 'moved' && change.before !== undefined && value('Before', change.before),
+        change.change !== 'moved' && change.after !== undefined && value('After', change.after),
+      );
+    }
+
+    #publication(draft: Draft, entries: RevisionEntry[], t: Translate, editable: boolean): HTMLElement {
+      const check = this.#currentCheck();
+      const checking = this.#checking === draft;
+      const result = check?.result;
+      const parts: Array<Node | false> = [];
+      if (draft.status !== 'valid') parts.push(h('p', { class: 'notice' }, t('Fix the issues in the definition to check it.')));
+      else if (checking) parts.push(h('p', { class: 'checking', role: 'status' }, t('Checking…')));
+      else if (check && !result) {
+        parts.push(h('p', { class: 'notice' }, check.previous !== undefined && this.#loaded.get(check.previous)?.revision === undefined ? t('Revision {n} could not be read.', { n: check.previous }) : t('This page cannot compute digests, so the draft cannot be checked here.')));
+      } else if (result) {
+        const tests = result.tests;
+        parts.push(
+          h('p', { class: 'publication-status', 'data-publishable': String(result.publishable) }, t(result.publishable ? 'Ready to publish.' : 'Not ready to publish.')),
+          result.reasons.length > 0 && h('ul', { class: 'reasons', 'data-slot': 'reasons' }, ...result.reasons.map((reason) => h('li', { 'data-reason': reason }, t(REASON_LABELS[reason])))),
+          this.#issueList(result.issues, t),
+          h(
+            'dl',
+            { class: 'facts' },
+            h('dt', {}, t('Revision')),
+            h('dd', {}, String(own(draft.document, 'revision'))),
+            result.contentDigest !== undefined && h('dt', {}, t('Digest')),
+            result.contentDigest !== undefined && h('dd', {}, h('code', {}, result.contentDigest)),
+            h('dt', {}, t('Changes')),
+            h('dd', {}, check.previous === undefined ? t('The first revision.') : t((result.changes?.length ?? 0) === 1 ? '1 change from revision {revision}.' : '{n} changes from revision {revision}.', { n: result.changes?.length ?? 0, revision: check.previous })),
+            h('dt', {}, t('Saved tests')),
+            h('dd', {}, !tests ? t('Not run.') : tests.passed ? t('All saved tests passed.') : t('{n} of {total} saved tests failed.', { n: tests.cases.filter((item) => !item.passed).length, total: tests.cases.length })),
+          ),
+        );
+      } else parts.push(h('p', { class: 'empty' }, t('Check the draft before publishing it.')));
+      const actions = h(
+        'div',
+        { class: 'actions', 'data-slot': 'actions' },
+        this.#button(t, 'Check for publication', 'manage#check', { disabled: draft.status !== 'valid' }),
+        editable && result && revisionFixes(result) && this.#button(t, 'Use revision {n}', 'manage#useRevision', { values: { n: String(nextRevision(entries, draft)) } }),
+        editable && result?.publishable && this.#button(t, 'Publish revision {n}', 'manage#publish', { values: { n: String(own(draft.document, 'revision')) } }),
+      );
+      return h('div', { part: 'publication', role: 'region', 'aria-label': t('Publication'), 'aria-live': 'polite', 'data-slot': 'publication' }, h('h4', {}, t('Publication')), ...parts, actions);
     }
 
     #result(draft: Draft, result: SimulationResult, t: Translate, label: (id: string) => string): HTMLElement {

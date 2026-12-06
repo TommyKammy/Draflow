@@ -124,7 +124,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 | R1c-02 | 条件ビルダー（規則）（完了） | `packages/rule-designer/src/*` | `all`・`any` と葉の編集。field は schema から、演算子は型に合うものだけ、値は型どおり。誤りを該当箇所に示す。キーボード・`theme`・`locale`・部品名 |
 | R1c-03 | 決定表の編集（完了） | 同上 | 行の追加・削除・並べ替え、`hitPolicy`・`default`、出力の型。行の ID を保つ。出力の編集欄は規則の `then` と共通にし、ここで規則の `then` も編集できるようにする（R1c-02 から移した） |
 | R1c-04 | Simulator（完了） | 同上 | サンプル入力の欄（schema から作る）、評価の結果と trace、ヒットした行。保存テストの実行と、サンプルからの case の作成 |
-| R1c-05 | 管理の画面 | 同上 | revision の一覧、2つの revision の差分（`diffDefinitions`）、公開前の検査の結果、`draflow-rule-publish` |
+| R1c-05 | 管理の画面（完了） | 同上 | revision の一覧、2つの revision の差分（`diffDefinitions`）、公開前の検査の結果、`draflow-rule-publish` |
 | R1c-06 | エディターとの接続 | `packages/element/src/details/*`、`packages/core/src/node.ts`（必要なら） | On Error の選択肢が `errorModes` に絞られる。ホストの一覧から Rule を選ぶと3項目が一度に入る。element が rules に依存しない |
 | R1c-07 | demo とブラウザ試験 | `apps/demo/*`、`apps/demo/test/rule-designer*.spec.*` | メモリー上のホストで、R-09 の往復、読めない定義の読取専用、キーボードだけの操作、テーマの部品、Node と同じ評価の結果（R-04）をブラウザで確かめる |
 
@@ -148,6 +148,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
+  - **R1c-05：** 管理の画面を足して 25.2 KB（25,813 B）gzip。予算を 30.2 KB にした（Designer の画面はこれで揃うので、以後は R1c-07 で見直す）。`@draflow/rules` を含めてホストが組み込んだときは 33.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない。
   - **R1c-04：** Simulator を足して 21.0 KB（21,531 B）gzip（Codex の指摘への対応で、保存前の検査と記述子での読み取りを足した後。最初は 21,301 B）。予算を 25.2 KB にした。`@draflow/rules/manage`（保存テストの実行）を新たに外部として使う。element・rules の各入口・demo の値は変わらない。
   - **R1c-03：** 決定表と出力の編集を足して 16.3 KB（16,668 B）gzip。予算を 19.6 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 20.1 KB gzip。element・rules の各入口・demo の値は変わらない。
   - **R1c-02：** 文書のモデルと `<draflow-rule-designer>` を合わせて 12.9 KB（13,253 B）gzip（Codex の指摘への対応で、値ごとの入力欄・不完全な条件の表示・JSON の表示の上限・条件のない規則の修正・改行を含む値の入力と改行文字の保持・丸まる小数の拒否・入力中の文字の保持を足した後。最初は 11,673 B）。予算を 14.8 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 16.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない（demo は Designer を載せていない）。
@@ -155,6 +156,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 - **画面の速さ：** 上限いっぱいの定義（条件 256、行 256）で、初回の表示と、1回の編集から再検査・再表示までの時間を、headless Chromium で計測する。予算は R1c-02・R1c-03 の計測で決め、`bench` に置く。
   - **R1c-02：** 条件 256 の規則で、初回の表示が中央値 50 ms、値の1回の編集から再検査・再表示（2フレーム）までが中央値 33 ms（手元の macOS、8回）。予算は CI の余裕を見て、表示の中央値 150 ms、編集の中央値 100 ms・p95 200 ms とした（`apps/demo/bench/rule-designer.spec.mjs`、`pnpm bench:canvas` で走る）。
   - **R1c-03：** 行 256（各行に条件1つと3項目の出力）の決定表で、初回の表示が中央値 83 ms、出力の値の1回の編集から再検査・再表示までが中央値 34 ms（同じ条件、8回）。全行を描いて予算に収まるので、見えている範囲だけを描く方式は採らない（第9節）。予算は表示の中央値 250 ms、編集の中央値 100 ms・p95 200 ms とした。
+  - **R1c-05：** 差分の欄は描き直しのたびに `diffDefinitions` を実行する。行 256 の決定表に比べる revision を渡した計測を `bench` に足し、表示 100 ms・編集 50 ms（中央値）で、予算は変えない。条件 256 の規則は変わらない（表示 50 ms・編集 33 ms）。
   - **R1c-04：** Simulator は描き直しのたびに下書きをサンプルで評価する。同じ計測で、条件 256 の規則は表示 52 ms・編集 33 ms、行 256 の決定表は表示 85 ms・編集 50 ms（中央値）で、予算は変えない。
 
 ## 8. R1c でやらないこと
@@ -280,3 +282,21 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - ブラウザ：`apps/demo/test/rule-designer-simulator.spec.mjs`（6件）。画面の結果（状態・出力・行ごとと条件ごとの trace）を、同じ定義と入力を Node で `packages/rules/dist` から評価した結果と比べる（R-04）。サンプルの編集（Enter での確定、null、真偽値、与えない、読めない文字）、ヒットした行の表示、field の表示名つきの誤り、編集した定義での評価し直し、誤りのある定義、保存テストの実行（合格・食い違い・読めない入力）、入力を使う、case の保存（文書全体とキーの順序の保持、trace を含まないこと（R-12）、ID、名前、無効のサンプル）、文書がないときの新しい文書、書き換えない文書、`readonly`・日本語・部品。既存の `readonly` の試験は、編集の欄にボタンがないことと保存のボタンがないことを確かめる形にした。保存を断る文書、上限の変更で捨てる結果、getter を持つホストの case も確かめる。R1c-02・R1c-03 の試験と合わせて30件、10回の繰り返しで安定。
   - 速さ：`bench` の予算は変えない（第7節）。
 - **確かめたこと：** `pnpm typecheck`、vitest 797件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 30件を10回、全体 133件）、`bench`。
+
+### R1c-05（管理の画面）
+
+- **ホストとの境界（ここで決めた）：** D-R1c-5 の「revision の一覧と取得」を、`revisions`（`{ revision, contentDigest, publishedBy?, publishedAt? }` の配列）と `loadRevision`（`(revision) => { definition, contentDigest }`、Promise でもよい）の2つのプロパティにした。形は Prood の公開 API の一覧・取得と同じである（`docs/r2-p2-prood-handoff.md`）。公開の依頼 `draflow-rule-publish` は、文書・保存テスト・`checkPublication` の結果を持ち、Designer の検査を通ったときにだけ出す。
+  - 下書きの revision は、文書のモデルの新しい編集 `setRevision`（1以上の安全な整数）で変える。`revision_conflict`・`revision_not_newer` のときに「revision N にする」として出す。`already_published`（内容も同じ）には出さない。公開するものがないためである。
+- **判断の置き場所：** DOM なしの `src/manage.ts` に置き、Node で試験した（`manage.test.ts`、5件）。
+  - `revisionList` はホストの一覧を記述子で読み（getter を実行しない）、revision の順に並べる。1以上の整数の revision と digest がない項目と、同じ revision の2つ目は除き、数を返す。`loadedRevision` は `loadRevision` の結果を読む。
+  - `changesBetween` は `diffDefinitions` を、`checkDraft` は `checkPublication` をホストの上限で呼ぶ。`checkDraft` は WebCrypto がないときに拒否せず `undefined` を返す。`nextRevision` は公開済みと下書きのうち大きい revision の次を返す。
+- **画面：** Simulator の下に「revision と公開」を置く。一覧（新しい順、最新の印、digest の先頭 12 文字、公開した人、locale の書式の日時）、差分（比較元・比較先の選択、部分・種類・場所・前後の値）、公開前の検査（理由・digest・変更の数・保存テスト、「revision N にする」「revision N として公開」）。
+  - ホストの関数は描画の中では呼ばず、revision ごとに1回だけ呼ぶ。`revisions`・`loadRevision` を代入すると、読んだ revision と検査の結果を捨て、途中の読み込みの結果も使わない。
+  - 検査の結果は、検査した下書き（文書のモデルの値そのもの）と保存テストが今のものと同じ間だけ示す。編集・`tests`・`options` の代入で古くなる。
+  - Playwright の空のページ（`about:blank`）は安全な文脈でなく、WebCrypto がない。試験は localhost のページ（試験が返す。ネットワークは使わない）で動かし、空のページでは「digest を計算できない」の表示を確かめる（試験を書く途中で見つけた）。
+- **部品名：** `manage`・`revisions`・`diff`・`publication` を足した。
+- **試験：**
+  - Node：`manage.test.ts`（5件）。`boundary.test.ts` の文書のモデルに `src/manage.ts` を加えた。
+  - ブラウザ：`apps/demo/test/rule-designer-manage.spec.mjs`（5件）。一覧（順序・最新・digest・公開者・日時・読めない項目）、差分（既定の比較、Node の `diffDefinitions` と同じ変更、選択の変更、変更なし、revision を1回ずつ読む）、読み込み中・読めない・読む手段がない、ホストの一覧の差し替えで途中の読み込みを捨てる、公開前の検査（理由、「revision N にする」の編集と focus、保存テストの差し替え、Node の `computeContentDigest` と同じ digest、`draflow-rule-publish` の中身、検査の後の編集で公開を隠す）、最初の revision、変更のない下書き、誤りのある定義、WebCrypto のないページ、`readonly`・日本語・部品。
+  - 速さ：`apps/demo/bench/rule-designer.spec.mjs` の決定表に、比べる revision を足した（第7節）。
+- **確かめたこと：** `pnpm typecheck`、vitest 802件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 35件を10回、全体 139件）、`bench`。

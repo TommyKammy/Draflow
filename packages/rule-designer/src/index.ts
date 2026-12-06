@@ -12,6 +12,8 @@
  * - The Simulator (R1c-04): a sample input made from the input schema, the draft's result with
  *   the value trace, the hit row, saved tests run against the draft, and a sample saved as a
  *   test case. The sample and the trace stay on screen; a saved case has no trace (R-12).
+ * - The management views (R1c-05): the host's published revisions, the changes between two of
+ *   them or one and the draft, and the checks before publishing; publishing is the host's.
  * See docs/rules-r1c-plan.md and docs/rule-designer.md.
  */
 export { openDraft } from './draft.js';
@@ -21,7 +23,9 @@ export type { Edit, EditRefusal, EditResult, GroupKind } from './edits.js';
 export { operatorsFor } from './operators.js';
 export { formatPointer, parsePointer } from './pointer.js';
 export { defineRuleDesigner } from './element/designer.js';
-export type { FieldLabel, FieldLabels, RuleChangeDetail, RuleDesignerElement, RuleTestsChangeDetail } from './element/designer.js';
+export type { FieldLabel, FieldLabels, RevisionLoader, RuleChangeDetail, RuleDesignerElement, RulePublishDetail, RuleTestsChangeDetail } from './element/designer.js';
+export { changesBetween, checkDraft, loadedRevision, nextRevision, revisionList } from './manage.js';
+export type { LoadedRevision, RevisionEntry } from './manage.js';
 export { canAddCase, expectationOf, inputOf, runTests, sampleFor, sampleFromInput, simulate, withCase } from './simulate.js';
 export type { Sample, SampleValue, SimulationResult } from './simulate.js';
 export { asLeaf, fieldsOf, operatorChoices, parseScalar, withField, withOperator } from './leaf.js';
