@@ -112,6 +112,11 @@ export interface ConformanceHost {
    * request to another member (H2, D-H2-4). Cases that need it are skipped without it.
    */
   readonly reassignment?: Reassignment;
+  /**
+   * Present on a host where an approver lets a delegate answer their assignments for a period
+   * (H2, D-H2-5), with `onBehalfOf` on the answer. Cases that need it are skipped without it.
+   */
+  readonly delegation?: Delegation;
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -374,6 +379,11 @@ export interface AnswerInput {
   requestId: string;
   /** `return` is a send-back, for a host with `sendBack` (H2). */
   answer: AnswerKind;
+  /**
+   * For a host with `delegation`: the assignee the actor answers for, as their delegate. The
+   * answer counts as that assignee's one answer. Absent when the actor answers for themselves.
+   */
+  onBehalfOf?: string;
   /** Identifies this answer request. The same key with the same answer is a resend. */
   requestKey: string;
 }
@@ -396,6 +406,15 @@ export type CancelTaskOutcome =
   | { status: 'canceled' }
   | { status: 'alreadyTerminal'; result: ApprovalResult }
   | { status: 'denied'; reason: string };
+
+/** One accepted answer, as the receipt keeps it. */
+export interface ReceiptDecision {
+  /** Who answered: the assignee, or their delegate. */
+  actor: string;
+  answer: AnswerKind;
+  /** The assignee a delegate answered for (D-H2-5). Absent when the assignee answered. */
+  onBehalfOf?: string;
+}
 
 /** A host's approval record (proposal 7.5). */
 export interface Receipt {
@@ -424,7 +443,7 @@ export interface Receipt {
    * Every answer accepted before the task ended, in order. An expiry or cancel keeps the
    * answers given until then.
    */
-  decisions: { actor: string; answer: AnswerKind }[];
+  decisions: ReceiptDecision[];
   /** As on the decision: `returned` on a send-back, absent otherwise. */
   reason?: ApprovalReason;
   /** Every reassignment of the request, in order (D-H2-4). Absent or empty when there was none. */
@@ -482,6 +501,53 @@ export type ReassignOutcome =
   /** The request key names a different move. */
   | { status: 'conflict' }
   | { status: 'refused'; reason: ReassignRefusal };
+
+/**
+ * A host's delegation of answers (H2, D-H2-5). The approver sets it for themselves. While it
+ * is in force (`startsAt` inclusive, `endsAt` exclusive, not revoked) the delegate may answer
+ * the approver's assignments with `onBehalfOf`, checked when they answer: a delegate who is
+ * no longer active, is the requester, or holds an assignment of the same request is denied.
+ * The assignment stays the approver's, with one answer from either of them. A delegate never
+ * delegates further: a delegation to a delegate does not reach the first approver.
+ */
+export interface Delegation {
+  delegate(input: DelegateInput): Promise<DelegateOutcome>;
+  /** Only the approver who set it revokes it. Revoking again returns `replayed: true`. */
+  revokeDelegation(input: { tenantId: string; actor: string; delegationId: string }): Promise<RevokeDelegationOutcome>;
+}
+
+export interface DelegateInput {
+  tenantId: string;
+  /** The approver who delegates, and sets the delegation. */
+  from: string;
+  /** The delegate: another active member of the tenant. */
+  to: string;
+  /** Epoch milliseconds on the host's clock. `startsAt` is before `endsAt`. */
+  startsAt: number;
+  endsAt: number;
+  /** Identifies this delegation. The same key with the same delegation is a resend. */
+  requestKey: string;
+}
+
+/** Why a delegation was refused. Each is final. */
+export type DelegateRefusal =
+  /** `from` is not an active member of the tenant. */
+  | 'forbidden'
+  /** `to` is `from`, or not an active member of the tenant. */
+  | 'invalid_target'
+  /** The times are not whole milliseconds, or `startsAt` is not before `endsAt`. */
+  | 'invalid_period';
+
+export type DelegateOutcome =
+  | { status: 'delegated'; delegationId: string; replayed: boolean }
+  /** The request key names a different delegation. */
+  | { status: 'conflict' }
+  | { status: 'refused'; reason: DelegateRefusal };
+
+export type RevokeDelegationOutcome =
+  | { status: 'revoked'; replayed: boolean }
+  /** `forbidden`: the actor did not set it. */
+  | { status: 'refused'; reason: 'forbidden' | 'not_found' };
 
 /** One move of an assignment, as the receipt keeps it. */
 export interface ReassignmentRecord {

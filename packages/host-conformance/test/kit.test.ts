@@ -5,6 +5,7 @@ import {
   conformanceCases,
   createRequest,
   createTestHost,
+  delegationCases,
   keyFor,
   reassignmentCases,
   rulePublicationCases,
@@ -61,8 +62,8 @@ describe('the conformance kit against the test host', () => {
     for (const id of ['D-B1', 'D-B2', 'D-B3', 'B-01', 'B-02', 'B-03', 'B-05']) expect(covered, id).toContain(id);
     // What R2-07 adds (docs/rules-r2-plan.md, sections 2 and 5).
     for (const id of ['R-07', 'D-R2-3', 'D-R2-5']) expect(covered, id).toContain(id);
-    // What H2-02 and H2-03 add (docs/h2-plan.md, sections 3 and 8).
-    for (const id of ['H-C01', 'D-H2-2', 'D-H2-3', 'H-C02', 'D-H2-4']) expect(covered, id).toContain(id);
+    // What H2-02 to H2-04 add (docs/h2-plan.md, sections 3 and 8).
+    for (const id of ['H-C01', 'D-H2-2', 'D-H2-3', 'H-C02', 'D-H2-4', 'H-C03', 'D-H2-5']) expect(covered, id).toContain(id);
   });
 
   it('passes every case on a host whose clock advances asynchronously', async () => {
@@ -805,5 +806,100 @@ describe('reassignment', () => {
       }),
     );
     expect(ids).toContain('reassignment.move');
+  });
+});
+
+describe('delegation', () => {
+  it('skips the delegation cases on a test host without delegation, which denies onBehalfOf', async () => {
+    const results = await runConformance(() => testHost({ delegation: false }), conformanceCases);
+    expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(
+      delegationCases.map((check) => check.id).sort(),
+    );
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+
+    const host = testHost({ delegation: false });
+    expect(host.delegation).toBeUndefined();
+    const scene = await host.setup();
+    const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-10' });
+    const request = createRequest(scene, operationId);
+    const created = await host.approvals(scene.tenantId).create(request, keyFor(request), signal());
+    const requestId = created.status === 'created' ? created.requestId : '';
+    const base = { tenantId: scene.tenantId, actor: scene.member, requestId, answer: 'approve' as const, requestKey: 'delegated' };
+    expect(await host.answer({ ...base, onBehalfOf: scene.approver })).toEqual({ status: 'denied', reason: 'invalid_answer' });
+  });
+
+  /** A test host whose answers take `onBehalfOf` from anyone, for anyone. */
+  const unchecked = (keep: (input: Parameters<ConformanceHost['answer']>[0], scene: { requester: string }) => boolean) =>
+    flawed((inner) => ({
+      answer: async (input) => {
+        if (input.onBehalfOf === undefined) return inner.answer(input);
+        const requester = input.tenantId + '-requester';
+        if (keep(input, { requester })) return inner.answer(input);
+        // Answers as the assignee instead, keeping no trace of the delegate.
+        const { onBehalfOf, ...rest } = input;
+        return inner.answer({ ...rest, actor: onBehalfOf });
+      },
+    }));
+
+  it('fails a host that takes any answer for an assignee', async () => {
+    expect(await failed(unchecked(() => false))).toEqual(
+      expect.arrayContaining(['delegation.answer', 'delegation.period', 'delegation.refused']),
+    );
+  });
+
+  it('fails a host that lets the requester answer as a delegate', async () => {
+    const ids = await failed(unchecked((input, scene) => input.actor !== scene.requester));
+    expect(ids).toEqual(['delegation.refused']);
+  });
+
+  it('fails a host that ignores the end of a delegation', async () => {
+    const ids = await failed(
+      flawed((inner) => {
+        const delegations = inner.delegation!;
+        return {
+          delegation: { ...delegations, delegate: (input) => delegations.delegate({ ...input, endsAt: input.endsAt + 365 * 86_400_000 }) },
+        };
+      }),
+    );
+    expect(ids).toContain('delegation.period');
+  });
+
+  it('fails a host that ignores revocation', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        delegation: { ...inner.delegation!, revokeDelegation: async () => ({ status: 'revoked', replayed: false }) },
+      })),
+    );
+    expect(ids).toContain('delegation.period');
+  });
+
+  it('fails a host whose receipt drops whom a delegate answered for', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        receipt: async (tenantId, requestId) => {
+          const found = await inner.receipt(tenantId, requestId);
+          return found && { ...found, decisions: found.decisions.map(({ onBehalfOf: _onBehalfOf, ...decision }) => decision) };
+        },
+      })),
+    );
+    expect(ids).toEqual(expect.arrayContaining(['delegation.answer', 'delegation.one-answer']));
+  });
+
+  it('fails a host that counts a delegated answer apart from the assignee\'s', async () => {
+    const ids = await failed(
+      flawed((inner) => {
+        // Holds back the assignee's own answer after their delegate's, as a host counting answers per actor would accept it.
+        const delegated = new Map<string, string>();
+        return {
+          answer: async (input) => {
+            const outcome = await inner.answer(input);
+            if (input.onBehalfOf !== undefined && outcome.status !== 'denied') delegated.set(input.requestId, input.onBehalfOf);
+            if (outcome.status === 'conflict' && delegated.get(input.requestId) === input.actor) return { status: 'recorded', replayed: false };
+            return outcome;
+          },
+        };
+      }),
+    );
+    expect(ids).toEqual(expect.arrayContaining(['delegation.answer', 'delegation.one-answer']));
   });
 });
