@@ -154,9 +154,9 @@ editor.loadParameterSets = async ({ nodeType, set }): Promise<ParameterSetEntry[
 };
 ```
 
-- **パラメーターの組。** ノード型は、まとめて入れるパラメーターを `parameterSets` で宣言する（Rule Evaluate は `rule` に3項目）。エディタは組ごとに `loadParameterSets({ nodeType, typeVersion, set })` を呼び、返った項目（`{ label, description?, values }`）を選択欄に並べる。rules のことは知らない一般の口で、element は `@draflow/rules` にも `@draflow/rule-node` にも依存しない。
+- **パラメーターの組。** ノード型は、まとめて入れるパラメーターを `parameterSets` で宣言する（Rule Evaluate は `rule` に3項目）。組に入れられるのは、値が1つの欄（string・text・code・number・boolean・select・json・hidden）だけである。collection などの入れ子の欄は、登録の時点で拒否する。エディタは組ごとに `loadParameterSets({ nodeType, typeVersion, set })` を呼び、返った項目（`{ label, description?, values }`）を選択欄に並べる。rules のことは知らない一般の口で、element は `@draflow/rules` にも `@draflow/rule-node` にも依存しない。
 - **読む時期。** ノード詳細を開くたびに1回呼ぶ。Promise を返してよく、答えを待つ間は「読み込み中…」と出る。答えが来ると選択欄だけを描き直すので、入力中の欄の文字とフォーカスはそのまま残る。`loadParameterSets` を差し替えると読み直す。古い一覧の答えは捨てる。
-- **使える項目。** 組のすべてのパラメーターに値があり、ほかのパラメーターを含まず、値が欄の型に合う項目だけを並べる。数値は `min`・`max`・`precision` を守ること。文字列は `=` で始めない（ホストの値を式として評価しない）。合わない項目は並べず、「使えない項目が N 件ありました。」と出る。
+- **使える項目。** 組のすべてのパラメーターに値があり、ほかのパラメーターを含まず、値が欄の型に合う項目だけを並べる。数値は `min`・`max`・`precision` を守ること。必須の欄に空の文字列は入れない。文字列は、json の中のものも含めて `=` で始めない（ホストの値を式として評価しない）。合わない項目は並べず、「使えない項目が N 件ありました。」と出る。
 - **手入力との関係。** 3項目は普通の欄のままなので、一覧を渡さないホストでも手で入力できる。読込に失敗したときも同じである。ノードの値が一覧のどれとも一致しないときは「一覧にない値」と出る。選ぶ操作は1回の編集で、元に戻すと3項目がまとめて戻る。`readonly` では選択欄も変更できない。
 - **On Error。** ノード型が `errorModes` を宣言しているときは、設定の「エラー時の動作」に、宣言されたモードと「停止」だけが出る。Rule Evaluate では「続行」が出ない。失敗した item が出力 0（Matched）に流れるためである。読み込んだ文書がすでに使えないモードを持っているときは、そのモードを選べない形で表示し、ほかを選ぶまで値を変えない。検証はそのモードを引き続き拒否する（ADR 0002）。
 

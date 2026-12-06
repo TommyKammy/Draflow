@@ -87,11 +87,15 @@ function fits(field: ParamSchema | undefined, value: unknown): boolean {
     case 'boolean':
       return typeof value === 'boolean';
     case 'select':
-      return typeof value === 'string' && (!Array.isArray(field.options) || field.options.some(option => option.value === value));
-    case 'string': case 'text': case 'code': case 'hidden':
-      return typeof value === 'string' && !value.startsWith('=');
-    default:
+      return typeof value === 'string' && (value !== '' || !field.required) &&
+        (!Array.isArray(field.options) || field.options.some(option => option.value === value));
+    case 'string': case 'text': case 'code':
+      return typeof value === 'string' && (value !== '' || !field.required) && !value.startsWith('=');
+    case 'json': case 'hidden':
       return isJson(value);
+    default:
+      // Registration admits no other type to a set (core's `parameterSets`).
+      return false;
   }
 }
 

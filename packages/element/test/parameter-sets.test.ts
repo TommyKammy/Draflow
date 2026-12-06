@@ -8,7 +8,7 @@ const type: NodeType = {
   meta: { label: 'Pinned', category: 'flow' },
   ports: { inputs: [{ type: 'main' }], outputs: [{ type: 'main' }] },
   parameters: [
-    { name: 'id', label: 'ID', type: 'string', noExpression: true },
+    { name: 'id', label: 'ID', type: 'string', noExpression: true, required: true },
     { name: 'revision', label: 'Revision', type: 'number', min: 1, precision: 0 },
     { name: 'kind', label: 'Kind', type: 'select', options: [{ label: 'Rule', value: 'rule' }] },
     { name: 'extra', label: 'Extra', type: 'json' },
@@ -32,10 +32,11 @@ it('keeps the entries that give every parameter of the set a value its field tak
     entry({ id: 'routing', revision: 2 }),
     entry({ id: 'routing', revision: 2, kind: 'rule', extra: {} }),
     entry({ id: 'routing', revision: 2, kind: 'rule' }, ''),
+    entry({ id: '', revision: 2, kind: 'rule' }),
     { label: 'No values' },
     null,
   ], type, set);
-  expect(list).toEqual({ state: 'done', entries: [{ label: 'Routing r2', description: 'Published by kim', values: good.values }], ignored: 10 });
+  expect(list).toEqual({ state: 'done', entries: [{ label: 'Routing r2', description: 'Published by kim', values: good.values }], ignored: 11 });
   // The entry is a copy: the host changing its list later changes nothing chosen from it.
   expect(list.state === 'done' && list.entries[0]!.values).not.toBe(good.values);
   expect(readEntries({ length: 0 }, type, set)).toEqual({ state: 'failed' });

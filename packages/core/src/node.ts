@@ -105,7 +105,9 @@ export interface NodeType {
    * the entries of each set and writes all of a set's parameters when one is chosen; the
    * parameters stay ordinary fields, so a host without a list still types them in.
    * Registration rejects a set that names no parameter, a nested or missing parameter,
-   * or a parameter another set already names.
+   * a parameter another set already names, or one with structure of its own (collection,
+   * fixed collection, filter, multi-select, resource locator): a set fills only string,
+   * text, code, number, boolean, select, json and hidden parameters.
    */
   parameterSets?: readonly ParameterSet[];
   /**

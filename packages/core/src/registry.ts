@@ -101,6 +101,9 @@ export function resolveNodeSettings(node: WorkflowNode, nodeType?: NodeType): Re
   };
 }
 
+/** Field types a parameter set may fill: one value each, which the editor can check whole. */
+const SETTABLE = new Set(['string', 'text', 'code', 'number', 'boolean', 'select', 'json', 'hidden']);
+
 /** Why a node type's parameter sets cannot be used, if they cannot. */
 function unusableParameterSet(nodeType: NodeType): string | undefined {
   const names = new Set<string>();
@@ -114,6 +117,9 @@ function unusableParameterSet(nodeType: NodeType): string | undefined {
       const field = fields.get(name);
       if (field === undefined || field.type === 'notice' || field.type === 'callout') {
         return `names "${name}" in parameter set "${set.name}", which is not a top-level parameter`;
+      }
+      if (!SETTABLE.has(field.type)) {
+        return `names "${name}" (${field.type}) in parameter set "${set.name}"; a set fills only ${[...SETTABLE].join(', ')} parameters`;
       }
       if (taken.has(name)) return `names "${name}" in more than one parameter set`;
       taken.add(name);

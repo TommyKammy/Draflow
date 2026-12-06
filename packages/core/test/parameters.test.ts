@@ -159,5 +159,7 @@ describe('parameters', () => {
     expect(refused([{ name: 'a', label: 'A', parameters: ['limit'] }, { name: 'a', label: 'B', parameters: ['companyId'] }])).toThrow('declares parameter set "a" twice');
     expect(refused([{ name: 'a', label: 'A', parameters: ['timeout'] }])).toThrow('names "timeout" in parameter set "a", which is not a top-level parameter');
     expect(refused([{ name: 'a', label: 'A', parameters: ['limit'] }, { name: 'b', label: 'B', parameters: ['limit'] }])).toThrow('names "limit" in more than one parameter set');
+    // A collection has fields of its own, which a set's entry could not be checked against whole.
+    expect(refused([{ name: 'a', label: 'A', parameters: ['options'] }])).toThrow('names "options" (collection) in parameter set "a"; a set fills only string, text, code, number, boolean, select, json, hidden parameters');
   });
 });

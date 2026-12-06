@@ -65,7 +65,7 @@ R1c の時点で、次のことが決まっていなかった。
 
 - element は、ノード型の `errorModes` を読んで On Error の選択肢を絞る。rule-node に限らない一般の処理である。
 - element に、パラメーターの選択肢をホストから受け取る一般の口を足す。Rule Evaluate では、ホストが自分の定義の一覧から `ruleId`・`revision`・`contentDigest` の組を返し、選んだ組が一度に入る。口の形は R1c-06 で、既存の `resourceLocator` 型との関係を確かめてから決める。
-  - **R1c-06 で決めた形：** ノード型が `parameterSets`（`{ name, label, description?, parameters }` の配列）で、まとめて入れる最上位のパラメーターを宣言する（core の `NodeType`）。ホストは element の `loadParameterSets`（`({ nodeType, typeVersion, set }) => { label, description?, values }[]`、Promise でもよい）で項目を返す。element は項目を宣言した欄の型で確かめ、組のパラメーターをすべて一度に書く。Rule Evaluate は組 `rule` に3項目を宣言する。
+  - **R1c-06 で決めた形：** ノード型が `parameterSets`（`{ name, label, description?, parameters }` の配列）で、まとめて入れる最上位のパラメーターを宣言する（core の `NodeType`）。組に入れられるのは値が1つの欄（string・text・code・number・boolean・select・json・hidden）だけで、入れ子の欄は登録の時点で拒否する。ホストは element の `loadParameterSets`（`({ nodeType, typeVersion, set }) => { label, description?, values }[]`、Promise でもよい）で項目を返す。element は項目を宣言した欄の型で確かめ、組のパラメーターをすべて一度に書く。Rule Evaluate は組 `rule` に3項目を宣言する。
   - **`resourceLocator` を使わない理由：** `resourceLocator` は1つの値を `{ __rl, mode, value }` に包んで保存し、一覧はノード型の `methods.listSearch` が返す形である。Rule の固定は、実行時にそのまま読む3つの普通のパラメーターで、包むと保存の形と実行時の読み取りが変わる。一覧もノード型ではなくホストが持つ（ブラウザでノード型のコードを実行しない）。element の `resourceLocator` は今も値を表示するだけで、変えていない。
 - element は `@draflow/rules` に依存しない。
 
