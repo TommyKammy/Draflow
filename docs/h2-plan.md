@@ -150,7 +150,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | H2-03 | キットの再割当の契約（完了） | 同上 | 第5節の `reassignment` の case |
 | H2-04 | キットの委任の契約（完了） | 同上 | 第5節の `delegation` の case |
 | H2-05 | 縦断試験（完了） | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
-| H2-P1 | Prood の差し戻し・再割当・委任 | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
+| H2-P1 | Prood の差し戻し・再割当・委任（依頼書：[h2-p1-handoff.md](h2-p1-handoff.md)） | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
 | H2-P2 | Prood での縦断 | Draflow の `prood-integration` | H2-05 の試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
 
 **順序：**
@@ -306,3 +306,14 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
   - Prood（`9ac62ff`）の checkout を渡すと、理由を付けて `skipped` になる。
   - サーバーの試験 347 件 pass・60 件 skip（Prood の3件が増えた）。
   - `pnpm typecheck`。
+
+### H2-P1 の依頼書
+
+- **依頼書：** [h2-p1-handoff.md](h2-p1-handoff.md) にまとめた。内容は次のとおり。
+  - Prood が実装する範囲：差し戻しの集約と理由、管理者による再割当、本人が設定する委任と代理の回答、キットのホスト
+  - 拒否の理由
+  - 合格の基準：キット 0.5.0 の 14 case と既存の 66 件
+  - 「Draflow への影響」の知らせ方
+  - 指示文
+- **基準の版：** Draflow main `8b866f8`、Prood main `c2a10ae`。
+- **tarball：** キット 0.5.0（`fa2709df…`）。2回作って、同じ sha256 になることを確かめた。`@draflow/rules` 0.1.0 は取り込み済みのものと同じ sha256 なので、差し替えは要らない。
