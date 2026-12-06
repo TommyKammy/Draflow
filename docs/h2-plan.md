@@ -125,7 +125,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | capability | ホストが用意するもの | 主な case |
 | --- | --- | --- |
 | `sendBack` | `answer` の回答の種類に `return` を足す | 単独承認での差し戻しが `rejected`・`returned` で終わり、決定イベントと receipt に理由が載る。ALL・ANY での差し戻し（D-H2-3）。終端後の差し戻しは conflict。差し戻した operation への適用コマンドは拒否される。同じ申請者の再申請は新しい operation になる |
-| `reassignment` | `reassign({ tenantId, actor, requestId, from, to, reason })` | 管理者による移動の後、新しい担当者の回答で集約が進む。前の担当者は回答できない。回答済みの割当、終端の task、申請者・別の割当を持つ人・別ワークスペースの人への移動、管理者でない人の操作は拒否される。期限は変わらない。receipt に移動の履歴が残る。移動では決定イベントが出ない |
+| `reassignment` | `reassign({ tenantId, actor, requestId, from, to, reason, requestKey })`（`requestKey` は H2-03 で足した） | 管理者による移動の後、新しい担当者の回答で集約が進む。前の担当者は回答できない。回答済みの割当、終端の task、申請者・別の割当を持つ人・別ワークスペースの人への移動、管理者でない人の操作は拒否される。期限は変わらない。receipt に移動の履歴が残る。移動では決定イベントが出ない |
 | `delegation` | `delegate({ tenantId, from, to, startsAt, endsAt })` と `revokeDelegation` | 期間中の代理の回答が委任した人の割当として数えられ、receipt に回答した人と代理元が残る。本人の回答の後の代理の回答と、その逆は拒否される。期間外・取消後・代理人の権限失効後は拒否される。代理人が申請者か別の割当を持つ場合は拒否される |
 
 - **`Receipt` の拡張：** `decisions` の各回答に代理元（`onBehalfOf`）を、receipt に割当の移動の履歴（`reassignments`）を足す。決定イベントの `decision`（キットの `ApprovalDecision`）と `Receipt` に `reason` を足す。`AnswerInput` の `answer` に `return` を足す。
@@ -147,7 +147,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | H2-00 | 本書の決定の記録（完了） | `docs/h2-plan.md`、`docs/adr/0003-approval-binding.md` | D-H2-1〜D-H2-5 の PO の決定が記録される。ADR 0003 に `reason` を追記する（差し戻しを採る場合） |
 | H2-01 | 決定の理由 `returned`（完了） | `packages/human-task/src/approval.ts`、`node.ts`、`apps/server/src/host.ts`（決定イベントの受付） | `reason` のある決定とない決定の両方で、承認ノードが正しい出力に流れ、`json.approval.reason` が載る。知らない値、`rejected` 以外への `reason` は拒否される。H-A11・H-A12 の試験が変わらず通る |
 | H2-02 | キットの差し戻しの契約（kit 0.5.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 第5節の `sendBack` の case。テスト用ホストが合格し、契約を破るホストを検出する |
-| H2-03 | キットの再割当の契約 | 同上 | 第5節の `reassignment` の case |
+| H2-03 | キットの再割当の契約（完了） | 同上 | 第5節の `reassignment` の case |
 | H2-04 | キットの委任の契約 | 同上 | 第5節の `delegation` の case |
 | H2-05 | 縦断試験 | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
 | H2-P1 | Prood の差し戻し・再割当・委任 | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
@@ -214,3 +214,35 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 - **契約を破るホストの検出：** 差し戻しを普通の却下として扱うホスト、決定イベントから理由を落とすホスト、すべての却下に理由を付けるホスト、差し戻した operation を適用するホスト。
 - **確かめたこと：** vitest 699 件（キットの試験に、`sendBack` なしでの `skipped`、契約を破るホスト4種、時計が非同期で進むホストでの全 case の合格を追加）、サーバーの試験 344 件 pass・57 件 skip、`pnpm typecheck`、`pnpm package:check`（キットの tarball だけで 71 件が通る。うち公開の5件は rules の tarball の `checkPublication` を渡して通る）。
 - **Prood への引き渡し：** キット 0.5.0 は H2-03・H2-04 の case も入れてから、H2-P1 の依頼書と一緒に渡す。それまで Prood は 0.4.0 のままでよい。
+
+### H2-03（キットの再割当の契約）
+
+- **型：** `Reassignment`（`prepare` と `reassign`）、`ReassignInput`、`ReassignOutcome`（`moved`・`conflict`・`refused`）、`ReassignRefusal`、`ReassignmentRecord`（`from`・`to`・`actor`・`reason`・`at`）を足した。`ReassignInput` には、回答と同じく `requestKey` を持たせた。同じ key で同じ移動を送り直すと `moved`（`replayed: true`）になり、別の移動なら `conflict` になる。第5節の案になかったので、ここに記録する。
+- **receipt：** `assignees` は、作成時に固定した担当者に、移動をその位置で反映したものになる。任意の `reassignments` に、移動の履歴を順に残す。移動がなければ、ないか空である。
+- **拒否の理由：**
+  - `forbidden`：有効な管理者でない。
+  - `not_found`：申請が見つからない。
+  - `closed`：終端か、期限が来ている。
+  - `not_assigned`：`from` が割当を持たない。
+  - `answered`：`from` が回答済み。
+  - `self_approval`：`to` が申請者である。
+  - `already_assigned`：`to` が別の割当を持つ。
+  - `invalid_target`：`to` がそのワークスペースの有効な利用者でない。
+  - `invalid_input`：理由が空である。
+
+  どれも最終の応答で、何も変えない。
+- **capability：** `reassignment`。持たないホストでは、その case が `skipped` になる。
+- **case（5件、`approval-record`）：**
+  - `reassignment.move`：移動の後、新しい担当者の回答で終わる。前の担当者は回答できない。移動では決定イベントが出ず、照会は `pending` のままである。receipt に担当者・回答・移動の履歴が残る。送り直しと key の衝突も確かめる。
+  - `reassignment.all`：ALL で、それまでの回答を残したまま移動できる。回答済みの割当と、別の割当を持つ人への移動は拒否される。集約方式は変わらない。
+  - `reassignment.refused`：管理者でない人・別ワークスペースの人・失効した管理者の操作を拒否する。割当のない人からの移動、申請者・担当者本人・別ワークスペースの人・失効した人への移動、空の理由も拒否する。拒否された移動は履歴に残らない。
+  - `reassignment.ended`：承認・期限到来・取消の後は `closed` になる。
+  - `reassignment.due-unchanged`：移動しても元の期限で期限切れになり、期限切れの receipt にも移動が残る。
+- **テスト用ホスト：** 既定で `reassignment` を持ち、`prepare` が管理者を作る。`createTestHost({ reassignment: false })` で、持たないホストを作れる。
+- **契約を破るホストの検出：** 誰でも移動できるホスト、申請者に移せるホスト、回答済みの割当を移せるホスト、receipt から履歴を落とすホスト、前の担当者の回答を受け付け続けるホスト。
+- **確かめたこと：**
+  - vitest 710 件（キットの試験に、`reassignment` なしでの `skipped` と、契約を破るホスト5種を追加）
+  - サーバーの試験 344 件 pass・57 件 skip
+  - `pnpm typecheck`
+  - `pnpm package:check`（キットの tarball だけで 76 件が通る）
+- **版：** キットは 0.5.0 のままである（H2-02 で上げた）。

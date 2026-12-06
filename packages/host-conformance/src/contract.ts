@@ -107,6 +107,11 @@ export interface ConformanceHost {
    * skipped without it.
    */
   readonly sendBack?: true;
+  /**
+   * Present on a host whose administrators move an unanswered assignment of a pending
+   * request to another member (H2, D-H2-4). Cases that need it are skipped without it.
+   */
+  readonly reassignment?: Reassignment;
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -410,7 +415,10 @@ export interface Receipt {
   decidedAt: number;
   /** How the answers were aggregated, fixed by the policy. */
   mode: ApprovalMode;
-  /** The assignees fixed when the request was created, normalized (no duplicates). */
+  /**
+   * The assignees fixed when the request was created, normalized (no duplicates), with each
+   * reassignment applied in place.
+   */
   assignees: string[];
   /**
    * Every answer accepted before the task ended, in order. An expiry or cancel keeps the
@@ -419,6 +427,70 @@ export interface Receipt {
   decisions: { actor: string; answer: AnswerKind }[];
   /** As on the decision: `returned` on a send-back, absent otherwise. */
   reason?: ApprovalReason;
+  /** Every reassignment of the request, in order (D-H2-4). Absent or empty when there was none. */
+  reassignments?: ReassignmentRecord[];
+}
+
+/**
+ * A host's reassignment of approval assignments (H2, D-H2-4). Only an active administrator
+ * of the tenant moves an assignment, and only one not yet answered, of a pending request.
+ * The due time, policy and mode do not change, and no decision event is sent.
+ */
+export interface Reassignment {
+  /** Makes an active administrator in the scene's tenant, who holds no assignment. */
+  prepare(scene: Scene): Promise<{ admin: string }>;
+  reassign(input: ReassignInput): Promise<ReassignOutcome>;
+}
+
+export interface ReassignInput {
+  tenantId: string;
+  /** The administrator who moves the assignment. */
+  actor: string;
+  requestId: string;
+  /** The assignee whose assignment moves. */
+  from: string;
+  /** Who takes it: an active member of the tenant, not the requester, holding no other assignment of the request. */
+  to: string;
+  /** Why it moves, kept in the history. Not empty. */
+  reason: string;
+  /** Identifies this move. The same key with the same move is a resend. */
+  requestKey: string;
+}
+
+/** Why a reassignment was refused. Each is final: a plain retry gets the same answer. */
+export type ReassignRefusal =
+  /** The actor is not an active administrator of the tenant. */
+  | 'forbidden'
+  | 'not_found'
+  /** The request has ended, or its due time has come. */
+  | 'closed'
+  /** `from` holds no assignment of the request. */
+  | 'not_assigned'
+  /** `from` has already answered. */
+  | 'answered'
+  /** `to` is the requester. */
+  | 'self_approval'
+  /** `to` already holds an assignment of the request. */
+  | 'already_assigned'
+  /** `to` is not an active member of the tenant. */
+  | 'invalid_target'
+  /** The reason is empty. */
+  | 'invalid_input';
+
+export type ReassignOutcome =
+  | { status: 'moved'; replayed: boolean }
+  /** The request key names a different move. */
+  | { status: 'conflict' }
+  | { status: 'refused'; reason: ReassignRefusal };
+
+/** One move of an assignment, as the receipt keeps it. */
+export interface ReassignmentRecord {
+  from: string;
+  to: string;
+  actor: string;
+  reason: string;
+  /** The host's time of the move, epoch milliseconds. */
+  at: number;
 }
 
 /** `single` is one assignee (H1a). `all` and `any` follow the table in proposal 7.4. */

@@ -22,6 +22,11 @@ import type {
   PublishOutcome,
   PublishRefusal,
   PublishedRevision,
+  ReassignInput,
+  Reassignment,
+  ReassignmentRecord,
+  ReassignOutcome,
+  ReassignRefusal,
   Receipt,
   Reflection,
   RejectReason,
@@ -59,6 +64,8 @@ interface Task {
   state: 'pending' | ApprovalResult;
   /** `returned` once an assignee sent the request back. */
   reason?: ApprovalReason;
+  /** Each move of an assignment, in order. */
+  reassignments: ReassignmentRecord[];
   receipt?: Receipt;
   /** The cancel key that ended it, when Draflow canceled it. */
   cancelKey?: string;
@@ -123,6 +130,10 @@ interface Tenant {
   /** The workflow delivery queue, in commit order. */
   deliveries: QueuedDelivery[];
   reflections: Map<string, Reflection[]>;
+  /** Administrators, who reassign assignments, once `reassignment.prepare` made one. */
+  admins: Set<string>;
+  /** Reassignments by request key: what was moved, to tell a resend from another move. */
+  moves: Map<string, string>;
   /** Users who may publish rule definitions, once `rulePublication.prepare` named one. */
   publishers: Set<string>;
   /** Published rule definitions: ID to revision to what was stored. Never changed or removed. */
@@ -160,6 +171,8 @@ export interface TestHostOptions {
   multiApproval?: boolean;
   /** `false` makes a host without `sendBack`, which denies `return` as an answer. */
   sendBack?: boolean;
+  /** `false` makes a host without `reassignment`. */
+  reassignment?: boolean;
   /** With it, the test host publishes rule definitions (`rulePublication`); without it, it has no such capability. */
   checkPublication?(request: PublicationRequest): Promise<PublicationResult>;
 }
@@ -171,13 +184,14 @@ export interface TestHostOptions {
  * transaction would be in a real host. `idPrefix` keeps IDs apart when several test hosts
  * share one Draflow ledger. `multiApproval: false` makes it an H1a-level host, which
  * refuses policies that resolve to two or more approvers. `sendBack: false` makes a host
- * that denies `return` as an answer. With `checkPublication`, it publishes rule
- * definitions per tenant: one publish at a time, so the check and the store of a revision
- * are one step.
+ * that denies `return` as an answer, and `reassignment: false` one without reassignment.
+ * With `checkPublication`, it publishes rule definitions per tenant: one publish at a time,
+ * so the check and the store of a revision are one step.
  */
 export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const multi = options.multiApproval ?? true;
   const returns = options.sendBack ?? true;
+  const reassigns = options.reassignment ?? true;
   const answers = new Set(['approve', 'reject', ...(returns ? ['return'] : [])]);
   let now = options.start ?? Date.UTC(2027, 0, 4, 9);
   let sequence = 0;
@@ -291,6 +305,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       assignees: [...task.assignees],
       decisions: task.answers.map((entry) => ({ ...entry })),
       ...(reason && { reason }),
+      ...(task.reassignments.length > 0 && { reassignments: task.reassignments.map((entry) => ({ ...entry })) }),
     };
     const event: DecisionEvent = { organization: t.id, eventId: next('decision'), decision: decision(task) };
     t.decisionEvents.push(event);
@@ -390,6 +405,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
           mode: policy.mode,
           assignees,
           answers: [],
+          reassignments: [],
           dueAt: now + TEST_HOST_APPROVAL_MS,
           subjectContentVersion: operation.subjectContentVersion,
           state: 'pending',
@@ -433,6 +449,44 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       });
     },
   });
+
+  /** Moves an unanswered assignment of a pending request, as an administrator (D-H2-4). */
+  const reassignment: Reassignment = {
+    async prepare(scene: Scene) {
+      const t = tenant(scene.tenantId);
+      if (!t) throw new Error('Unknown tenant');
+      const admin = t.id + '-admin';
+      t.users.set(admin, { active: true });
+      t.admins.add(admin);
+      return { admin };
+    },
+    async reassign(input: ReassignInput): Promise<ReassignOutcome> {
+      const refused = (reason: ReassignRefusal) => ({ status: 'refused' as const, reason });
+      const t = tenant(input.tenantId);
+      if (!t || !active(t, input.actor) || !t.admins.has(input.actor)) return refused('forbidden');
+      const fingerprint = JSON.stringify([input.actor, input.requestId, input.from, input.to, input.reason]);
+      const previous = t.moves.get(input.requestKey);
+      if (previous !== undefined) return previous === fingerprint ? { status: 'moved', replayed: true } : { status: 'conflict' };
+      const task = t.tasks.get(input.requestId);
+      if (!task) return refused('not_found');
+      if (typeof input.reason !== 'string' || input.reason.trim() === '') return refused('invalid_input');
+      expireIfDue(t, task);
+      if (task.state !== 'pending') return refused('closed');
+      const index = task.assignees.indexOf(input.from);
+      if (index < 0) return refused('not_assigned');
+      if (task.answers.some((entry) => entry.actor === input.from)) return refused('answered');
+      if (input.to === t.operations.get(task.operationId)!.requester) return refused('self_approval');
+      if (task.assignees.includes(input.to)) return refused('already_assigned');
+      if (!active(t, input.to)) return refused('invalid_target');
+      // The move, its history and its key are one commit. The due time, policy and mode stay.
+      return commit(() => {
+        task.assignees[index] = input.to;
+        task.reassignments.push({ from: input.from, to: input.to, actor: input.actor, reason: input.reason, at: now });
+        t.moves.set(input.requestKey, fingerprint);
+        return { status: 'moved' as const, replayed: false };
+      });
+    },
+  };
 
   type Stored = CommandOutcome | CancelOperationOutcome | PortOutcome;
   const remember = <T extends Stored>(t: Tenant, key: string, fingerprint: string, outcome: T): T => {
@@ -644,6 +698,8 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
         businessEvents: [],
         deliveries: [],
         reflections: new Map(),
+        admins: new Set(),
+        moves: new Map(),
         publishers: new Set(),
         definitions: new Map(),
       });
@@ -965,6 +1021,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
     },
     ...(check && { rulePublication: rulePublication(check) }),
     ...(returns && { sendBack: true as const }),
+    ...(reassigns && { reassignment }),
     ...(multi && {
       multiApproval: {
         async setApprovers(tenantId: string, policyId: string, users: readonly string[]) {

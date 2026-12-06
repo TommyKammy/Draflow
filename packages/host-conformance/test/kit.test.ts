@@ -6,6 +6,7 @@ import {
   createRequest,
   createTestHost,
   keyFor,
+  reassignmentCases,
   rulePublicationCases,
   runConformance,
   sendBackCases,
@@ -60,8 +61,8 @@ describe('the conformance kit against the test host', () => {
     for (const id of ['D-B1', 'D-B2', 'D-B3', 'B-01', 'B-02', 'B-03', 'B-05']) expect(covered, id).toContain(id);
     // What R2-07 adds (docs/rules-r2-plan.md, sections 2 and 5).
     for (const id of ['R-07', 'D-R2-3', 'D-R2-5']) expect(covered, id).toContain(id);
-    // What H2-02 adds (docs/h2-plan.md, sections 3 and 8).
-    for (const id of ['H-C01', 'D-H2-2', 'D-H2-3']) expect(covered, id).toContain(id);
+    // What H2-02 and H2-03 add (docs/h2-plan.md, sections 3 and 8).
+    for (const id of ['H-C01', 'D-H2-2', 'D-H2-3', 'H-C02', 'D-H2-4']) expect(covered, id).toContain(id);
   });
 
   it('passes every case on a host whose clock advances asynchronously', async () => {
@@ -719,5 +720,90 @@ describe('send-back', () => {
       })),
     );
     expect(ids).toContain('send-back.resubmit');
+  });
+});
+
+describe('reassignment', () => {
+  it('skips the reassignment cases on a test host without reassignment', async () => {
+    const results = await runConformance(() => testHost({ reassignment: false }), conformanceCases);
+    expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(
+      reassignmentCases.map((check) => check.id).sort(),
+    );
+    expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+    expect(testHost({ reassignment: false }).reassignment).toBeUndefined();
+  });
+
+  /** A test host whose reassignment has one behavior replaced. */
+  const flawedMoves = (change: (inner: NonNullable<ConformanceHost['reassignment']>) => Partial<NonNullable<ConformanceHost['reassignment']>>) =>
+    flawed((inner) => ({ reassignment: { ...inner.reassignment!, ...change(inner.reassignment!) } }));
+
+  it('fails a host that lets anyone reassign', async () => {
+    const ids = await failed(
+      flawedMoves((inner) => ({
+        reassign: async (input) => inner.reassign({ ...input, actor: input.tenantId + '-admin' }),
+      })),
+    );
+    expect(ids).toContain('reassignment.refused');
+  });
+
+  it('fails a host that moves an assignment to the requester', async () => {
+    const ids = await failed(
+      flawedMoves((inner) => ({
+        reassign: async (input) => {
+          const outcome = await inner.reassign(input);
+          return outcome.status === 'refused' && outcome.reason === 'self_approval' ? { status: 'moved', replayed: false } : outcome;
+        },
+      })),
+    );
+    expect(ids).toContain('reassignment.refused');
+  });
+
+  it('fails a host that moves an answered assignment', async () => {
+    const ids = await failed(
+      flawedMoves((inner) => ({
+        reassign: async (input) => {
+          const outcome = await inner.reassign(input);
+          return outcome.status === 'refused' && outcome.reason === 'answered' ? { status: 'moved', replayed: false } : outcome;
+        },
+      })),
+    );
+    expect(ids).toContain('reassignment.all');
+  });
+
+  it('fails a host whose receipt drops the moves', async () => {
+    const ids = await failed(
+      flawed((inner) => ({
+        receipt: async (tenantId, requestId) => {
+          const found = await inner.receipt(tenantId, requestId);
+          if (!found) return found;
+          const { reassignments: _reassignments, ...rest } = found;
+          return rest;
+        },
+      })),
+    );
+    expect(ids).toEqual(expect.arrayContaining(['reassignment.move', 'reassignment.all', 'reassignment.due-unchanged']));
+  });
+
+  it('fails a host that still takes the previous assignee\'s answer', async () => {
+    const ids = await failed(
+      flawed((inner) => {
+        const moved = new Map<string, { from: string; to: string }>();
+        return {
+          reassignment: {
+            ...inner.reassignment!,
+            reassign: async (input) => {
+              const outcome = await inner.reassignment!.reassign(input);
+              if (outcome.status === 'moved') moved.set(input.requestId, { from: input.from, to: input.to });
+              return outcome;
+            },
+          },
+          answer: async (input) => {
+            const move = moved.get(input.requestId);
+            return inner.answer(move?.from === input.actor ? { ...input, actor: move.to } : input);
+          },
+        };
+      }),
+    );
+    expect(ids).toContain('reassignment.move');
   });
 });
