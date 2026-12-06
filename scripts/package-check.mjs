@@ -87,15 +87,16 @@ try {
   run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock'], host);
 
   // The guide's own snippets, so the documentation and the packages cannot drift apart.
-  const guide = readFileSync(join(root, 'docs/embedding.md'), 'utf8');
-  const snippet = (heading) => {
+  const snippet = (heading, file = 'docs/embedding.md') => {
+    const guide = readFileSync(join(root, file), 'utf8');
     const section = guide.split(/^## /m).find((part) => part.startsWith(heading));
     const code = section?.match(/```ts\n([\s\S]*?)```/)?.[1];
-    if (!code) throw new Error(`docs/embedding.md: no ts example under "## ${heading}"`);
+    if (!code) throw new Error(`${file}: no ts example under "## ${heading}"`);
     return code;
   };
   writeFileSync(join(host, 'element.ts'), snippet('Web Component をホストする'));
   writeFileSync(join(host, 'vanilla.ts'), snippet('通常の HTML 要素に埋め込む'));
+  writeFileSync(join(host, 'rule-designer.ts'), snippet('ホストに置く', 'docs/rule-designer.md'));
   // Plain JS so Node resolves the installed packages' exports itself; type-checked with checkJs.
   writeFileSync(join(host, 'headless.mjs'), `
 import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWorkflow } from '@draflow/core';
@@ -105,7 +106,7 @@ import { MemoryWorkflowStore } from '@draflow/storage';
 import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
 import { APPROVAL_NODE_TYPE, approvalNode } from '@draflow/human-task';
 import { HOST_COMMAND_NODE_TYPE } from '@draflow/host-command';
-import { applyEdit, openDraft } from '@draflow/rule-designer';
+import { applyEdit, defineRuleDesigner, openDraft } from '@draflow/rule-designer';
 
 const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
 const workflow = createWorkflow({
@@ -219,7 +220,10 @@ const tableRun = await new ExecutionEngine({
 const tableHit = /** @type {any} */ (tableRun.runData['r']?.[0]?.output?.['main']?.[0]?.[0]?.json?.['rule'])?.hit;
 if (tableRun.status !== 'success' || JSON.stringify(tableHit) !== '{"kind":"row","id":"long-delay","index":0}')
   throw new Error('Unexpected Rule Evaluate table result: ' + JSON.stringify(tableHit));
-// The rule designer's document model opens the same table and moves a row (R1c-01).
+// The rule designer's document model opens the same table and moves a row (R1c-01). Its main
+// entry defines no element, so it runs in Node (R1c-02).
+defineRuleDesigner();
+if (typeof globalThis.customElements !== 'undefined') throw new Error('Node has no custom elements to define');
 const draft = openDraft(routeTable.definition);
 const inserted = applyEdit(draft, { type: 'insertRow', index: 0, when: { field: 'delayDays', op: 'gte', value: 30 }, then: { approvalRoute: 'director' } });
 if (draft.status !== 'valid' || !inserted.ok || inserted.draft.status !== 'valid'
@@ -232,7 +236,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
       target: 'ES2022', lib: ['ES2022', 'DOM', 'DOM.Iterable'], module: 'ESNext', moduleResolution: 'Bundler',
       strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
     },
-    files: ['element.ts', 'vanilla.ts', 'headless.mjs'],
+    files: ['element.ts', 'vanilla.ts', 'rule-designer.ts', 'headless.mjs'],
   }, null, 2));
   try {
     run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], host);
@@ -242,7 +246,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
 
   const installed = join(host, 'node_modules', '@draflow') + sep;
   const sizes = [];
-  for (const entry of ['element.ts', 'vanilla.ts']) {
+  for (const entry of ['element.ts', 'vanilla.ts', 'rule-designer.ts']) {
     const result = await build({
       entryPoints: [join(host, entry)], absWorkingDir: host, bundle: true, write: false, format: 'esm',
       platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',

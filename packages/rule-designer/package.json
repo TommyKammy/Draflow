@@ -1,7 +1,7 @@
 {
   "name": "@draflow/rule-designer",
   "version": "0.1.0",
-  "description": "Optional Rule Designer and Simulator for Draflow rule definitions and decision tables, built on @draflow/rules.",
+  "description": "Optional Rule Designer and Simulator for Draflow rule definitions and decision tables, built on @draflow/rules. Includes the <draflow-rule-designer> custom element.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -9,13 +9,21 @@
     "url": "git+https://github.com/TommyKammy/Draflow.git",
     "directory": "packages/rule-designer"
   },
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/define.js",
+    "./src/define.ts"
+  ],
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "draflow-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./define": {
+      "draflow-source": "./src/define.ts",
+      "types": "./dist/define.d.ts",
+      "import": "./dist/define.js"
     }
   },
   "files": [
