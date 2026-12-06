@@ -53,6 +53,10 @@ it('takes numbers on the step the field renders and no expression nested in a st
   expect(read(0.51, null)).toMatchObject({ ignored: 0 });
   expect(read(2, null)).toMatchObject({ ignored: 0 });
   expect(read(1.234, null)).toMatchObject({ entries: [], ignored: 1 });
+  // Large values get no wider tolerance: half a step is still off it.
+  expect(read(50000.005, null)).toMatchObject({ entries: [], ignored: 1 });
+  expect(read(50000.01, null)).toMatchObject({ ignored: 0 });
+  expect(read(1e9 + 0.53, null)).toMatchObject({ ignored: 0 });
   expect(read(1.25, { destination: '={{ $json.destination }}' })).toMatchObject({ entries: [], ignored: 1 });
   expect(read(1.25, ['plain', ['={{ 1 }}']])).toMatchObject({ entries: [], ignored: 1 });
 });

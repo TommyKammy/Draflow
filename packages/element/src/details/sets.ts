@@ -102,8 +102,9 @@ function fits(field: ParamSchema | undefined, value: unknown): boolean {
 /** Whether the number input the field renders (`step` of 10^-precision from `min`) takes the value. */
 function onStep(value: number, base: number, precision: number | undefined): boolean {
   if (precision === undefined) return true;
-  const steps = (value - base) * 10 ** precision;
-  return Math.abs(steps - Math.round(steps)) <= 1e-7 * Math.max(1, Math.abs(steps));
+  // 15 significant digits drop the binary noise of the subtraction (0.51 - 0.5) and nothing
+  // a field could hold: 50000.005 at precision 2 stays 5000000.5 steps, off the step.
+  return Number.isInteger(Number(((value - base) * 10 ** precision).toPrecision(15)));
 }
 
 function isJson(value: unknown, depth = 0): boolean {
