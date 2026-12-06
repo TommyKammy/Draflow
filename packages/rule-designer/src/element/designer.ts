@@ -319,6 +319,8 @@ export function defineRuleDesigner(): void {
         return this.#edit([{ type: 'replaceCondition', at: pointer, condition: { ...current, value: list } as LeafCondition }], [`${pointer}#removeValue.${index}`, `${pointer}#removeValue.${index - 1}`, `${pointer}#addValue`]);
       }
       if (role === 'add' && leaf) {
+        // A rule's own condition that is missing or not a condition is replaced.
+        if (!group && !current && !this.#member(pointer)) return this.#edit([{ type: 'replaceCondition', at: pointer, condition: leaf }], `${pointer}#field`);
         if (group) {
           const next = `${pointer}/${group.kind}/${group.members.length}`;
           return this.#edit([{ type: 'insertCondition', group: pointer, index: group.members.length, condition: leaf }], `${next}#field`);
@@ -469,9 +471,24 @@ export function defineRuleDesigner(): void {
       if (group) return this.#group(pointer, group, context, member, position);
       const leaf = asLeaf(value);
       if (leaf) return this.#leaf(pointer, leaf, context, member, position);
-      // Not a condition at all: such a draft opens read-only, so this is only a safeguard.
-      const actions = context.editable && member ? h('div', { class: 'actions', 'data-slot': 'actions' }, ...this.#memberActions(pointer, member, context.t)) : false;
-      return h('div', { part: 'condition', 'data-pointer': pointer }, h('pre', { part: 'source' }, source(value)), this.#issueList(context.placed.get(pointer), context.t), actions);
+      // Not a condition: a rule without `when` (`missing_property`), or a value of another type
+      // (`invalid_type`). It is shown as it is; a member can be moved or removed, and a rule's
+      // own condition is replaced by a new one on the first field.
+      const { t, editable, fields } = context;
+      const missing = value === undefined;
+      const issues = context.placed.get(pointer);
+      const actions = h('div', { class: 'actions', 'data-slot': 'actions' });
+      if (editable && member) actions.append(...this.#memberActions(pointer, member, t));
+      else if (editable) {
+        actions.append(this.#button(t, missing ? 'Add condition' : 'Replace with a condition', `${pointer}#add`, { disabled: Object.keys(fields).length === 0, add: true }));
+      }
+      return h(
+        'div',
+        { part: 'condition', 'data-pointer': pointer },
+        missing ? h('p', { class: 'empty' }, t('No condition')) : h('pre', { part: 'source' }, source(value)),
+        this.#issueList(issues, t),
+        actions.childElementCount > 0 && actions,
+      );
     }
 
     #button(t: Translate, label: string, key: string, options: { disabled?: boolean; add?: boolean; name?: string } = {}) {

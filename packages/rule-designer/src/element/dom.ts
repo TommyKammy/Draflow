@@ -47,6 +47,11 @@ export function morph(from: Node, to: Node): void {
     const value = to.getAttribute(name)!;
     if (from.getAttribute(name) !== value) from.setAttribute(name, value);
   }
+  // What a control shows is its state, not an attribute. It is read before the children are
+  // matched: an option that is new is moved out of `to`, and a select left without its
+  // selected option would report another one.
+  const control = from instanceof HTMLInputElement || from instanceof HTMLTextAreaElement || from instanceof HTMLSelectElement;
+  const value = control ? (to as HTMLInputElement).value : undefined;
   // Children are matched in order. A keyed child that is further on (an issue list was
   // removed before it) is kept, and what lies between is removed; one that is not there (an
   // issue list was inserted) is inserted. Kept elements are never moved: moving one would
@@ -68,9 +73,5 @@ export function morph(from: Node, to: Node): void {
     index++;
   }
   while (from.childNodes.length > after.length) from.lastChild!.remove();
-  // What a control shows is its state, not an attribute.
-  if (from instanceof HTMLInputElement || from instanceof HTMLTextAreaElement || from instanceof HTMLSelectElement) {
-    const value = (to as HTMLInputElement).value;
-    if (from.value !== value) from.value = value;
-  }
+  if (value !== undefined && (from as HTMLInputElement).value !== value) (from as HTMLInputElement).value = value;
 }

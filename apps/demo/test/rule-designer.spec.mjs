@@ -326,6 +326,46 @@ test('shows shared references and very large definitions read-only in bounded te
   expect(wide).not.toContain('199999');
 });
 
+test('gives a rule without a condition, or with a malformed one, a first condition', async ({ page }) => {
+  const definition = rule();
+  delete definition.when;
+  const designer = await mount(page, definition);
+  await expect(designer.getByRole('status')).toHaveText('1 issue');
+  const conditions = designer.getByRole('region', { name: 'Conditions' });
+  await expect(conditions).toContainText('No condition');
+  await conditions.getByRole('button', { name: 'Add condition' }).click();
+  expect(await focused(page)).toBe('/when#field');
+  let sent = await changes(page);
+  expect(sent.at(-1).definition.when).toEqual({ field: 'priority', op: 'eq', value: '' });
+  expect(Object.keys(sent.at(-1).definition)).toEqual([...Object.keys(definition), 'when']);
+  expect(sent.at(-1).status).toBe('valid');
+
+  const replaced = rule();
+  // A group whose members are not a list is editable (`invalid_type`), and shown as it is.
+  replaced.when = { all: 3 };
+  await designer.evaluate((element, definition) => { element.definition = definition; }, replaced);
+  await expect(designer.getByRole('status')).toHaveText('1 issue');
+  await expect(conditions.locator('[part~=source]')).toContainText('"all": 3');
+  await conditions.getByRole('button', { name: 'Replace with a condition' }).click();
+  expect(await focused(page)).toBe('/when#field');
+  sent = await changes(page);
+  expect(sent.at(-1).definition.when).toEqual({ field: 'priority', op: 'eq', value: '' });
+  expect(Object.keys(sent.at(-1).definition)).toEqual(Object.keys(replaced));
+});
+
+test('shows the field a newly assigned definition selects, when its schema adds that field', async ({ page }) => {
+  const designer = await mount(page, rule());
+  const field = designer.locator('[data-focus="/when/all/0#field"]');
+  await expect(field).toHaveValue('priority');
+  const next = rule();
+  // The new field's option is past the old ones: it is moved over, not patched in place.
+  next.inputSchema.fields = { ...next.inputSchema.fields, zone: { type: 'string', required: true, nullable: false } };
+  next.when.all[0] = { field: 'zone', op: 'eq', value: 'east' };
+  await designer.evaluate((element, definition) => { element.definition = definition; }, next);
+  await expect(field).toHaveValue('zone');
+  await expect(designer.locator('[data-focus="/when/all/0#value"]')).toHaveValue('east');
+});
+
 test('opens a definition it cannot read read-only, and keeps it as it was', async ({ page }) => {
   const definition = rule();
   definition.when.all[0] = { field: 'priority', op: 'matches', value: 'h.*' };

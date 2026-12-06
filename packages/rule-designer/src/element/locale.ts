@@ -34,6 +34,8 @@ const japanese: Record<string, string> = {
   'Choose an operator': '演算子を選ぶ',
   'unknown field': '不明な項目',
   'Add condition': '条件を追加',
+  'Replace with a condition': '条件に置き換える',
+  'No condition': '条件がありません',
   'Add group': 'グループを追加',
   Ungroup: 'グループを解除',
   'Move up': '上へ移動',
