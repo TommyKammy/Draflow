@@ -54,9 +54,10 @@ Prood の文書（Draflow との境界を書いた ADR など、置き場所は 
 Draflow の CI は Prood の固定コミットを checkout し、次を直接 import している。
 
 - `packages/application/dist/index.js` の `createDraflowHostAdapter`・`createWorkflowApprovalUseCases`・`createWorkUseCases`・`createSystemIdGenerator`・`deliverNext`
-- `apps/server/dist/index.js` の `selectDatabaseClient` と、`packages/persistence/postgres/dist/index.js`
+- `apps/server/dist/index.js` の `selectDatabaseClient`・`createApp`・`createNodeAppListener`・`mountWebShellAssets` と、`packages/persistence/postgres/dist/index.js`
 - `tests/contracts/prood-conformance-host.ts` の `openProodConformanceHost`
 - U-01・U-02 の画面の試験が開く `tests/contracts/prood-u01-app.ts` の `openProodU01App`
+- 画面の試験が開くページとその表示：`/automation/review`（ルールの試し）と、`/projects/:projectId/automation` から開く統合 Automation Studio（ルールの試験・公開・実行履歴・Keep / Undo・停止）。ボタンやラベルの文言で操作するので、ルートの廃止・移動と文言の変更も含む（H2-P2 で追記。Prood #54 で単独のエディタのルートが統合 Studio への転送になったことは、知らせのないまま Draflow の試験を壊した）
 
 これらの名前・引数・戻り値の形を変えるときは、PR の本文に「Draflow への影響」として書く。R2-P1 の `resolveRule` のように、同期の戻り値を Promise に変える変更もこれに含む。Draflow の試験を壊す変更は、実装の前に知らせる。
 

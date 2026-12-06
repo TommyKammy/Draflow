@@ -150,8 +150,8 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | H2-03 | キットの再割当の契約（完了） | 同上 | 第5節の `reassignment` の case |
 | H2-04 | キットの委任の契約（完了） | 同上 | 第5節の `delegation` の case |
 | H2-05 | 縦断試験（完了） | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
-| H2-P1 | Prood の差し戻し・再割当・委任（依頼書：[h2-p1-handoff.md](h2-p1-handoff.md)） | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
-| H2-P2 | Prood での縦断 | Draflow の `prood-integration` | H2-05 の試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
+| H2-P1 | Prood の差し戻し・再割当・委任（依頼書：[h2-p1-handoff.md](h2-p1-handoff.md)）（完了） | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
+| H2-P2 | Prood での縦断（完了） | Draflow の `prood-integration` | H2-05 の試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
 
 **順序：**
 - H2-00 を最初に出す（PO の決定を記録済み）。
@@ -317,3 +317,34 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
   - 指示文
 - **基準の版：** Draflow main `8b866f8`、Prood main `c2a10ae`。
 - **tarball：** キット 0.5.0（`fa2709df…`）。2回作って、同じ sha256 になることを確かめた。`@draflow/rules` 0.1.0 は取り込み済みのものと同じ sha256 なので、差し替えは要らない。
+
+### H2-P1（Prood、完了）
+
+Prood #55 が `619ccf7` で main に入った（2026-12-06）。Draflow は報告を Prood の main で確かめた。
+
+- **キット：** Prood は Draflow `8b866f8` のキット 0.5.0 を取り込んだ。tarball の sha256 は `fa2709df…`（120,625 B）で依頼書と同じ、Prood 側のパッチはない。`@draflow/rules` 0.1.0 は変わらない。
+- **実装：**
+  - 差し戻し：回答に `return` を足した。どの集約方式でも、1件の `return` で `rejected` と `returned` で終わる。`reason` は差し戻しのときだけ、決定イベント・`approvals.query`・`approvals.cancel`・receipt に載る。
+  - 再割当：migration v32 で `task_approval_reassignments` を足した。管理者だけが、未回答の割当を移せる。期限・ポリシー・集約方式は変わらない。決定イベントと配送は出さず、監査の outbox だけに残す。
+  - 委任：`approval_delegations` を足した。回答には `on_behalf_of_user_id` と `slot_user_id` を持たせ、`slot_user_id` で一意にした（依頼書の、委任した人ごとに一意にする案）。
+- **Draflow への影響：** Prood の報告では、Draflow の CI が import する入口の形は変わらない。決定に `reason` が増えるのは差し戻しのときだけである。
+- **キットの結果（Prood の報告）：** 80 件すべて pass、`skipped` なし。SQLite、PostgreSQL 16、PostgreSQL 18 で確かめた。
+- **Prood の CI：** PR の時点では、すべて pass。main の `619ccf7` では、PostgreSQL 18 の job が1件だけ落ちた。SSE の書込み遅延の SLA 試験で、p95 114 ms が 50 ms の上限を超えた。同じ job の契約の試験 40 ファイル（キットの 80 件を含む）は通っている。H2-P1 とは関係のない、時間に依存する試験である。
+
+### H2-P2（Prood での縦断、完了）
+
+- **固定コミット：** CI の `prood-integration` の Prood を `9ac62ff` から `619ccf7` に上げた。
+- **`9ac62ff..619ccf7` の Draflow への影響：**
+  - 画面の試験 `apps/demo/test/prood-studio.spec.mjs` が壊れた。原因は H2-P1 ではなく、その前の Prood #54（`c2a10ae`、27H-2）である（`a28c310` では通ることを確かめた）。
+    - #54 で、単独のルールエディタのルート（`/automation`、`/projects/:projectId/automation`）が、統合 Automation Studio（`/?project=…&view=automation`）への転送になった。Prood の説明では、Stage 4 の複合アクションや HTTP の項目を単独のエディタが落とさないためである。単独のエディタの bundle は残っているが、もう開くルートがない。
+    - この変更は「Draflow への影響」として知らされなかった。[R2-P2 の依頼書](r2-p2-prood-handoff.md)の第4節の入口の一覧に、画面の試験が開くページと、`apps/server/dist/index.js` の `createApp`・`createNodeAppListener`・`mountWebShellAssets` が入っていなかったためである。一覧に足した。
+  - 試験は統合 Studio 向けに書き直した。範囲は前と同じである。
+    - 単独のエディタのルートが、そのプロジェクトの Automation の画面を開くこと。
+    - 「In Progress に移ったら担当者を自分にする」ルールを試すと、書込みは何も起きないこと（outbox と `automation_deliveries` が変わらない）。
+    - 委任して公開し、実行の結果が実行履歴（ルールの全イベントと、タスクで絞ったもの）に出ること。
+    - 2つのタブで Keep と Undo を同時に押すと、片方が 200、もう片方が 409 になり、決定が1件だけ残ること。
+    - ルールを止めると、停止として表示されること。
+  - ボタンは前と同じくキーボードで押す。
+- **確かめたこと：** Prood `619ccf7` の上で、CI の `prood-integration` と同じ組み合わせを手元で実行した。
+  - node の試験：SQLite で 79 件 pass。PostgreSQL 18 では、business 系 2 件と、i1a・i1b・r2・h2・prood-worker の 77 件が pass した。`skipped` はなく、H2-05 の3件も Prood の上で両方とも通る。
+  - Playwright：SQLite で7件、PostgreSQL で U-01・U-02 の5件が通る。書き直した Studio の試験は、8回続けて通る。
