@@ -5,9 +5,9 @@
     "rootDir": "src",
     "composite": true,
     "tsBuildInfoFile": "dist/.tsbuildinfo",
-    // The document model (R1c-01) is pure: no DOM or Node globals. R1c-02 adds the
-    // custom element in its own files.
-    "lib": ["ES2022"],
+    // The document model (R1c-01) is pure: no DOM or Node globals (test/boundary.test.ts).
+    // The custom element (R1c-02) lives in src/element and src/define.ts and uses the DOM.
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": []
   },
   "include": ["src"],

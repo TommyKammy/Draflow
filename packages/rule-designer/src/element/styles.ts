@@ -1,0 +1,67 @@
+/**
+ * The designer's styles. Hosts theme it with the same public `--draflow-*` properties as
+ * `<draflow-editor>` (docs/embedding.md) and style its parts with `::part()`
+ * (docs/rule-designer.md); everything below reads the private tokens set on `.designer`.
+ */
+export const styles = `
+  :host { display:block }
+  :host([hidden]) { display:none }
+  .designer { --surface:var(--draflow-background, Canvas); --text:var(--draflow-text, CanvasText);
+    --accent:var(--draflow-accent, #1f6f50); --on-accent:var(--draflow-on-accent, #fff);
+    --ok:var(--draflow-success, #1f7a4d); --error:var(--draflow-error, #c0392b); --warning:var(--draflow-warning, #b25e09);
+    --line:var(--draflow-border, color-mix(in srgb, var(--text) 13%, var(--surface)));
+    --line-strong:var(--draflow-border-strong, color-mix(in srgb, var(--text) 24%, var(--surface)));
+    --muted:var(--draflow-muted, color-mix(in srgb, var(--text) 64%, var(--surface)));
+    --font:var(--draflow-font-family, "Inter", system-ui, sans-serif);
+    --mono:var(--draflow-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    --radius:var(--draflow-radius, 12px);
+    color-scheme:light dark; box-sizing:border-box; background:var(--surface); color:var(--text);
+    border:1px solid var(--line); border-radius:var(--radius); padding:16px; font:14px/1.5 var(--font) }
+  [data-theme=light] { color-scheme:light }
+  [data-theme=dark] { color-scheme:dark }
+  .designer *, .designer *::before, .designer *::after { box-sizing:border-box }
+  .designer [hidden] { display:none !important }
+  h2, h3, p { margin:0 }
+  header { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px;
+    padding-bottom:12px; border-bottom:1px solid var(--line) }
+  h2 { font-size:15px; font-weight:600; overflow-wrap:anywhere }
+  h3 { font-size:13px; font-weight:600; margin:16px 0 8px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em }
+  [part~=status] { font-size:12px; color:var(--muted) }
+  [part~=status][data-status=invalid] { color:var(--error) }
+  [part~=status][data-status=readOnly] { color:var(--warning) }
+  .notice { margin-top:12px; padding:8px 12px; border-inline-start:3px solid var(--warning);
+    background:color-mix(in srgb, var(--warning) 8%, var(--surface)) }
+  .details { display:grid; gap:8px; margin-top:12px }
+  label { display:grid; gap:2px; font-size:12px; color:var(--muted) }
+  label > :is(input, select, textarea) { color:var(--text) }
+  :is(input, select, textarea) { font:inherit; font-size:14px; min-height:32px; padding:4px 8px; color:var(--text);
+    background:var(--surface); border:1px solid var(--line-strong); border-radius:6px; min-width:0 }
+  textarea { resize:vertical; min-height:56px }
+  :is(input, select, textarea):disabled { opacity:.75 }
+  :is(input, select, textarea)[aria-invalid=true] { border-color:var(--error) }
+  :where(button, select, input, textarea):focus-visible { outline:2px solid Highlight; outline-offset:2px }
+  button { font:inherit; font-size:13px; min-height:32px; padding:4px 10px; cursor:pointer; color:var(--text);
+    background:transparent; border:1px solid var(--line-strong); border-radius:6px }
+  button:disabled { opacity:.5; cursor:default }
+  [part~=add-button] { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 45%, var(--surface)) }
+  ol { list-style:none; margin:0; padding:0; display:grid; gap:8px }
+  [part~=group] { margin:0; padding:8px 12px 12px; border:1px solid var(--line); border-radius:8px;
+    background:color-mix(in srgb, var(--text) 2%, var(--surface)) }
+  [part~=group] > legend { padding:0 4px }
+  [part~=group] > legend label { display:flex; align-items:center; gap:6px }
+  [part~=condition] { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; padding:8px;
+    border:1px solid var(--line); border-radius:8px; background:var(--surface) }
+  [part~=condition] > label { flex:1 1 9rem }
+  .actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px }
+  [part~=condition] > .actions { margin-top:0; flex:none }
+  .member { display:grid; gap:4px }
+  .member > .actions { justify-content:flex-end; margin-top:0 }
+  [part~=issues] { margin:8px 0 0; padding:0; list-style:none; display:grid; gap:2px }
+  [part~=issue] { color:var(--error); font-size:12px }
+  [part~=issue]::before { content:"• " }
+  .local-error { flex-basis:100%; color:var(--error); font-size:12px }
+  .local-error:empty { display:none }
+  [part~=source] { margin:0; padding:12px; overflow:auto; max-height:24rem; font:12px/1.5 var(--mono); white-space:pre-wrap;
+    overflow-wrap:anywhere; background:color-mix(in srgb, var(--text) 5%, var(--surface)); border-radius:6px }
+  .empty { color:var(--muted); font-size:13px }
+`;
