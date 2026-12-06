@@ -48,6 +48,19 @@ describe('changing a condition', () => {
     expect(withOperator({ field: 'urgent', op: 'isNull' }, 'eq', fields)).toEqual({ field: 'urgent', op: 'eq', value: true });
   });
 
+  it('keeps an empty "is one of" list empty, since it matches nothing', () => {
+    const empty: LeafCondition = { field: 'amount', op: 'in', value: [] };
+    const both = { ...fields, count: { type: 'number', required: true, nullable: false } } as const;
+    expect(withField(empty, 'count', both)).toEqual({ field: 'count', op: 'in', value: [] });
+    expect(withField({ field: 'priority', op: 'in', value: [] }, 'note', fields)).toEqual({ field: 'note', op: 'in', value: [] });
+    expect(withOperator(empty, 'in', fields)).toEqual(empty);
+    // Values all of another type leave none: the new field's default stands in.
+    expect(withField({ field: 'priority', op: 'in', value: ['a'] }, 'amount', fields)).toEqual({ field: 'amount', op: 'in', value: [0] });
+    expect(withField({ field: 'amount', op: 'in', value: [3] }, 'note', fields)).toEqual({ field: 'note', op: 'in', value: [''] });
+    // Another operator takes one value: the default.
+    expect(withOperator(empty, 'eq', fields)).toEqual({ field: 'amount', op: 'eq', value: 0 });
+  });
+
   it('replaces a value of another type with the default instead of converting it', () => {
     expect(withOperator({ field: 'priority', op: 'eq', value: 3 }, 'neq', fields)).toEqual({ field: 'priority', op: 'neq', value: '' });
     expect(withOperator({ field: 'priority', op: 'in', value: [3, 'a'] }, 'in', fields)).toEqual({ field: 'priority', op: 'in', value: ['a'] });
@@ -73,6 +86,13 @@ describe('values from inputs', () => {
       expect(parseScalar(text, 'number'), text).toEqual({ ok: false, reason: 'not_exact' });
     }
     expect(parseScalar('9007199254740991.0', 'number')).toEqual({ ok: true, value: 9007199254740991 });
+    // A fraction that would round to an integer is refused, so the check can still say `not_integer`.
+    for (const text of ['9007199254740990.5', '4503599627370495.75', '1e-400', '-1E-400']) {
+      expect(parseScalar(text, 'number'), text).toEqual({ ok: false, reason: 'not_exact' });
+    }
+    for (const [text, value] of [['1.50e1', 15], ['1.5E1', 15], ['150e-1', 15], ['0e-400', 0], ['0.5', 0.5], ['5e-1', 0.5], ['2.5', 2.5], [`0e-${'9'.repeat(400)}`, 0]] as const) {
+      expect(parseScalar(text, 'number'), text).toEqual({ ok: true, value });
+    }
     for (const text of ['', 'abc', '0x10', '1,000', 'Infinity', 'NaN', '1e999']) expect(parseScalar(text, 'number'), text).toEqual({ ok: false, reason: 'not_a_number' });
     expect(Object.is((parseScalar('-0', 'number') as { value: number }).value, -0)).toBe(true);
     expect(Object.is((parseScalar('0', 'number') as { value: number }).value, 0)).toBe(true);

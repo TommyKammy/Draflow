@@ -71,6 +71,8 @@ export function withOperator(leaf: LeafCondition, op: Operator, fields: Fields):
   const current = 'value' in leaf ? leaf.value : undefined;
   const values = Array.isArray(current) ? current : current === undefined ? [] : [current];
   if (op === 'in') {
+    // An empty list is a value of its own (it matches nothing), not a value that is missing.
+    if (Array.isArray(current) && current.length === 0) return { field: leaf.field, op, value: [] };
     const kept = values.filter((value) => ofType(value, field));
     return { field: leaf.field, op, value: kept.length > 0 ? kept : [defaultValue(field)] };
   }
@@ -89,7 +91,9 @@ export function withField(leaf: LeafCondition, id: string, fields: Fields): Leaf
   // Values of another type are replaced by the new field's default, never converted.
   const current = 'value' in leaf ? leaf.value : undefined;
   const values = (Array.isArray(current) ? current : current === undefined ? [] : [current]).filter((value) => ofType(value, field));
-  return withOperator({ field: id, op: 'in', value: values } as LeafCondition, op, fields);
+  // An empty list stays empty; values that were all of another type leave none, and take the default.
+  const kept = values.length > 0 || (Array.isArray(current) && current.length === 0) ? { value: values } : {};
+  return withOperator({ field: id, op: 'in', ...kept } as LeafCondition, op, fields);
 }
 
 export type ParseFailure = 'not_a_number' | 'not_exact' | 'not_a_boolean';
@@ -97,10 +101,20 @@ export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: ParseFailu
 
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
+/** Whether decimal `text` (matching `NUMBER`) names an integer: no non-zero digit after its point. */
+function namesInteger(text: string): boolean {
+  const [, mantissa = '', exponent = '0'] = /^[+-]?([^e]*)(?:e(.*))?$/i.exec(text)!;
+  const [whole = '', fraction = ''] = mantissa.split('.');
+  const point = whole.length + Number(exponent);
+  // An exponent too large to place the point leaves no digit after it; too small, all of them.
+  if (!Number.isFinite(point)) return point > 0 || /^0*$/.test(whole + fraction);
+  return /^0*$/.test((whole + fraction).slice(Math.max(point, 0)));
+}
+
 /**
  * The value `text` stands for, as a field of `type` takes it. Numbers are never rounded:
- * an integer written past the safe range would change on the way to a number, so it is
- * refused rather than stored as another integer, in any notation. Whether a number suits an integer field is
+ * an integer written past the safe range, or a fraction that would round to an integer,
+ * would change on the way to a number, so it is refused rather than stored as another value. Whether a number suits an integer field is
  * the check's to say (`not_integer`), at the condition (R-11).
  */
 export function parseScalar(text: string, type: FieldType): Parsed<Scalar> {
@@ -113,8 +127,10 @@ export function parseScalar(text: string, type: FieldType): Parsed<Scalar> {
   const value = Number(trimmed);
   if (!Number.isFinite(value)) return { ok: false, reason: 'not_a_number' };
   // Past the safe range, neighbouring integers share one number, however the value is written
-  // (`9007199254740993`, `9007199254740993.0`, `9.007199254740993e15`).
-  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return { ok: false, reason: 'not_exact' };
+  // (`9007199254740993`, `9007199254740993.0`, `9.007199254740993e15`). And a fraction can round
+  // to an integer (`9007199254740990.5`, `1e-400`): the check would then take it as one, with
+  // another threshold than was written, instead of reporting `not_integer`.
+  if (Number.isInteger(value) && (!Number.isSafeInteger(value) || !namesInteger(trimmed))) return { ok: false, reason: 'not_exact' };
   return { ok: true, value: Object.is(value, -0) && !trimmed.startsWith('-') ? 0 : value };
 }
 
