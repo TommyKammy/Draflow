@@ -290,6 +290,27 @@ test("keeps a text value's carriage returns, which a text area shows as line bre
   expect(sent[0].definition.when.all[1].value).toEqual(['x\ry\r\nz', 'w']);
 });
 
+test('keeps typed text through renders for labels, locale, theme and limits, but not a new definition', async ({ page }) => {
+  const designer = await mount(page, rule());
+  const value = designer.locator('[data-focus="/when/all/0#value"]');
+  await value.fill('typed');
+  await designer.evaluate((element) => {
+    element.fieldLabels = { priority: { label: 'Level' } };
+    element.setAttribute('locale', 'ja');
+    element.setAttribute('theme', 'dark');
+    element.options = { limits: {} };
+  });
+  await expect(value).toHaveValue('typed');
+  await expect(value).toBeFocused();
+  expect(await changes(page)).toEqual([]);
+  await value.press('Enter');
+  expect((await changes(page)).map((change) => change.definition.when.all[0].value)).toEqual(['typed']);
+  // A definition the host assigns replaces what was typed.
+  await value.fill('discarded');
+  await designer.evaluate((element, definition) => { element.definition = definition; }, rule());
+  await expect(value).toHaveValue('high');
+});
+
 test('completes a condition that lacks its field or operator, and keeps the member buttons', async ({ page }) => {
   const definition = rule();
   definition.when.all[0] = { op: 'eq', value: 'high' };

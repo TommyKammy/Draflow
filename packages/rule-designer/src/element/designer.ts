@@ -170,6 +170,12 @@ export function defineRuleDesigner(): void {
     #root: ShadowRoot | undefined;
     /** Text typed into a value that is not a value, by control key, until the next edit. */
     #pending = new Map<string, { text: string; message: string }>();
+    /**
+     * Text typed into a control and not yet committed (a value commits on Enter or `change`),
+     * by control key. A render for the host's labels, locale, theme or limits keeps it; an
+     * edit or a newly assigned definition replaces it.
+     */
+    #typed = new Map<string, string>();
     #ids = 0;
 
     get definition(): unknown {
@@ -179,6 +185,7 @@ export function defineRuleDesigner(): void {
     }
     set definition(value: unknown) {
       this.#pending.clear();
+      this.#typed.clear();
       this.#draft = value === undefined ? undefined : openDraft(value, this.#options);
       this.#render();
     }
@@ -245,6 +252,8 @@ export function defineRuleDesigner(): void {
       root.addEventListener('input', (event) => {
         const control = event.target;
         if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(control.value);
+        const key = (control as HTMLElement).dataset['focus'];
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined) this.#typed.set(key, control.value);
       });
       root.addEventListener('click', (event) => {
         const button = (event.target as Element).closest?.('button');
@@ -275,7 +284,7 @@ export function defineRuleDesigner(): void {
       if (!document_) return;
       if (key === 'title' || key === 'description') {
         const current = typeof document_[key] === 'string' ? document_[key] : '';
-        if (control.value === current) return;
+        if (control.value === current) return void this.#typed.delete(key);
         return this.#edit([{ type: key === 'title' ? 'setTitle' : 'setDescription', value: control.value === '' ? undefined : control.value }]);
       }
       const [pointer, role] = splitKey(key);
@@ -323,6 +332,7 @@ export function defineRuleDesigner(): void {
       if (this.#setValue(pointer, role, leaf, value)) return;
       // Back to the stored value: nothing changes; show it as stored.
       this.#pending.delete(key);
+      this.#typed.delete(key);
       this.#render();
     }
 
@@ -391,6 +401,7 @@ export function defineRuleDesigner(): void {
       }
       this.#draft = draft;
       this.#pending.clear();
+      this.#typed.clear();
       this.#render(focus);
       const detail: RuleChangeDetail = { definition: clonePlain(draft.document), kind: draft.kind, status: draft.status, issues: draft.issues.map((issue) => ({ ...issue })) };
       this.dispatchEvent(new CustomEvent('draflow-rule-change', { bubbles: true, composed: true, detail }));
@@ -416,6 +427,13 @@ export function defineRuleDesigner(): void {
       this.#ids = 0;
       const next = h('div', { part: 'designer', class: 'designer', lang: locale, 'data-theme': theme === 'light' || theme === 'dark' ? theme : 'auto' });
       if (this.#draft) next.append(...this.#content(this.#draft, t).filter((node): node is Node => node !== false));
+      // What is typed and not yet committed stays as typed.
+      for (const control of next.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[data-focus], textarea[data-focus]')) {
+        const typed = this.#typed.get(control.dataset['focus']!);
+        if (typed === undefined) continue;
+        control.value = typed;
+        if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(typed);
+      }
       const shown = root.querySelector('.designer');
       if (shown) morph(shown, next);
       else root.append(next);
