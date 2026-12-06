@@ -12,6 +12,8 @@ const type: NodeType = {
     { name: 'revision', label: 'Revision', type: 'number', min: 1, precision: 0 },
     { name: 'kind', label: 'Kind', type: 'select', options: [{ label: 'Rule', value: 'rule' }] },
     { name: 'extra', label: 'Extra', type: 'json' },
+    { name: 'rate', label: 'Rate', type: 'number', min: 0.5, precision: 2 },
+    { name: 'config', label: 'Config', type: 'json' },
   ],
   parameterSets: [{ name: 'pin', label: 'Pin', parameters: ['id', 'revision', 'kind'] }],
 };
@@ -38,6 +40,18 @@ it('keeps the entries that give every parameter of the set a value its field tak
   expect(list.state === 'done' && list.entries[0]!.values).not.toBe(good.values);
   expect(readEntries({ length: 0 }, type, set)).toEqual({ state: 'failed' });
   expect(readEntries([], type, set)).toEqual({ state: 'done', entries: [], ignored: 0 });
+});
+
+it('takes numbers on the step the field renders and no expression nested in a structured value', () => {
+  const other = { name: 'other', label: 'Other', parameters: ['rate', 'config'] };
+  const read = (rate: unknown, config: unknown) => readEntries([entry({ rate, config })], type, other);
+  expect(read(1.25, { destination: 'queue', tags: ['a'] })).toMatchObject({ entries: [{ values: { rate: 1.25 } }], ignored: 0 });
+  // The input's step is 0.01 counted from min (0.5): 0.51 and 2 are on it, 1.234 is not.
+  expect(read(0.51, null)).toMatchObject({ ignored: 0 });
+  expect(read(2, null)).toMatchObject({ ignored: 0 });
+  expect(read(1.234, null)).toMatchObject({ entries: [], ignored: 1 });
+  expect(read(1.25, { destination: '={{ $json.destination }}' })).toMatchObject({ entries: [], ignored: 1 });
+  expect(read(1.25, ['plain', ['={{ 1 }}']])).toMatchObject({ entries: [], ignored: 1 });
 });
 
 it('asks the host once per opened node, after the render, and drops an answer for an older list', async () => {

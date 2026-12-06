@@ -77,13 +77,13 @@ export function readEntries(value: unknown, type: NodeType, set: ParameterSet): 
   return { state: 'done', entries, ignored };
 }
 
-/** Whether a host value can stand in a field as it is, never as an expression. */
+/** Whether a host value can stand in a field as it is: no string in it, at any depth, is an expression. */
 function fits(field: ParamSchema | undefined, value: unknown): boolean {
   if (!field) return false;
   switch (field.type) {
     case 'number':
       return typeof value === 'number' && Number.isFinite(value) && (field.min === undefined || value >= field.min) &&
-        (field.max === undefined || value <= field.max) && (field.precision !== 0 || Number.isInteger(value));
+        (field.max === undefined || value <= field.max) && onStep(value, field.min ?? 0, field.precision);
     case 'boolean':
       return typeof value === 'boolean';
     case 'select':
@@ -91,13 +91,21 @@ function fits(field: ParamSchema | undefined, value: unknown): boolean {
     case 'string': case 'text': case 'code': case 'hidden':
       return typeof value === 'string' && !value.startsWith('=');
     default:
-      return isJson(value) && !(typeof value === 'string' && value.startsWith('='));
+      return isJson(value);
   }
+}
+
+/** Whether the number input the field renders (`step` of 10^-precision from `min`) takes the value. */
+function onStep(value: number, base: number, precision: number | undefined): boolean {
+  if (precision === undefined) return true;
+  const steps = (value - base) * 10 ** precision;
+  return Math.abs(steps - Math.round(steps)) <= 1e-7 * Math.max(1, Math.abs(steps));
 }
 
 function isJson(value: unknown, depth = 0): boolean {
   if (depth > 32) return false;
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'string') return !value.startsWith('=');
+  if (value === null || typeof value === 'boolean') return true;
   if (typeof value === 'number') return Number.isFinite(value);
   if (Array.isArray(value)) return value.every(item => isJson(item, depth + 1));
   return isPlainObject(value) && Object.values(value).every(item => isJson(item, depth + 1));

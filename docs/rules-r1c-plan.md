@@ -320,9 +320,13 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - ホストの関数は描画の中では呼ばず、ノード詳細を開くたびに組ごとに1回呼ぶ。答えが来ると選択欄だけを描き直すので、入力中の欄の文字とフォーカスは残る。`loadParameterSets` の差し替えと開き直しで読み直し、古い一覧の答えは捨てる。
   - 項目は、組のすべてのパラメーターの値を持ち、ほかを含まず、値が欄の型に合うものだけを並べる（数値の `min`・`max`・`precision`、select の選択肢、`=` で始まらない文字列）。ホストの値を式として評価しないためである。合わない項目の数を示す。
   - 選ぶと組のパラメーターをすべて1回の編集で書く。元に戻すと3項目がまとめて戻る。値が一覧のどれとも一致しないときは「一覧にない値」、読めないときは「一覧を読み込めませんでした。」と出し、下の欄で手入力できる。一覧を渡さないホストでは選択欄を出さない。`readonly` では選べない。
+- **Codex の指摘への対応：**
+  - 項目を選んだ後に3項目の欄を手で直しても、選択欄が前の項目を示したままだった。値の編集のたびに選択欄だけを描き直す（編集中の欄は置き換えない）。
+  - JSON などの構造のある値の中に `=` で始まる文字列があると、その項目を受け付け、実行時に式として評価されていた。入れ子の文字列も確かめる。
+  - 数値の `precision` が 0 以外のとき、欄の刻み（`min` から 10^-precision）に乗らない値を受け付け、選んでも保存されなかった。すべての `precision` で刻みを確かめる。
 - **境界：** element は `@draflow/rules`・`@draflow/rule-node`・`@draflow/rule-designer` に依存しない（`packages/rule-node/test/boundary.test.ts` に試験を足した）。core に足したのは宣言の型と登録時の検査だけで、engine の動作は変わらない。
 - **文書：** [embedding.md](embedding.md#rule-evaluate-ノードをつなぐ) に「Rule Evaluate ノードをつなぐ」を足した。例は `pnpm package:check` で、インストールした packages に対して型検査する。ADR 0002 の「エディターは未対応」に、R1c-06 で加えたことを追記した。
 - **試験：**
-  - Node：`packages/core/test/parameters.test.ts`（登録時の検査）、`packages/element/test/parameter-sets.test.ts`（2件。使える項目の判定、描画の後に1回だけ呼ぶこと、古い答えを捨てること、失敗）、`packages/rule-node/test/node.test.ts`（組の宣言と登録）、`boundary.test.ts`（element の依存）。
-  - ブラウザ：`apps/demo/test/editor-rule-node.spec.mjs`（4件）。出荷する Rule Evaluate ノード（`packages/rule-node/dist`）を demo のエディタに登録する。読み込み中、入力中の欄の保持、項目の並びと使えない項目の数、選んだときの3項目と文書、元に戻す、開き直しでの読み直しと古い答えの破棄、読込の失敗、一覧のないホストでの手入力、On Error の選択肢（Rule Evaluate と Set）、使えないモードを持つ文書（日本語）、`readonly`。5回の繰り返しで安定。
-- **確かめたこと：** `pnpm typecheck`、vitest 806件、`pnpm size`、`pnpm package:check`、ブラウザ試験（全体 144件）。
+  - Node：`packages/core/test/parameters.test.ts`（登録時の検査）、`packages/element/test/parameter-sets.test.ts`（3件。数値の刻みと入れ子の式、使える項目の判定、描画の後に1回だけ呼ぶこと、古い答えを捨てること、失敗）、`packages/rule-node/test/node.test.ts`（組の宣言と登録）、`boundary.test.ts`（element の依存）。
+  - ブラウザ：`apps/demo/test/editor-rule-node.spec.mjs`（4件）。出荷する Rule Evaluate ノード（`packages/rule-node/dist`）を demo のエディタに登録する。読み込み中、入力中の欄の保持、項目の並びと使えない項目の数、選んだときの3項目と文書、手で直したときの選択欄、元に戻す、開き直しでの読み直しと古い答えの破棄、読込の失敗、一覧のないホストでの手入力、On Error の選択肢（Rule Evaluate と Set）、使えないモードを持つ文書（日本語）、`readonly`。5回の繰り返しで安定。
+- **確かめたこと：** `pnpm typecheck`、vitest 807件、`pnpm size`、`pnpm package:check`、ブラウザ試験（全体 144件）。

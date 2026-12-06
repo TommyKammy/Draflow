@@ -91,11 +91,25 @@ test('a published rule chosen from the host list fills the three pinning paramet
   expect(await parameters(page)).toEqual({ ruleId: 'routing', revision: 2, contentDigest: digest(2) });
   await dialog.getByLabel('Published rule').selectOption({ label: 'Routing — revision 3' });
   expect(await parameters(page)).toEqual({ ruleId: 'routing', revision: 3, contentDigest: digest(3) });
+  // A value typed by hand is no longer the chosen entry; the field keeps its focus.
+  await dialog.getByLabel('Published revision').fill('4');
+  await expect(dialog.getByLabel('Published rule').locator('option:checked')).toHaveText('Other values');
+  await expect(dialog.getByLabel('Published revision')).toBeFocused();
+  await dialog.getByLabel('Published revision').fill('3');
+  await expect(dialog.getByLabel('Published rule').locator('option:checked')).toHaveText('Routing — revision 3');
   await dialog.getByRole('button', { name: 'Close' }).click();
-
-  // One choice is one step to undo: all three go back together.
-  await page.locator('draflow-editor').evaluate((e) => { e.undo(); });
-  expect(await parameters(page)).toEqual({ ruleId: 'routing', revision: 2, contentDigest: digest(2) });
+  // One choice is one step to undo: stepping back through the typed revisions (which the
+  // history may merge), the step past the choice of revision 3 restores all three of revision 2.
+  const steps = await page.locator('draflow-editor').evaluate((e) => {
+    const pin = () => e.workflow.nodes.find((n) => n.id === 'rule').parameters;
+    const seen = [pin()];
+    while (seen.length < 6 && seen.at(-1).revision !== 2) { e.undo(); seen.push(pin()); }
+    return seen;
+  });
+  expect(steps.slice(-2)).toEqual([
+    { ruleId: 'routing', revision: 3, contentDigest: digest(3) },
+    { ruleId: 'routing', revision: 2, contentDigest: digest(2) },
+  ]);
 
   // The list is read again for each opening, and an answer for an older list is dropped.
   await page.locator('[data-node-id=rule]').dblclick();

@@ -285,6 +285,8 @@ export function nodeDetails(actions: Actions, t: Translate) {
     editingControl = control;
     pending = true;
     if (redraw || (draft && fieldNames !== signature(draft) && canRedraw())) renderForm();
+    // A value typed by hand may no longer be the chosen entry: redraw the choosers alone.
+    else for (const draw of setSlots) draw();
     flush();
   }
   function close() {
