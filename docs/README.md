@@ -21,6 +21,7 @@
 - [Rules R2 plan](./rules-r2-plan.md) — Rules Management: FIRST/UNIQUE decision tables, the digest rule, diffs, saved tests, host-owned publication, issue split
 - [Prood R2-P1 handoff](./r2-p1-handoff.md) — what Prood implements to store and publish rule definitions, kit 0.4.0 `rule-publication` as its pass criteria, the tarballs to vendor
 - [Prood R2-P2 follow-up](./r2-p2-prood-handoff.md) — after R2-P2: a headless publication API in Prood, the legacy digest note, and how Prood flags changes to the entries Draflow's CI imports
+- [Prood H2-P1 handoff](./h2-p1-handoff.md) — what Prood implements for send-back, reassignment and delegation, kit 0.5.0's 14 cases as its pass criteria, the tarball to vendor
 
 ## Decisions
 
