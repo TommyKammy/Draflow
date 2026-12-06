@@ -37,6 +37,7 @@ export const styles = `
   :is(input, select, textarea) { font:inherit; font-size:14px; min-height:32px; padding:4px 8px; color:var(--text);
     background:var(--surface); border:1px solid var(--line-strong); border-radius:6px; min-width:0 }
   textarea { resize:vertical; min-height:56px }
+  textarea.value { min-height:32px; resize:none; overflow-wrap:anywhere }
   :is(input, select, textarea):disabled { opacity:.75 }
   :is(input, select, textarea)[aria-invalid=true] { border-color:var(--error) }
   :where(button, select, input, textarea):focus-visible { outline:2px solid Highlight; outline-offset:2px }

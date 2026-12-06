@@ -117,6 +117,16 @@ function source(value: unknown, depth = 0, walk: Walk = { open: new Set(), shown
   return `${array ? '[' : '{'}\n${items.join(',\n')}\n${close}${array ? ']' : '}'}`;
 }
 
+/**
+ * Whether a value control (`value`, or `value.N` for a list) still stands for `leaf`'s value.
+ * A control that the operator's change is removing reports its text on the way out (`change`
+ * fires as a focused control leaves the page); it must not overwrite the list that replaced it.
+ */
+const fits = (role: string, leaf: LeafCondition): boolean => (role === 'value') === (leaf.op !== 'in');
+
+/** The rows a text value's area takes: one per line. */
+const lines = (text: string): number => text.split('\n').length;
+
 /** A control's key is `pointer#role` (`/when/all/0#value`), or `title` and `description`. */
 function splitKey(key: string): [pointer: string, role: string] {
   const at = key.lastIndexOf('#');
@@ -221,11 +231,20 @@ export function defineRuleDesigner(): void {
       });
       root.addEventListener('keydown', (event) => {
         const control = event.target as HTMLElement;
-        // Enter commits a value at once.
+        const keyboard = event as KeyboardEvent;
+        // Enter commits a value at once; Shift+Enter starts a new line in a text value. An
+        // Enter that confirms an input method's composition is the input method's.
         const key = control.dataset['focus'];
-        if ((event as KeyboardEvent).key === 'Enter' && control instanceof HTMLInputElement && key !== undefined && /#value(?:\.\d+)?$/.test(key)) {
+        if (keyboard.key !== 'Enter' || keyboard.isComposing || keyboard.shiftKey || keyboard.altKey || keyboard.ctrlKey || keyboard.metaKey) return;
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined && /#value(?:\.\d+)?$/.test(key)) {
+          event.preventDefault();
           this.#commitValue(key, control);
         }
+      });
+      // A text value grows with its lines while it is typed or pasted into.
+      root.addEventListener('input', (event) => {
+        const control = event.target;
+        if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(control.value);
       });
       root.addEventListener('click', (event) => {
         const button = (event.target as Element).closest?.('button');
@@ -268,6 +287,7 @@ export function defineRuleDesigner(): void {
       if (role === 'field') return this.#edit([{ type: 'replaceCondition', at: pointer, condition: withField(leaf, control.value, fields) }]);
       if (role === 'op') return this.#edit([{ type: 'replaceCondition', at: pointer, condition: withOperator(leaf, control.value as Operator, fields) }]);
       if (role !== 'value' && !role.startsWith('value.')) return;
+      if (!fits(role, leaf)) return;
       if (control instanceof HTMLSelectElement) return this.#setValue(pointer, role, leaf, control.value === 'true');
       this.#commitValue(key, control);
     }
@@ -289,7 +309,7 @@ export function defineRuleDesigner(): void {
     #commitValue(key: string, control: HTMLInputElement | HTMLTextAreaElement) {
       const [pointer, role] = splitKey(key);
       const leaf = asLeaf(this.#at(pointer));
-      if (!leaf || !hasValue(leaf.op)) return;
+      if (!leaf || !hasValue(leaf.op) || !fits(role, leaf)) return;
       const parsed = parseScalar(control.value, fieldFor(leaf, fieldsOf(this.#draft!.document)).type);
       if (!parsed.ok) {
         const t = translator(this.#locale());
@@ -614,11 +634,14 @@ export function defineRuleDesigner(): void {
         select.value = typeof value === 'boolean' ? String(value) : '';
         return select;
       }
-      // A text input drops line breaks; a value that has some is edited in a text area.
+      // A text input drops the line breaks of what is pasted into it, so text is edited in a text
+      // area of one line that grows with its lines (Shift+Enter starts one), never changed on the
+      // way into the document. A number is one line.
       const text = pending?.text ?? formatScalar(value);
-      const input = text.includes('\n')
-        ? h('textarea', { part: 'control', 'data-focus': key, rows: String(text.split('\n').length), disabled: !editable })
-        : h('input', { part: 'control', 'data-focus': key, type: 'text', inputmode: type === 'number' ? 'decimal' : undefined, disabled: !editable });
+      const input =
+        type === 'string' || text.includes('\n')
+          ? h('textarea', { part: 'control', class: 'value', 'data-focus': key, rows: String(lines(text)), disabled: !editable })
+          : h('input', { part: 'control', 'data-focus': key, type: 'text', inputmode: 'decimal', disabled: !editable });
       input.value = text;
       if (pending) input.setAttribute('aria-invalid', 'true');
       return input;

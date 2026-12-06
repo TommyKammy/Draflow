@@ -240,6 +240,34 @@ test('edits each value of an "is one of" condition on its own, keeping the other
   ]);
 });
 
+test('takes text values with line breaks, pasted or typed, as they are', async ({ page }) => {
+  const designer = await mount(page, rule());
+  const first = designer.getByRole('group', { name: 'Condition 1', exact: true });
+  const value = first.getByLabel('Value');
+  // A pasted value keeps its line break; the area grows to show it.
+  await value.fill('');
+  await value.focus();
+  await page.keyboard.insertText('a\nb');
+  await expect(value).toHaveAttribute('rows', '2');
+  await page.keyboard.press('Enter');
+  // Shift+Enter starts a line; an Enter that confirms an input method's composition commits nothing.
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('c');
+  await value.evaluate((element) => element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, composed: true })));
+  await page.keyboard.press('Enter');
+  // A value added to a list starts on one line and takes line breaks the same way.
+  // The value area still has focus: leaving the page as the operator changes, it reports its
+  // text, which must not overwrite the new list.
+  await first.getByLabel('Operator').selectOption('in');
+  await first.getByRole('button', { name: 'Add value' }).click();
+  await expect.poll(() => focused(page)).toBe('/when/all/0#value.1');
+  await page.keyboard.insertText('x\ny');
+  await page.keyboard.press('Enter');
+  const sent = await changes(page);
+  expect(sent.map((change) => change.definition.when.all[0].value)).toEqual(['a\nb', 'a\nb\nc', ['a\nb\nc'], ['a\nb\nc', ''], ['a\nb\nc', 'x\ny']]);
+});
+
 test('completes a condition that lacks its field or operator, and keeps the member buttons', async ({ page }) => {
   const definition = rule();
   definition.when.all[0] = { op: 'eq', value: 'high' };
