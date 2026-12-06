@@ -15,6 +15,8 @@ export type GroupKind = 'all' | 'any';
 export type Edit =
   | { type: 'setTitle'; value: string | undefined }
   | { type: 'setDescription'; value: string | undefined }
+  /** The revision to publish the draft as: a whole number of 1 or more (R1c-05). */
+  | { type: 'setRevision'; value: number }
   /** Puts `condition` at `index` of the group at `group`, from 0 to the group's length. */
   | { type: 'insertCondition'; group: string; index: number; condition: Condition }
   /** Removes a member of a group. A rule's or row's own condition cannot be removed, only replaced. */
@@ -201,6 +203,9 @@ function edited(draft: Draft, edit: Edit): unknown | EditRefusal {
       if (edit.value !== undefined && typeof edit.value !== 'string') return 'invalid_value';
       return setKey(document, [], edit.type === 'setTitle' ? 'title' : 'description', edit.value);
     }
+    case 'setRevision':
+      if (!Number.isSafeInteger(edit.value) || edit.value < 1) return 'invalid_value';
+      return setKey(document, [], 'revision', edit.value);
     case 'insertCondition': {
       const array = groupArray(draft, edit.group);
       if (!array) return 'not_found';
