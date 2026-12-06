@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "composite": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    // The document model (R1c-01) is pure: no DOM or Node globals. R1c-02 adds the
+    // custom element in its own files.
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src"],
+  "references": [{ "path": "../rules" }]
+}

@@ -120,7 +120,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
 | R1c-00 | 本書の決定の記録（完了） | `docs/rules-r1c-plan.md`、`docs/adr/0006-rule-designer.md` | D-R1c-1〜D-R1c-5 の PO の決定が記録される |
-| R1c-01 | 文書のモデル（DOM なし） | `packages/rule-designer/src/model/*` | 操作の純粋関数、D-R1c-4 の3分類、往復の判定（第4節）を Node の試験で確かめる。`metadata`・未知の内容を保つ |
+| R1c-01 | 文書のモデル（DOM なし）（完了） | `packages/rule-designer/src/model/*` | 操作の純粋関数、D-R1c-4 の3分類、往復の判定（第4節）を Node の試験で確かめる。`metadata`・未知の内容を保つ |
 | R1c-02 | 条件ビルダー（規則） | `packages/rule-designer/src/*` | `all`・`any` と葉の編集。field は schema から、演算子は型に合うものだけ、値は型どおり。誤りを該当箇所に示す。キーボード・`theme`・`locale`・部品名 |
 | R1c-03 | 決定表の編集 | 同上 | 行の追加・削除・並べ替え、`hitPolicy`・`default`、出力の型。行の ID を保つ |
 | R1c-04 | Simulator | 同上 | サンプル入力の欄（schema から作る）、評価の結果と trace、ヒットした行。保存テストの実行と、サンプルからの case の作成 |
@@ -147,7 +147,8 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 
 ## 7. 計測
 
-- **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、R1c-02 の計測値 +20% を予算にする。R1c-03〜R1c-05 で改める。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
+- **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
+  - **R1c-01：** 文書のモデルだけで 3.22 KB（3,300 B）gzip（Codex の指摘への対応で、値の厳密な検査と読める深さの上限を足した後。最初は 3,121 B）。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
 - **画面の速さ：** 上限いっぱいの定義（条件 256、行 256）で、初回の表示と、1回の編集から再検査・再表示までの時間を、headless Chromium で計測する。予算は R1c-02・R1c-03 の計測で決め、`bench` に置く。
 
 ## 8. R1c でやらないこと
@@ -172,3 +173,32 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 
 - PO は 2026-12-06 に D-R1c-1〜D-R1c-5 をすべて推奨案どおりに決定した。
 - 決定は [ADR 0006](adr/0006-rule-designer.md) に記録した。ADR 0002 の「エディターは未対応」と、ADR 0005 の「管理画面（PO 決定）」に、R1c で扱う形を追記した。
+
+### R1c-01（文書のモデル）
+
+- **パッケージ：** `packages/rule-designer`（`@draflow/rule-designer` 0.1.0）を足した。依存は `@draflow/rules` だけで、R1c-01 の部分は DOM・IO・時計を使わない（tsconfig の `lib` は ES2022 だけ）。
+- **draft：** `openDraft(document, { limits, tableLimits })` が、ホストの読み込んだ定義を開く。
+  - 種類は `schema` で決める（`rule`・`decisionTable`・`unknown`）。`schema` は自身のデータ項目として読み、getter は実行しない（getter の文書は plain data でないので読取専用）。
+  - 状態は `valid`・`invalid`・`readOnly`（D-R1c-4）。
+    - 読めるかどうかは、上限を外した検査で文書の形だけを見て決める。ホストの上限を超えた定義は `invalid` で、読取専用にはしない。
+    - 読取専用になるのは、`unsupported_version`、未知の演算子・項目・ヒットポリシー・field の型、条件として読めない値、plain data でない値、検査の件数の上限（100件）を超えたとき、または Designer が編集しない部分（schema、`id`、`revision` など）の誤りである。決定表の `rows` がない、または配列でないときも、行の操作が届かないので読取専用にする（空の配列は行を足して直せるので、編集できる誤り）。
+    - 規則の `then` と `outputSchema` の片方だけがあるときは、`then` を足すか消して直せるので、編集できる誤りとして扱う。規則や行に `when` がないときも、条件を置けば直せるので編集できる誤りとする。
+    - 入れ子は条件の深さ 256（既定の上限の16倍、JSON の入れ子で 520）までを読む。それより深い文書は、条件でも `metadata` でも読取専用にする。検査と写しの手間が有限になり、深い文書でスタックやメモリーが尽きない（深さ 50,000 の `metadata` でも開ける）。
+  - 読める定義は写して持つ（キーの順序と `-0` を保つ）。読取専用の定義は、渡された値をそのまま持ち、写さない。
+  - `issues` は、ホストの上限での `@draflow/rules` の検査結果である。パスは JSON Pointer で、編集の場所の指し方と同じ。
+- **編集：** `applyEdit(draft, edit)` が新しい draft を返し、渡した draft は変えない。
+  - 操作は、条件の挿入・削除・移動・置換、グループの種類の変更・包む・ほどく、出力の設定・削除、行の挿入・削除・移動、`default`・`hitPolicy`・`title`・`description` の設定である。場所は issue と同じ JSON Pointer で指す。
+  - 写すのは、変えた部分までの経路だけである。ほかの部分（`metadata` を含む）は開いたときの値のままで、キーの順序も変わらない。
+  - 行を足すときは、表のどの行とも重ならない ID（`row-N`）を作る。既存の行の ID は変えない。
+  - 結果を毎回検査し直す。誤りが残る編集（空のグループ、整数でない値など）は受け付けて、`invalid` として示す。値は丸めない（R-11）。
+  - 次の編集は受け付けない：
+    - 読めない内容が残る編集（未知の演算子、未知のヒットポリシーなど）は `unreadable_result`。Designer は、開けないものを書かない。
+    - plain data でない値（`Date`、関数、`NaN`、自分を含む値、同じオブジェクトを2回以上含む値（共有された参照は写すたびに増え、小さな値でも指数的に大きくなる。headless の検査も拒否する）、穴のある配列、getter、列挙できない項目、symbol のキー、プロトタイプに届くキー（`__proto__`・`constructor`・`prototype`。代入するとキーが消えて検査を通ってしまう）、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
+  - `replaceCondition` は、ない `when`（規則の根、行の根）にも条件を置ける。ほかの操作は、ある条件だけを指す。
+- **補助：** `operatorsFor(field)` は、field に使える演算子を返す。検査が受け付ける組み合わせと一致することを、すべての field と演算子で確かめた。
+- **試験：** `packages/rule-designer/test/model.test.ts`（46件）と `boundary.test.ts`（4件）。
+  - 編集せずに開いた文書は、`canonicalJson` が同じで、`diffDefinitions` の変更がない。1か所の編集では、`diffDefinitions` にその変更だけが出る。
+  - JSON で保存して開き直しても、同じ文書になる（R-09）。開いた値は凍結しても書き換えられない。
+  - 読取専用になる17の場合と、循環する値、読める深さを超える文書（深さ 50,000 まで）。
+- **配布物：** `package:check` に足した。tarball から入れた `@draflow/rule-designer` が決定表を開き、行を足す。
+- **確かめたこと：** `pnpm typecheck`、vitest 761件、`pnpm size`、`pnpm package:check`。

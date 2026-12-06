@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { gzipSync } from 'node:zlib';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const packages = ['core', 'nodes', 'rules', 'rule-node', 'human-task'];
+const packages = ['core', 'nodes', 'rules', 'rule-node', 'rule-designer', 'human-task'];
 
 function walk(directory) {
   const files = [];
@@ -122,6 +122,25 @@ if (ruleNodeInputs.some((input) => !input.startsWith('packages/rule-node/'))) {
   console.log(`rule-node bundled code outside its package: ${ruleNodeInputs.join(', ')}`);
   process.exitCode = 1;
 }
+// The rule designer with @draflow/rules and its subpaths external: its own code only.
+// Budget: the R1c-01 measurement of the document model (3.05 KB) plus 20%, revised as R1c-02
+// onwards add the element; see docs/rules-r1c-plan.md.
+const ruleDesignerBundle = await build({
+  entryPoints: [join(root, 'packages/rule-designer/dist/index.js')],
+  bundle: true,
+  write: false,
+  minify: true,
+  format: 'esm',
+  target: 'es2022',
+  platform: 'browser',
+  external: ['@draflow/rules', '@draflow/rules/table', '@draflow/rules/manage'],
+  metafile: true,
+});
+const ruleDesignerInputs = Object.keys(ruleDesignerBundle.metafile.inputs);
+if (ruleDesignerInputs.some((input) => !input.startsWith('packages/rule-designer/'))) {
+  console.log(`rule-designer bundled code outside its package: ${ruleDesignerInputs.join(', ')}`);
+  process.exitCode = 1;
+}
 // The approval node and its contract. It takes only types from @draflow/core, so no
 // other module may be bundled. Budget: the H1a-02 measurement (1.65 KB) plus 20%; see
 // docs/h1a-plan.md.
@@ -150,6 +169,7 @@ for (const [name, bytes, budget] of [
   ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 7.3],
   ['rules/manage (bundled alone)', gzipSync(manageBundle.outputFiles[0].contents).length, 11.5],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.4],
+  ['rule-designer (external rules)', gzipSync(ruleDesignerBundle.outputFiles[0].contents).length, 3.7],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],
 ]) {

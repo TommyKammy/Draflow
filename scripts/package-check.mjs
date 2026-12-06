@@ -37,7 +37,7 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // Published packages. host-conformance is never published; step 5 packs it on its own.
-const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'human-task', 'host-command'];
+const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'rule-designer', 'human-task', 'host-command'];
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
@@ -105,6 +105,7 @@ import { MemoryWorkflowStore } from '@draflow/storage';
 import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
 import { APPROVAL_NODE_TYPE, approvalNode } from '@draflow/human-task';
 import { HOST_COMMAND_NODE_TYPE } from '@draflow/host-command';
+import { applyEdit, openDraft } from '@draflow/rule-designer';
 
 const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode]);
 const workflow = createWorkflow({
@@ -218,7 +219,13 @@ const tableRun = await new ExecutionEngine({
 const tableHit = /** @type {any} */ (tableRun.runData['r']?.[0]?.output?.['main']?.[0]?.[0]?.json?.['rule'])?.hit;
 if (tableRun.status !== 'success' || JSON.stringify(tableHit) !== '{"kind":"row","id":"long-delay","index":0}')
   throw new Error('Unexpected Rule Evaluate table result: ' + JSON.stringify(tableHit));
-console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluate routed 1 item to Matched, by a rule and by a decision table row');
+// The rule designer's document model opens the same table and moves a row (R1c-01).
+const draft = openDraft(routeTable.definition);
+const inserted = applyEdit(draft, { type: 'insertRow', index: 0, when: { field: 'delayDays', op: 'gte', value: 30 }, then: { approvalRoute: 'director' } });
+if (draft.status !== 'valid' || !inserted.ok || inserted.draft.status !== 'valid'
+  || JSON.stringify(/** @type {any} */ (inserted.draft.document).rows.map((/** @type {any} */ row) => row.id)) !== '["row-2","long-delay"]')
+  throw new Error('Unexpected rule designer draft: ' + JSON.stringify(inserted));
+console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluate routed 1 item to Matched, by a rule and by a decision table row; the rule designer inserted a row');
 `);
   writeFileSync(join(host, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
