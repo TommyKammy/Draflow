@@ -134,6 +134,21 @@ export function asLeaf(value: unknown): LeafCondition | undefined {
   return leaf as unknown as LeafCondition;
 }
 
+/**
+ * `text`, read from a text area, with the line breaks of `stored` (the value it was showing)
+ * put back. A text area holds every line break as `\n`, so a value with `\r\n` or `\r` would
+ * otherwise change on the way back though nobody touched it, and match other inputs (strings
+ * are compared exactly). A value whose breaks are all `\r\n`, or all `\r`, keeps that break in
+ * every line; one with mixed breaks is kept when its text is unchanged, and takes the text's
+ * `\n` once edited.
+ */
+export function withLineBreaks(text: string, stored: unknown): string {
+  if (typeof stored !== 'string' || !stored.includes('\r')) return text;
+  const breaks = new Set(stored.match(/\r\n|\r|\n/g));
+  if (breaks.size === 1) return text.replace(/\n/g, [...breaks][0]!);
+  return text === stored.replace(/\r\n?/g, '\n') ? stored : text;
+}
+
 /** A value as its input shows it; `-0` keeps its sign. */
 export function formatScalar(value: unknown): string {
   if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value);

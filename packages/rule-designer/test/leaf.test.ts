@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldSchema, LeafCondition } from '@draflow/rules';
-import { asLeaf, fieldFor, fieldsOf, formatScalar, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withOperator } from '../src/leaf.js';
+import { asLeaf, fieldFor, fieldsOf, formatScalar, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withLineBreaks, withOperator } from '../src/leaf.js';
 
 const fields: Record<string, FieldSchema> = {
   priority: { type: 'string', required: true, nullable: false },
@@ -96,6 +96,19 @@ describe('values from inputs', () => {
     expect(operatorChoices(missing, fields)).toEqual(['eq', 'neq', 'in', '']);
     expect(withOperator(missing, 'eq', fields)).toEqual({ field: 'priority', op: 'eq', value: 'x' });
     expect(withField(asLeaf({ op: 'gte', value: 5 })!, 'amount', fields)).toEqual({ field: 'amount', op: 'gte', value: 5 });
+  });
+
+  it("puts a text value's own line breaks back, since a text area holds them all as \\n", () => {
+    expect(withLineBreaks('a\nb', 'a\r\nb')).toBe('a\r\nb');
+    expect(withLineBreaks('a\nb\nc', 'a\r\nb')).toBe('a\r\nb\r\nc');
+    expect(withLineBreaks('a\nbc', 'a\rb')).toBe('a\rbc');
+    // Mixed breaks are kept while the text is unchanged, and become \n once it is edited.
+    expect(withLineBreaks('x\ny\nz', 'x\ry\r\nz')).toBe('x\ry\r\nz');
+    expect(withLineBreaks('x\ny\nzz', 'x\ry\r\nz')).toBe('x\ny\nzz');
+    // Values without \r, and values that are not text, leave the text as typed.
+    expect(withLineBreaks('a\nb', 'a\nb')).toBe('a\nb');
+    expect(withLineBreaks('a\nb', 3)).toBe('a\nb');
+    expect(withLineBreaks('a\nb', undefined)).toBe('a\nb');
   });
 
   it('shows values as their inputs hold them', () => {

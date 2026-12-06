@@ -1,7 +1,7 @@
 import type { Condition, DecisionIssue, LeafCondition, Operator } from '@draflow/rules';
 import { openDraft, type Draft, type DraftKind, type DraftOptions, type DraftStatus } from '../draft.js';
 import { applyEdit, type Edit, type GroupKind } from '../edits.js';
-import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withOperator, type Fields, type ParseFailure } from '../leaf.js';
+import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withLineBreaks, withOperator, type Fields, type ParseFailure } from '../leaf.js';
 import { clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
 import { h, morph } from './dom.js';
 import { GROUP_LABELS, OPERATOR_LABELS, issueMessage, translator, type Translate } from './locale.js';
@@ -316,7 +316,11 @@ export function defineRuleDesigner(): void {
         this.#pending.set(key, { text: control.value, message: t(PARSE_MESSAGES[parsed.reason]) });
         return this.#render();
       }
-      if (this.#setValue(pointer, role, leaf, parsed.value)) return;
+      // A text area holds line breaks as `\n`: the value's own breaks are put back.
+      const current = 'value' in leaf ? leaf.value : undefined;
+      const stored = role === 'value' ? current : Array.isArray(current) ? current[Number(role.slice('value.'.length))] : undefined;
+      const value = typeof parsed.value === 'string' ? withLineBreaks(parsed.value, stored) : parsed.value;
+      if (this.#setValue(pointer, role, leaf, value)) return;
       // Back to the stored value: nothing changes; show it as stored.
       this.#pending.delete(key);
       this.#render();

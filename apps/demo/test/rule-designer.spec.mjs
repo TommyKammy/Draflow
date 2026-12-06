@@ -268,6 +268,28 @@ test('takes text values with line breaks, pasted or typed, as they are', async (
   expect(sent.map((change) => change.definition.when.all[0].value)).toEqual(['a\nb', 'a\nb\nc', ['a\nb\nc'], ['a\nb\nc', ''], ['a\nb\nc', 'x\ny']]);
 });
 
+test("keeps a text value's carriage returns, which a text area shows as line breaks", async ({ page }) => {
+  const definition = rule();
+  definition.when.all[0] = { field: 'priority', op: 'eq', value: 'a\r\nb' };
+  definition.when.all[1] = { field: 'region', op: 'in', value: ['x\ry\r\nz', 'w'] };
+  const designer = await mount(page, definition);
+  const first = designer.getByRole('group', { name: 'Condition 1', exact: true });
+  const second = designer.getByRole('group', { name: 'Condition 2', exact: true });
+  await expect(first.getByLabel('Value')).toHaveValue('a\nb');
+  // Committed untouched, nothing changes.
+  await first.getByLabel('Value').press('Enter');
+  await second.getByLabel('Value 1', { exact: true }).press('Enter');
+  expect(await changes(page)).toEqual([]);
+  // Edited, the value keeps its own line break in every line.
+  await first.getByLabel('Value').press('End');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('c');
+  await page.keyboard.press('Enter');
+  const sent = await changes(page);
+  expect(sent.map((change) => change.definition.when.all[0].value)).toEqual(['a\r\nb\r\nc']);
+  expect(sent[0].definition.when.all[1].value).toEqual(['x\ry\r\nz', 'w']);
+});
+
 test('completes a condition that lacks its field or operator, and keeps the member buttons', async ({ page }) => {
   const definition = rule();
   definition.when.all[0] = { op: 'eq', value: 'high' };
