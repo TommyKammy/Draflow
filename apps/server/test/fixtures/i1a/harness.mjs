@@ -33,8 +33,9 @@ export const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + 
  * policies of the two due-date change routes from a scene, and `changeSetPolicies` those of
  * the two change-set routes with the step they approve at. `skip` says why the host cannot
  * run the tests yet, as the conformance kit skips a case whose capability a host lacks,
- * `skipChangeSets` why it cannot run the I1b tests, and `skipRules` why it cannot run the R2
- * tests, which publish decision tables at the host.
+ * `skipChangeSets` why it cannot run the I1b tests, `skipRules` why it cannot run the R2
+ * tests, which publish decision tables at the host, and `skipH2` why it cannot run the H2
+ * tests, which send back, reassign and delegate at the host.
  */
 export const testHostDriver = {
   name: 'test host',
@@ -49,10 +50,13 @@ export const testHostDriver = {
   changeSetPolicies: (scene) => ({ adminPolicy: scene.policy, leadPolicy: scene.policy, approvalStepId: scene.approvalStepId }),
   skipChangeSets: false,
   skipRules: false,
+  skipH2: false,
 };
 
 /** What the reference flow needs of a host beyond approvals (I1a-01a). */
 const CAPABILITIES = ['workflowDelivery', 'commands'];
+/** What the H2 tests need of a host beyond that (kit 0.5.0). */
+const H2_CAPABILITIES = ['sendBack', 'reassignment', 'delegation'];
 
 /**
  * Prood, through its own conformance host (`tests/contracts/prood-conformance-host.ts` in
@@ -73,17 +77,20 @@ export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
       approvalStepId: 'reviewer',
     }),
   };
-  if (!checkout) return { ...driver, skip: 'PROOD_CHECKOUT is not set', skipChangeSets: 'PROOD_CHECKOUT is not set', skipRules: 'PROOD_CHECKOUT is not set' };
+  if (!checkout) {
+    const skip = 'PROOD_CHECKOUT is not set';
+    return { ...driver, skip, skipChangeSets: skip, skipRules: skip, skipH2: skip };
+  }
   const file = resolve(checkout, 'tests/contracts/prood-conformance-host.ts');
   if (!existsSync(file)) {
     const skip = 'the Prood checkout has no conformance host';
-    return { ...driver, skip, skipChangeSets: skip, skipRules: skip };
+    return { ...driver, skip, skipChangeSets: skip, skipRules: skip, skipH2: skip };
   }
   // Prood's host is TypeScript source, which Node loads only with type stripping: on by
   // default from Node 22.18, and behind --experimental-strip-types from 22.6.
   if (!process.features.typescript) {
     const skip = 'this Node cannot load TypeScript: use Node 22.18 or later, or set NODE_OPTIONS=--experimental-strip-types';
-    return { ...driver, skip, skipChangeSets: skip, skipRules: skip };
+    return { ...driver, skip, skipChangeSets: skip, skipRules: skip, skipH2: skip };
   }
   const { openProodConformanceHost } = await import(pathToFileURL(file).href);
   const create = () => openProodConformanceHost({ driver: process.env.PROOD_TEST_DB === 'postgres' ? 'postgres' : 'sqlite' });
@@ -91,6 +98,7 @@ export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
   const missing = CAPABILITIES.filter((capability) => !probe[capability]);
   const changeSets = Boolean(probe.changeSets);
   const rules = Boolean(probe.rulePublication);
+  const h2 = H2_CAPABILITIES.filter((capability) => !probe[capability]);
   await probe.close?.();
   const skip = missing.length > 0 && `Prood's host has no ${missing.join(' or ')} yet (I1a-01a)`;
   return {
@@ -99,6 +107,7 @@ export async function proodDriver(checkout = process.env.PROOD_CHECKOUT) {
     skip,
     skipChangeSets: skip || (!changeSets && "Prood's host holds no change sets yet (I1b-04)"),
     skipRules: skip || (!rules && "Prood's host publishes no rule definitions yet (R2-P1)"),
+    skipH2: skip || (h2.length > 0 && `Prood's host has no ${h2.join(', ')} yet (H2-P1)`),
   };
 }
 

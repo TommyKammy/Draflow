@@ -149,10 +149,10 @@ jobs:
           PROOD_EFFECTS_CHECKOUT: ${{ github.workspace }}/.prood
           PROOD_CHECKOUT: ${{ github.workspace }}/.prood
         run: |
-          node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs apps/server/test/i1b.test.mjs apps/server/test/i1b-faults.test.mjs apps/server/test/r2.test.mjs apps/server/test/prood-worker.test.mjs
+          node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs apps/server/test/i1b.test.mjs apps/server/test/i1b-faults.test.mjs apps/server/test/r2.test.mjs apps/server/test/h2.test.mjs apps/server/test/prood-worker.test.mjs
           DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/prood-business.test.mjs apps/server/test/business-effects.test.mjs
           # I1a, I1b and R2 with both Draflow's ledger and the host on PostgreSQL (P-01).
-          PROOD_TEST_DB=postgres DATABASE_URL=postgres://postgres:local-ci-only@localhost:5432/postgres DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs apps/server/test/i1b.test.mjs apps/server/test/i1b-faults.test.mjs apps/server/test/r2.test.mjs apps/server/test/prood-worker.test.mjs
+          PROOD_TEST_DB=postgres DATABASE_URL=postgres://postgres:local-ci-only@localhost:5432/postgres DRAFLOW_TEST_POSTGRES=postgres://postgres:local-ci-only@localhost:5432/postgres node --test --test-concurrency=1 apps/server/test/i1a.test.mjs apps/server/test/i1a-faults.test.mjs apps/server/test/i1b.test.mjs apps/server/test/i1b-faults.test.mjs apps/server/test/r2.test.mjs apps/server/test/h2.test.mjs apps/server/test/prood-worker.test.mjs
           pnpm exec playwright install --with-deps chromium
           pnpm exec playwright test prood-rule.spec.mjs prood-studio.spec.mjs prood-u01.spec.mjs prood-u02.spec.mjs
           PROOD_TEST_DB=postgres DATABASE_URL=postgres://postgres:local-ci-only@localhost:5432/postgres pnpm exec playwright test prood-u01.spec.mjs prood-u02.spec.mjs
