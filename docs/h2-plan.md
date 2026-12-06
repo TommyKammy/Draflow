@@ -126,7 +126,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | --- | --- | --- |
 | `sendBack` | `answer` の回答の種類に `return` を足す | 単独承認での差し戻しが `rejected`・`returned` で終わり、決定イベントと receipt に理由が載る。ALL・ANY での差し戻し（D-H2-3）。終端後の差し戻しは conflict。差し戻した operation への適用コマンドは拒否される。同じ申請者の再申請は新しい operation になる |
 | `reassignment` | `reassign({ tenantId, actor, requestId, from, to, reason, requestKey })`（`requestKey` は H2-03 で足した） | 管理者による移動の後、新しい担当者の回答で集約が進む。前の担当者は回答できない。回答済みの割当、終端の task、申請者・別の割当を持つ人・別ワークスペースの人への移動、管理者でない人の操作は拒否される。期限は変わらない。receipt に移動の履歴が残る。移動では決定イベントが出ない |
-| `delegation` | `delegate({ tenantId, from, to, startsAt, endsAt })` と `revokeDelegation` | 期間中の代理の回答が委任した人の割当として数えられ、receipt に回答した人と代理元が残る。本人の回答の後の代理の回答と、その逆は拒否される。期間外・取消後・代理人の権限失効後は拒否される。代理人が申請者か別の割当を持つ場合は拒否される |
+| `delegation` | `delegate({ tenantId, from, to, startsAt, endsAt, requestKey })` と `revokeDelegation`。代理の回答は `answer` の `onBehalfOf`（`requestKey` と `onBehalfOf` は H2-04 で決めた） | 期間中の代理の回答が委任した人の割当として数えられ、receipt に回答した人と代理元が残る。本人の回答の後の代理の回答と、その逆は拒否される。期間外・取消後・代理人の権限失効後は拒否される。代理人が申請者か別の割当を持つ場合は拒否される |
 
 - **`Receipt` の拡張：** `decisions` の各回答に代理元（`onBehalfOf`）を、receipt に割当の移動の履歴（`reassignments`）を足す。決定イベントの `decision`（キットの `ApprovalDecision`）と `Receipt` に `reason` を足す。`AnswerInput` の `answer` に `return` を足す。
 - **テスト用ホスト：** 3つの capability を持つ。持たない形でも作れるようにし、`skipped` を確かめる。
@@ -148,7 +148,7 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
 | H2-01 | 決定の理由 `returned`（完了） | `packages/human-task/src/approval.ts`、`node.ts`、`apps/server/src/host.ts`（決定イベントの受付） | `reason` のある決定とない決定の両方で、承認ノードが正しい出力に流れ、`json.approval.reason` が載る。知らない値、`rejected` 以外への `reason` は拒否される。H-A11・H-A12 の試験が変わらず通る |
 | H2-02 | キットの差し戻しの契約（kit 0.5.0）（完了） | `packages/host-conformance/src/*`、テスト用ホスト | 第5節の `sendBack` の case。テスト用ホストが合格し、契約を破るホストを検出する |
 | H2-03 | キットの再割当の契約（完了） | 同上 | 第5節の `reassignment` の case |
-| H2-04 | キットの委任の契約 | 同上 | 第5節の `delegation` の case |
+| H2-04 | キットの委任の契約（完了） | 同上 | 第5節の `delegation` の case |
 | H2-05 | 縦断試験 | `apps/server/test/h2.test.mjs`、`apps/server/test/fixtures/h2/*` | 第6節の試験がテスト用ホストで通る。Prood は capability を持つまで理由付きで `skipped` |
 | H2-P1 | Prood の差し戻し・再割当・委任 | Prood（承認記録、回答・割当の use case、画面または API） | キット 0.5.0 の3つの capability の case に、SQLite と PostgreSQL で合格する。依頼書と tarball で渡す |
 | H2-P2 | Prood での縦断 | Draflow の `prood-integration` | H2-05 の試験を Prood の上で `skipped` なしで通す。CI の Prood の固定コミットを上げる |
@@ -246,3 +246,39 @@ PO は D-H2-1〜D-H2-5 を、すべて推奨案どおりに決定した。
   - `pnpm typecheck`
   - `pnpm package:check`（キットの tarball だけで 76 件が通る）
 - **版：** キットは 0.5.0 のままである（H2-02 で上げた）。
+
+### H2-04（キットの委任の契約）
+
+- **型：** `Delegation`（`delegate` と `revokeDelegation`）、`DelegateInput`、`DelegateOutcome`（`delegated`・`conflict`・`refused`）、`DelegateRefusal`、`RevokeDelegationOutcome` を足した。
+  - `AnswerInput` に任意の `onBehalfOf` を足した。代理人は、誰の代理で回答するかを明示する。ホストが推測しないので、本人の回答と代理の回答が混ざらない。
+  - `Receipt` の各回答を `ReceiptDecision` にし、任意の `onBehalfOf` を持たせた。`actor` は回答した人、`onBehalfOf` は代理元である。
+  - `DelegateInput` には `requestKey` を持たせた。同じ key で同じ委任を送り直すと、同じ `delegationId` が `replayed: true` で返る。別の委任なら `conflict` になる。
+  - 第5節の案になかった `onBehalfOf` と `requestKey` を、ここに記録する。
+- **委任の規則：**
+  - 期間は `startsAt` を含み、`endsAt` を含まない。
+  - 委任を設定できるのは、有効な利用者が自分の分だけである。代理人は、自分以外の有効な利用者に限る。
+  - 取り消せるのは、設定した本人だけである。2回目の取消は `replayed: true` になる。
+  - 代理の回答の時点で、期間・取消・代理人の権限を確かめる。代理人が申請者である場合と、同じ申請の別の割当を持つ場合は拒否する。
+  - 割当は委任した人のまま変わらない。本人と代理人の回答は合わせて1件である。
+  - 代理人がさらに委任しても、最初の承認者には届かない（再委任しない）。
+- **拒否の理由：** `delegate` の拒否は `forbidden`・`invalid_target`・`invalid_period` に固定した。代理の回答の拒否は、他の回答と同じく `denied` で、理由の文字列はホストが決める。
+- **capability：** `delegation`。持たないホストでは、その case が `skipped` になる。
+- **case（4件、`approval-record`）：**
+  - `delegation.answer`：代理の回答で申請が終わる。receipt の担当者は委任した人のままで、回答には `onBehalfOf` が載る。委任と回答の送り直し・key の衝突を確かめる。`onBehalfOf` のない代理人の回答と、代理の回答の後の本人の回答は通らない。
+  - `delegation.one-answer`：ALL で、本人と代理人のどちらかが先に回答したら、もう一方は conflict になる。同じ申請の別の担当者は代理人として回答できない。
+  - `delegation.period`：期間の前、期間の終わり、取消の後、代理人の権限の失効後は拒否する。拒否は申請を変えず、本人はその後も回答できる。期間と時計の進め方は、ホストの承認の期限（`scene.approvalMs`）から決める。
+  - `delegation.refused`：不正な委任（別ワークスペースの人による設定、自分や別ワークスペースの人への委任、空の期間、整数でない時刻）を拒否する。本人でない人の取消と、ない ID の取消も拒否する。再委任と、申請者による代理の回答も拒否する。正しい委任は、その後も使える。
+- **テスト用ホスト：** 既定で `delegation` を持つ。`createTestHost({ delegation: false })` は、`onBehalfOf` のある回答を `invalid_answer` で拒否する。`approvalMs` で承認の期限を変えられる。再割当の「回答済み」の判定は、代理の回答も代理元の回答として数えるように直した。
+- **契約を破るホストの検出：**
+  - 誰の代理の回答でも受け付けるホスト
+  - 申請者を代理人にできるホスト
+  - 委任の終わりを守らないホスト
+  - 取消を守らないホスト
+  - receipt から代理元を落とすホスト
+  - 本人と代理人の回答を別々に数えるホスト
+- **確かめたこと：**
+  - vitest 722 件（キットの試験に、`delegation` なしでの `skipped`、契約を破るホスト6種、承認の期限が1分のホストでの全 case の合格を追加）
+  - サーバーの試験 344 件 pass・57 件 skip
+  - `pnpm typecheck`
+  - `pnpm package:check`（キットの tarball だけで 80 件が通る）
+- **キット 0.5.0 の完成：** 3つの capability（`sendBack`・`reassignment`・`delegation`）と case 14件がそろった。0.4.0 までの case は変わらない。型に足した項目はどれも任意で、ほかには回答の種類に `return` が増えただけである。Prood には H2-P1 の依頼書と一緒に渡す。

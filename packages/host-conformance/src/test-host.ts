@@ -11,6 +11,9 @@ import type {
   CommandOutcome,
   ConformanceHost,
   DecisionEvent,
+  DelegateInput,
+  DelegateOutcome,
+  Delegation,
   Delivery,
   EditInput,
   ExecuteCommand,
@@ -123,7 +126,7 @@ interface Tenant {
   tasks: Map<string, Task>;
   keys: Map<string, string>;
   /** By request key. `result` is the task's result when the answer decided it. */
-  answers: Map<string, { requestId: string; actor: string; answer: string; result?: ApprovalResult }>;
+  answers: Map<string, { requestId: string; actor: string; answer: string; onBehalfOf?: string; result?: ApprovalResult }>;
   commands: Map<string, { fingerprint: string; outcome: CommandOutcome | CancelOperationOutcome | PortOutcome }>;
   decisionEvents: DecisionEvent[];
   businessEvents: BusinessEvent[];
@@ -134,6 +137,10 @@ interface Tenant {
   admins: Set<string>;
   /** Reassignments by request key: what was moved, to tell a resend from another move. */
   moves: Map<string, string>;
+  /** Delegations by ID. Revoked ones stay, marked. */
+  delegations: Map<string, { from: string; to: string; startsAt: number; endsAt: number; revoked: boolean }>;
+  /** Delegations by request key: what was asked, and the delegation it set. */
+  delegationKeys: Map<string, { fingerprint: string; delegationId: string }>;
   /** Users who may publish rule definitions, once `rulePublication.prepare` named one. */
   publishers: Set<string>;
   /** Published rule definitions: ID to revision to what was stored. Never changed or removed. */
@@ -173,6 +180,10 @@ export interface TestHostOptions {
   sendBack?: boolean;
   /** `false` makes a host without `reassignment`. */
   reassignment?: boolean;
+  /** `false` makes a host without `delegation`, which denies answers with `onBehalfOf`. */
+  delegation?: boolean;
+  /** How long an approval request stays open. Defaults to `TEST_HOST_APPROVAL_MS`. */
+  approvalMs?: number;
   /** With it, the test host publishes rule definitions (`rulePublication`); without it, it has no such capability. */
   checkPublication?(request: PublicationRequest): Promise<PublicationResult>;
 }
@@ -184,7 +195,8 @@ export interface TestHostOptions {
  * transaction would be in a real host. `idPrefix` keeps IDs apart when several test hosts
  * share one Draflow ledger. `multiApproval: false` makes it an H1a-level host, which
  * refuses policies that resolve to two or more approvers. `sendBack: false` makes a host
- * that denies `return` as an answer, and `reassignment: false` one without reassignment.
+ * that denies `return` as an answer, `reassignment: false` one without reassignment, and
+ * `delegation: false` one that denies answers with `onBehalfOf`.
  * With `checkPublication`, it publishes rule definitions per tenant: one publish at a time,
  * so the check and the store of a revision are one step.
  */
@@ -192,6 +204,8 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const multi = options.multiApproval ?? true;
   const returns = options.sendBack ?? true;
   const reassigns = options.reassignment ?? true;
+  const delegates = options.delegation ?? true;
+  const approvalMs = options.approvalMs ?? TEST_HOST_APPROVAL_MS;
   const answers = new Set(['approve', 'reject', ...(returns ? ['return'] : [])]);
   let now = options.start ?? Date.UTC(2027, 0, 4, 9);
   let sequence = 0;
@@ -406,7 +420,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
           assignees,
           answers: [],
           reassignments: [],
-          dueAt: now + TEST_HOST_APPROVAL_MS,
+          dueAt: now + approvalMs,
           subjectContentVersion: operation.subjectContentVersion,
           state: 'pending',
         });
@@ -474,7 +488,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       if (task.state !== 'pending') return refused('closed');
       const index = task.assignees.indexOf(input.from);
       if (index < 0) return refused('not_assigned');
-      if (task.answers.some((entry) => entry.actor === input.from)) return refused('answered');
+      if (task.answers.some((entry) => (entry.onBehalfOf ?? entry.actor) === input.from)) return refused('answered');
       if (input.to === t.operations.get(task.operationId)!.requester) return refused('self_approval');
       if (task.assignees.includes(input.to)) return refused('already_assigned');
       if (!active(t, input.to)) return refused('invalid_target');
@@ -484,6 +498,48 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
         task.reassignments.push({ from: input.from, to: input.to, actor: input.actor, reason: input.reason, at: now });
         t.moves.set(input.requestKey, fingerprint);
         return { status: 'moved' as const, replayed: false };
+      });
+    },
+  };
+
+  /** Whether `from` has a delegation to `to` in force now. A delegate's delegations never count. */
+  const delegatedNow = (t: Tenant, from: string, to: string) =>
+    active(t, to) &&
+    [...t.delegations.values()].some(
+      (entry) => entry.from === from && entry.to === to && !entry.revoked && entry.startsAt <= now && now < entry.endsAt,
+    );
+
+  /** Delegations the approver sets for themselves (D-H2-5). */
+  const delegation: Delegation = {
+    async delegate(input: DelegateInput): Promise<DelegateOutcome> {
+      const refused = (reason: 'forbidden' | 'invalid_target' | 'invalid_period') => ({ status: 'refused' as const, reason });
+      const t = tenant(input.tenantId);
+      if (!t || !active(t, input.from)) return refused('forbidden');
+      const fingerprint = JSON.stringify([input.from, input.to, input.startsAt, input.endsAt]);
+      const previous = t.delegationKeys.get(input.requestKey);
+      if (previous)
+        return previous.fingerprint === fingerprint
+          ? { status: 'delegated', delegationId: previous.delegationId, replayed: true }
+          : { status: 'conflict' };
+      if (input.to === input.from || !active(t, input.to)) return refused('invalid_target');
+      if (!Number.isSafeInteger(input.startsAt) || !Number.isSafeInteger(input.endsAt) || input.startsAt >= input.endsAt)
+        return refused('invalid_period');
+      return commit(() => {
+        const delegationId = next('delegation');
+        t.delegations.set(delegationId, { from: input.from, to: input.to, startsAt: input.startsAt, endsAt: input.endsAt, revoked: false });
+        t.delegationKeys.set(input.requestKey, { fingerprint, delegationId });
+        return { status: 'delegated' as const, delegationId, replayed: false };
+      });
+    },
+    async revokeDelegation(input) {
+      const t = tenant(input.tenantId);
+      const found = t?.delegations.get(input.delegationId);
+      if (!t || !found) return { status: 'refused', reason: 'not_found' };
+      if (input.actor !== found.from || !active(t, input.actor)) return { status: 'refused', reason: 'forbidden' };
+      if (found.revoked) return { status: 'revoked', replayed: true };
+      return commit(() => {
+        found.revoked = true;
+        return { status: 'revoked' as const, replayed: false };
       });
     },
   };
@@ -700,6 +756,8 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
         reflections: new Map(),
         admins: new Set(),
         moves: new Map(),
+        delegations: new Map(),
+        delegationKeys: new Map(),
         publishers: new Set(),
         definitions: new Map(),
       });
@@ -714,7 +772,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
         member,
         foreign: { tenantId: foreignId, user: foreignId + '-user' },
         approvalStepId: APPROVAL_STEP,
-        approvalMs: TEST_HOST_APPROVAL_MS,
+        approvalMs,
         policy: ref('single'),
         emptyPolicy: ref('empty'),
         selfPolicy: ref('self'),
@@ -731,28 +789,44 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       if (!t || !task) return { status: 'denied', reason: 'not_found' };
       if (!active(t, input.actor)) return { status: 'denied', reason: 'forbidden' };
       if (!answers.has(input.answer)) return { status: 'denied', reason: 'invalid_answer' };
+      const onBehalfOf = input.onBehalfOf;
+      if (onBehalfOf !== undefined && !delegates) return { status: 'denied', reason: 'invalid_answer' };
       const previous = t.answers.get(input.requestKey);
       if (previous) {
-        if (previous.requestId !== input.requestId || previous.actor !== input.actor || previous.answer !== input.answer)
+        if (
+          previous.requestId !== input.requestId ||
+          previous.actor !== input.actor ||
+          previous.answer !== input.answer ||
+          previous.onBehalfOf !== onBehalfOf
+        )
           return { status: 'conflict' };
         return previous.result
           ? { status: 'accepted', result: previous.result, replayed: true }
           : { status: 'recorded', replayed: true };
       }
-      if (!task.assignees.includes(input.actor)) return { status: 'denied', reason: 'not_assigned' };
+      // The assignee whose one answer this is: the actor, or whom the actor answers for.
+      const principal = onBehalfOf ?? input.actor;
+      if (!task.assignees.includes(principal)) return { status: 'denied', reason: 'not_assigned' };
+      if (onBehalfOf !== undefined) {
+        // Checked when the delegate answers (D-H2-5), as the assignee would be (proposal 7.4).
+        if (!delegatedNow(t, onBehalfOf, input.actor)) return { status: 'denied', reason: 'not_delegated' };
+        if (input.actor === t.operations.get(task.operationId)!.requester) return { status: 'denied', reason: 'self_approval' };
+        if (task.assignees.includes(input.actor)) return { status: 'denied', reason: 'already_assigned' };
+      }
       expireIfDue(t, task);
-      const answered = task.answers.some((entry) => entry.actor === input.actor);
+      const answered = task.answers.some((entry) => (entry.onBehalfOf ?? entry.actor) === principal);
       if (answered) return { status: 'conflict' };
       if (task.state !== 'pending') return { status: 'closed', result: task.state };
       // The answer, the aggregation and the end of the task are one commit.
       return commit(() => {
-        task.answers.push({ actor: input.actor, answer: input.answer });
+        task.answers.push({ actor: input.actor, answer: input.answer, ...(onBehalfOf !== undefined && { onBehalfOf }) });
         const result = aggregate(task);
         if (result) decide(t, task, result, input.answer === 'return' ? 'returned' : undefined);
         t.answers.set(input.requestKey, {
           requestId: task.requestId,
           actor: input.actor,
           answer: input.answer,
+          ...(onBehalfOf !== undefined && { onBehalfOf }),
           ...(result && { result }),
         });
         return result
@@ -1022,6 +1096,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
     ...(check && { rulePublication: rulePublication(check) }),
     ...(returns && { sendBack: true as const }),
     ...(reassigns && { reassignment }),
+    ...(delegates && { delegation }),
     ...(multi && {
       multiApproval: {
         async setApprovers(tenantId: string, policyId: string, users: readonly string[]) {
