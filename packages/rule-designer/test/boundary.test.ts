@@ -79,7 +79,7 @@ describe('@draflow/rule-designer boundaries', () => {
   it('keeps the document model free of clock, randomness, IO, DOM and host globals', () => {
     const forbidden = new RegExp(`${impure.source}|\\b(?:customElements|HTMLElement|ShadowRoot|CustomEvent|EventTarget)\\b|\\bdocument\\s*\\.\\s*(?:create\\w*|query\\w*|getElement\\w*|body|head|documentElement|cookie|location|defaultView|activeElement)\\b`);
     const model = sources(join(designer, 'src')).filter((file) => !element(file));
-    expect(model.map((file) => relative(designer, file)).sort()).toEqual(['src/draft.ts', 'src/edits.ts', 'src/index.ts', 'src/leaf.ts', 'src/operators.ts', 'src/pointer.ts']);
+    expect(model.map((file) => relative(designer, file)).sort()).toEqual(['src/draft.ts', 'src/edits.ts', 'src/index.ts', 'src/leaf.ts', 'src/operators.ts', 'src/output.ts', 'src/pointer.ts']);
     for (const file of model) {
       const match = code(readFileSync(file, 'utf8')).match(forbidden);
       expect(match?.[0], relative(root, file)).toBeUndefined();

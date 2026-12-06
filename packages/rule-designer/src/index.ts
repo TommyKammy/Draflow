@@ -7,6 +7,8 @@
  * - The condition builder (R1c-02): `<draflow-rule-designer>`, registered by
  *   `defineRuleDesigner()` or by importing `@draflow/rule-designer/define`. Importing this
  *   entry defines nothing, so it runs in Node.
+ * - Decision tables and outputs (R1c-03): rows, hit policy and the default output, and one
+ *   output editor, by the output schema, for a rule's `then`, a row's `then` and the default.
  * See docs/rules-r1c-plan.md and docs/rule-designer.md.
  */
 export { openDraft } from './draft.js';

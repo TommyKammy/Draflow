@@ -1,8 +1,10 @@
-import type { Condition, DecisionIssue, LeafCondition, Operator } from '@draflow/rules';
+import type { Condition, DecisionIssue, JsonValue, LeafCondition, Operator, ValueSchema } from '@draflow/rules';
+import type { HitPolicy } from '@draflow/rules/table';
 import { openDraft, type Draft, type DraftKind, type DraftOptions, type DraftStatus } from '../draft.js';
 import { applyEdit, type Edit, type GroupKind } from '../edits.js';
 import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withLineBreaks, withOperator, type Fields, type ParseFailure } from '../leaf.js';
-import { clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
+import { defaultOutput, outputPlace, outputPlaces, partAt, schemaAt, withItemMoved, withPart } from '../output.js';
+import { arrayIndex, clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
 import { h, morph } from './dom.js';
 import { GROUP_LABELS, OPERATOR_LABELS, issueMessage, translator, type Translate } from './locale.js';
 import { styles } from './styles.js';
@@ -139,6 +141,21 @@ const PARSE_MESSAGES: Record<ParseFailure, string> = {
   not_a_boolean: 'Enter true or false.',
 };
 
+/** Buttons of a decision table's rows and default, by role. */
+const TABLE_ROLES = new Set(['addRow', 'rowUp', 'rowDown', 'rowRemove', 'addDefault', 'removeDefault']);
+
+/** Issues that a rule's output presence fixes, shown at its output though they name the schema. */
+const OUTPUT_PRESENCE = new Set(['then_without_output_schema', 'output_schema_without_then']);
+
+const HIT_POLICY_LABELS: Record<HitPolicy, string> = { first: 'The first matching row', unique: 'Only one row may match' };
+
+/** Whether `value` is of the type `schema` describes (null aside). */
+function ofSchemaType(value: unknown, schema: ValueSchema): boolean {
+  if (schema.type === 'object') return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (schema.type === 'array') return Array.isArray(value);
+  return typeof value === schema.type;
+}
+
 interface Context {
   t: Translate;
   editable: boolean;
@@ -176,6 +193,12 @@ export function defineRuleDesigner(): void {
      * edit or a newly assigned definition replaces it.
      */
     #typed = new Map<string, string>();
+    /**
+     * Set while a render patches the page. A focused control that the patch removes reports its
+     * text on the way out (`change` fires as it leaves); it stands for a document that is no
+     * longer shown, so what it reports is ignored, and no render starts inside another.
+     */
+    #rendering = false;
     #ids = 0;
 
     get definition(): unknown {
@@ -232,6 +255,7 @@ export function defineRuleDesigner(): void {
 
     #listen(root: ShadowRoot) {
       root.addEventListener('change', (event) => {
+        if (this.#rendering) return;
         const control = event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
         const key = control.dataset['focus'];
         if (key !== undefined) this.#changed(key, control);
@@ -243,13 +267,15 @@ export function defineRuleDesigner(): void {
         // Enter that confirms an input method's composition is the input method's.
         const key = control.dataset['focus'];
         if (keyboard.key !== 'Enter' || keyboard.isComposing || keyboard.shiftKey || keyboard.altKey || keyboard.ctrlKey || keyboard.metaKey) return;
-        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined && /#value(?:\.\d+)?$/.test(key)) {
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined && /#(?:value(?:\.\d+)?|out)$/.test(key)) {
           event.preventDefault();
-          this.#commitValue(key, control);
+          if (key.endsWith('#out')) this.#commitOutput(key, control);
+          else this.#commitValue(key, control);
         }
       });
       // A text value grows with its lines while it is typed or pasted into.
       root.addEventListener('input', (event) => {
+        if (this.#rendering) return;
         const control = event.target;
         if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(control.value);
         const key = (control as HTMLElement).dataset['focus'];
@@ -287,7 +313,9 @@ export function defineRuleDesigner(): void {
         if (control.value === current) return void this.#typed.delete(key);
         return this.#edit([{ type: key === 'title' ? 'setTitle' : 'setDescription', value: control.value === '' ? undefined : control.value }]);
       }
+      if (key === 'hitPolicy') return this.#edit([{ type: 'setHitPolicy', value: control.value as HitPolicy }]);
       const [pointer, role] = splitKey(key);
+      if (role === 'out' || role === 'outNull') return this.#changedOutput(pointer, role, control);
       const fields = fieldsOf(document_);
       const value = this.#at(pointer);
       if (role === 'kind' && groupOf(value)) return this.#edit([{ type: 'setGroupKind', at: pointer, kind: control.value as GroupKind }]);
@@ -338,6 +366,8 @@ export function defineRuleDesigner(): void {
 
     #clicked(key: string) {
       const [pointer, role] = splitKey(key);
+      if (role.startsWith('out') || role === 'removeOutput') return this.#clickedOutput(pointer, role);
+      if (TABLE_ROLES.has(role)) return this.#clickedTable(pointer, role);
       const value = this.#at(pointer);
       const leaf = newLeaf(fieldsOf(this.#draft?.document));
       const group = groupOf(value);
@@ -385,6 +415,119 @@ export function defineRuleDesigner(): void {
       if (role === 'remove') {
         return this.#edit([{ type: 'removeCondition', at: pointer }], [`${pointer}#remove`, `${at(index - 1)}#remove`, `${member.group}#add`, `${member.group}#kind`]);
       }
+    }
+
+    // Outputs and tables ---------------------------------------------------------------
+
+    /** The output schema. A draft that can be edited has a well-formed one, or none. */
+    #outputSchema(): ValueSchema | undefined {
+      const schema = (this.#draft?.document as Record<string, unknown> | undefined)?.['outputSchema'];
+      return typeof schema === 'object' && schema !== null ? (schema as ValueSchema) : undefined;
+    }
+
+    /** The schema of the output part at `pointer`, with where it is. */
+    #outputPart(pointer: string): { root: string; path: string[]; schema: ValueSchema } | undefined {
+      const place = outputPlace(pointer);
+      const root = this.#outputSchema();
+      const schema = place && root ? schemaAt(root, place.path) : undefined;
+      return place && schema ? { ...place, schema } : undefined;
+    }
+
+    /** Sets (or with `undefined`, removes) the output part at `pointer`, as one edit of its output. */
+    #setOutputPart(pointer: string, part: unknown, focus?: string | string[]): void {
+      const place = outputPlace(pointer);
+      if (!place || (place.path.length === 0 && part === undefined)) return;
+      const value = withPart(this.#at(place.root), place.path, part) as JsonValue;
+      // A table's default output is set with its default: `setDefault` also makes a missing `default`.
+      const edit: Edit = place.root === '/default/then' ? { type: 'setDefault', value } : { type: 'setOutput', at: place.root, value };
+      this.#edit([edit], focus);
+    }
+
+    #changedOutput(pointer: string, role: string, control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
+      const part = this.#outputPart(pointer);
+      if (!part) return;
+      if (role === 'outNull') {
+        return this.#setOutputPart(pointer, (control as HTMLInputElement).checked ? null : defaultOutput(part.schema));
+      }
+      if (control instanceof HTMLSelectElement) {
+        const stored = partAt(this.#at(part.root), part.path);
+        const value = control.value === 'true';
+        if (stored.found && stored.value === value) return;
+        return this.#setOutputPart(pointer, value);
+      }
+      this.#commitOutput(`${pointer}#out`, control);
+    }
+
+    /** Commits the text of an output value, as `#commitValue` does a condition's. */
+    #commitOutput(key: string, control: HTMLInputElement | HTMLTextAreaElement) {
+      const [pointer] = splitKey(key);
+      const part = this.#outputPart(pointer);
+      if (!part || part.schema.type === 'object' || part.schema.type === 'array') return;
+      const stored = partAt(this.#at(part.root), part.path);
+      // A null value has no text control: a control leaving the page as it became null says nothing.
+      if (stored.found && stored.value === null) return;
+      const parsed = parseScalar(control.value, part.schema.type);
+      if (!parsed.ok) {
+        const t = translator(this.#locale());
+        this.#pending.set(key, { text: control.value, message: t(PARSE_MESSAGES[parsed.reason]) });
+        return this.#render();
+      }
+      const value = typeof parsed.value === 'string' ? withLineBreaks(parsed.value, stored.found ? stored.value : undefined) : parsed.value;
+      if (stored.found && Object.is(stored.value, value)) {
+        this.#pending.delete(key);
+        this.#typed.delete(key);
+        return this.#render();
+      }
+      this.#setOutputPart(pointer, value);
+    }
+
+    #clickedOutput(pointer: string, role: string) {
+      if (role === 'removeOutput') return this.#edit([{ type: 'removeOutput' }], ['/then#outAdd', 'title']);
+      const part = this.#outputPart(pointer);
+      if (!part) return;
+      if (role === 'outAdd' || role === 'outReset') return this.#setOutputPart(pointer, defaultOutput(part.schema), `@${pointer}`);
+      if (role === 'outAddItem' && part.schema.type === 'array') {
+        const found = partAt(this.#at(part.root), part.path);
+        const count = found.found && Array.isArray(found.value) ? found.value.length : 0;
+        return this.#setOutputPart(`${pointer}/${count}`, defaultOutput(part.schema.items), `@${pointer}/${count}`);
+      }
+      const segments = parsePointer(pointer)!;
+      const parent = formatPointer(segments.slice(0, -1));
+      const index = arrayIndex(segments.at(-1)!);
+      if (role === 'outRemove') {
+        // An item: the next item's remove, else the one before, else the list's add. A property: its add.
+        const container = partAt(this.#at(part.root), part.path.slice(0, -1));
+        const item = index !== undefined && container.found && Array.isArray(container.value);
+        const focus = item ? [`${pointer}#outRemove`, `${parent}/${index - 1}#outRemove`, `${parent}#outAddItem`] : [`${pointer}#outAdd`];
+        return this.#setOutputPart(pointer, undefined, focus);
+      }
+      if ((role === 'outUp' || role === 'outDown') && index !== undefined) {
+        const to = role === 'outUp' ? index - 1 : index + 1;
+        const value = withItemMoved(this.#at(part.root), part.path.slice(0, -1), index, to);
+        if (value === this.#at(part.root)) return;
+        const at = `${parent}/${to}`;
+        const edit: Edit = part.root === '/default/then' ? { type: 'setDefault', value: value as JsonValue } : { type: 'setOutput', at: part.root, value: value as JsonValue };
+        return this.#edit([edit], role === 'outUp' ? [`${at}#outUp`, `${at}#outDown`] : [`${at}#outDown`, `${at}#outUp`]);
+      }
+    }
+
+    #clickedTable(pointer: string, role: string) {
+      const document_ = this.#draft?.document as Record<string, unknown> | undefined;
+      const rows = document_?.['rows'];
+      if (!document_ || !Array.isArray(rows)) return;
+      const schema = this.#outputSchema();
+      if (role === 'addRow') {
+        const leaf = newLeaf(fieldsOf(document_));
+        if (!leaf || !schema) return;
+        return this.#edit([{ type: 'insertRow', index: rows.length, when: leaf, then: defaultOutput(schema) }], `/rows/${rows.length}/when#field`);
+      }
+      if (role === 'addDefault' && schema) return this.#edit([{ type: 'setDefault', value: defaultOutput(schema) }], '@/default/then');
+      if (role === 'removeDefault') return this.#edit([{ type: 'setDefault', value: undefined }], '/default#addDefault');
+      const index = arrayIndex(parsePointer(pointer)?.[1] ?? '');
+      if (index === undefined || index >= rows.length) return;
+      if (role === 'rowUp' && index > 0) return this.#edit([{ type: 'moveRow', from: index, to: index - 1 }], [`/rows/${index - 1}#rowUp`, `/rows/${index - 1}#rowDown`]);
+      if (role === 'rowDown' && index < rows.length - 1) return this.#edit([{ type: 'moveRow', from: index, to: index + 1 }], [`/rows/${index + 1}#rowDown`, `/rows/${index + 1}#rowUp`]);
+      if (role === 'rowRemove') return this.#edit([{ type: 'removeRow', index }], [`/rows/${index}#rowRemove`, `/rows/${index - 1}#rowRemove`, '/rows#addRow']);
     }
 
     /**
@@ -435,14 +578,26 @@ export function defineRuleDesigner(): void {
         if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(typed);
       }
       const shown = root.querySelector('.designer');
-      if (shown) morph(shown, next);
-      else root.append(next);
+      this.#rendering = true;
+      try {
+        if (shown) morph(shown, next);
+        else root.append(next);
+      } finally {
+        this.#rendering = false;
+      }
       if (focus !== undefined) this.#focus(focus);
     }
 
+    /** Focuses the first of `keys` on screen. `@pointer` names the first control inside what `pointer` shows. */
     #focus(keys: string | string[]) {
       const controls = [...this.#root!.querySelectorAll<HTMLElement>('[data-focus]')];
       for (const key of [keys].flat()) {
+        if (key.startsWith('@')) {
+          const place = [...this.#root!.querySelectorAll<HTMLElement>('[data-pointer]')].find((element) => element.dataset['pointer'] === key.slice(1));
+          const control = place && [...place.querySelectorAll<HTMLElement>('[data-focus]')].find((element) => !(element as HTMLButtonElement).disabled);
+          if (control) return control.focus();
+          continue;
+        }
         const control = controls.find((element) => element.dataset['focus'] === key && !(element as HTMLButtonElement).disabled);
         if (control) return control.focus();
       }
@@ -461,28 +616,214 @@ export function defineRuleDesigner(): void {
       const count = draft.issues.length;
       const status = draft.status === 'readOnly' ? t('Read only') : count === 0 ? t('No issues') : count === 1 ? t('1 issue') : t('{n} issues', { n: count });
       const header = h('header', { part: 'header' }, h('h2', { part: 'title' }, name), h('p', { part: 'status', role: 'status', 'data-status': draft.status }, status));
-      if (draft.status === 'readOnly' || draft.kind !== 'rule') {
-        const notice =
-          draft.status === 'readOnly'
-            ? 'This definition has content this version cannot read. It is shown as it is and cannot be edited.'
-            : 'Decision tables are not edited in this version yet. The definition is shown as it is.';
+      if (draft.status === 'readOnly' || draft.kind === 'unknown') {
+        const notice = 'This definition has content this version cannot read. It is shown as it is and cannot be edited.';
         return [header, h('p', { class: 'notice' }, t(notice)), this.#issueList(draft.issues, t), h('pre', { part: 'source' }, source(draft.document))];
       }
       const editable = !this.hasAttribute('readonly');
       const fields = fieldsOf(document_);
-      const when = document_['when'];
-      const context: Context = { t, editable, fields, placed: placeIssues(draft.issues, places(when, '/when')) };
-      const rest = context.placed.get('') ?? [];
-      const then = Object.hasOwn(document_, 'then')
-        ? [h('p', { class: 'empty' }, t('Output editing comes with decision tables. The output is shown as it is.')), h('pre', { part: 'source' }, source(document_['then']))]
-        : [h('p', { class: 'empty' }, t('No output'))];
-      return [
-        header,
-        this.#details(document_, context),
-        rest.length > 0 && h('section', { 'aria-label': t('Issues outside the conditions'), 'data-pointer': '' }, h('h3', {}, t('Issues outside the conditions')), this.#issueList(rest, t)),
-        h('section', { part: 'conditions', 'aria-label': t('Conditions'), 'data-pointer': '/when' }, h('h3', {}, t('When')), this.#condition('/when', when, context, undefined, '')),
-        h('section', { part: 'output', 'aria-label': t('Then') }, h('h3', {}, t('Then')), ...then),
-      ];
+      // A rule's output presence issues name the schema, but adding or removing the output fixes them.
+      const issues = draft.issues.map((issue) => (OUTPUT_PRESENCE.has(issue.reason) ? { ...issue, path: '/then' } : issue));
+      if (draft.kind === 'rule') {
+        const when = document_['when'];
+        const context: Context = { t, editable, fields, placed: placeIssues(issues, [...places(when, '/when'), ...outputPlaces(document_['then'], '/then')]) };
+        return [
+          header,
+          this.#details(document_, context),
+          this.#rest(context),
+          h('section', { part: 'conditions', 'aria-label': t('Conditions'), 'data-pointer': '/when' }, h('h3', {}, t('When')), this.#condition('/when', when, context, undefined, '')),
+          h('section', { part: 'output', 'aria-label': t('Then'), 'data-slot': 'then' }, h('h3', {}, t('Then')), ...this.#outputRoot('/then', document_['then'], context, t('Output'))),
+        ];
+      }
+      const rows = Array.isArray(document_['rows']) ? (document_['rows'] as Record<string, unknown>[]) : [];
+      const fallback = document_['default'] as Record<string, unknown> | undefined;
+      const at = ['/rows', '/default'];
+      rows.forEach((row, index) => at.push(`/rows/${index}`, ...places(row['when'], `/rows/${index}/when`), ...outputPlaces(row['then'], `/rows/${index}/then`)));
+      if (fallback) at.push(...outputPlaces(fallback['then'], '/default/then'));
+      const context: Context = { t, editable, fields, placed: placeIssues(issues, at) };
+      return [header, this.#details(document_, context), this.#hitPolicy(document_, context), this.#rest(context), this.#rows(rows, context), this.#default(fallback, context)];
+    }
+
+    /** Issues that belong to no part on screen, listed above the parts. */
+    #rest({ t, placed }: Context): HTMLElement | false {
+      const rest = placed.get('') ?? [];
+      return rest.length > 0 && h('section', { 'aria-label': t('Issues outside the conditions'), 'data-pointer': '' }, h('h3', {}, t('Issues outside the conditions')), this.#issueList(rest, t));
+    }
+
+    #hitPolicy(document_: Record<string, unknown>, { t, editable }: Context): HTMLElement {
+      const select = h(
+        'select',
+        { part: 'control', 'data-focus': 'hitPolicy', disabled: !editable },
+        ...(['first', 'unique'] as const).map((policy) => h('option', { value: policy, selected: document_['hitPolicy'] === policy }, t(HIT_POLICY_LABELS[policy]))),
+      );
+      select.value = String(document_['hitPolicy']);
+      return h('div', { class: 'details', 'data-slot': 'hit-policy' }, h('label', {}, t('Hit policy'), select));
+    }
+
+    #rows(rows: readonly Record<string, unknown>[], context: Context): HTMLElement {
+      const { t, editable, fields } = context;
+      const issues = context.placed.get('/rows');
+      return h(
+        'section',
+        { part: 'rows', 'aria-label': t('Rows'), 'data-pointer': '/rows' },
+        h('h3', {}, t('Rows')),
+        this.#issueList(issues, t),
+        rows.length > 0 && h('ol', { class: 'rows', 'data-slot': 'rows' }, ...rows.map((row, index) => h('li', {}, this.#row(row, index, rows.length, context)))),
+        editable && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Add row', '/rows#addRow', { disabled: Object.keys(fields).length === 0, add: true })),
+      );
+    }
+
+    #row(row: Record<string, unknown>, index: number, count: number, context: Context): HTMLElement {
+      const { t, editable } = context;
+      const pointer = `/rows/${index}`;
+      const name = t('Row {n}', { n: index + 1 });
+      const id = typeof row['id'] === 'string' ? row['id'] : '';
+      return h(
+        'section',
+        { part: 'row', 'aria-label': name, 'data-pointer': pointer },
+        h(
+          'div',
+          { class: 'row-header' },
+          h('h4', {}, name),
+          h('span', { class: 'row-id', title: t('Row ID') }, id),
+          editable &&
+            h(
+              'div',
+              { class: 'actions', 'data-slot': 'actions' },
+              this.#button(t, 'Move up', `${pointer}#rowUp`, { disabled: index === 0, name: t('Move row {n} up', { n: index + 1 }) }),
+              this.#button(t, 'Move down', `${pointer}#rowDown`, { disabled: index === count - 1, name: t('Move row {n} down', { n: index + 1 }) }),
+              this.#button(t, 'Remove', `${pointer}#rowRemove`, { name: t('Remove row {n}', { n: index + 1 }) }),
+            ),
+        ),
+        this.#issueList(context.placed.get(pointer), t),
+        h('h5', {}, t('When')),
+        this.#condition(`${pointer}/when`, row['when'], context, undefined, ''),
+        h('h5', {}, t('Then')),
+        h('div', { 'data-slot': 'then' }, ...this.#outputRoot(`${pointer}/then`, row['then'], context, t('Output'))),
+      );
+    }
+
+    #default(fallback: Record<string, unknown> | undefined, context: Context): HTMLElement {
+      const { t, editable } = context;
+      const body = fallback
+        ? [
+            ...this.#outputRoot('/default/then', fallback['then'], context, t('Default output')),
+            editable && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Remove default output', '/default#removeDefault')),
+          ]
+        : [
+            h('p', { class: 'empty' }, t('No default output: when no row matches, the result is “not matched”.')),
+            editable && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Add default output', '/default#addDefault', { add: true })),
+          ];
+      return h('section', { part: 'default', 'aria-label': t('Default output'), 'data-pointer': '/default' }, h('h3', {}, t('Default output')), this.#issueList(context.placed.get('/default'), t), ...body);
+    }
+
+    /**
+     * An output: a rule's `then`, a row's `then` or a table's `default.then`. A missing one can be
+     * added; a rule's output without an output schema can only be removed.
+     */
+    #outputRoot(pointer: string, value: unknown, context: Context, label: string): Array<Node | false> {
+      const { t, editable } = context;
+      const schema = this.#outputSchema();
+      const issues = context.placed.get(pointer);
+      if (value === undefined) {
+        return [
+          h('p', { class: 'empty' }, t('No output')),
+          this.#issueList(issues, t),
+          editable && schema !== undefined && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Add output', `${pointer}#outAdd`, { add: true })),
+        ];
+      }
+      if (schema === undefined) {
+        return [
+          h('pre', { part: 'source' }, source(value)),
+          this.#issueList(issues, t),
+          editable && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Remove output', `${pointer}#removeOutput`)),
+        ];
+      }
+      return [this.#outputValue(pointer, value, schema, context, label, [])];
+    }
+
+    /**
+     * One output value, by its schema: a control for a boolean, number or string; a group of
+     * properties for an object (optional ones can be added and removed); a list of items for an
+     * array, up to its `maxItems`. A nullable value can be set to null. A value of another type is
+     * shown as it is and can be replaced. `actions` are the parent's buttons for this value.
+     */
+    #outputValue(pointer: string, value: unknown, schema: ValueSchema, context: Context, label: string, actions: HTMLElement[]): HTMLElement {
+      const { t, editable } = context;
+      const issues = context.placed.get(pointer);
+      const issuesId = this.#id();
+      const errorId = this.#id();
+      const nullable = schema.nullable === true;
+      const describe = <E extends HTMLElement>(element: E): E => {
+        element.setAttribute('aria-describedby', `${issuesId} ${errorId}`);
+        if (issues?.some((issue) => issue.path === pointer)) element.setAttribute('aria-invalid', 'true');
+        return element;
+      };
+      const nullBox = () => {
+        const box = h('input', { part: 'control', type: 'checkbox', 'data-focus': `${pointer}#outNull`, disabled: !editable });
+        box.checked = value === null;
+        return h('label', { class: 'null' }, box, t('null'));
+      };
+      const tail = (): Array<Node | false> => {
+        const message = this.#pending.get(`${pointer}#out`)?.message ?? '';
+        const buttons = editable ? actions : [];
+        return [
+          h('span', { class: 'local-error', id: errorId, role: 'alert', 'data-slot': 'error' }, message),
+          this.#issueList(issues, t, issuesId),
+          buttons.length > 0 && h('div', { class: 'actions', 'data-slot': 'actions' }, ...buttons),
+        ];
+      };
+      if (value === null && nullable) {
+        return h('div', { part: 'output-value', role: 'group', 'aria-label': label, 'data-pointer': pointer }, h('span', { class: 'output-label' }, label), nullBox(), ...tail());
+      }
+      if (!ofSchemaType(value, schema)) {
+        return h(
+          'div',
+          { part: 'output-value', role: 'group', 'aria-label': label, 'data-pointer': pointer },
+          h('span', { class: 'output-label' }, label),
+          h('pre', { part: 'source' }, source(value)),
+          ...tail(),
+          editable && h('div', { class: 'actions', 'data-slot': 'reset' }, this.#button(t, 'Replace with a value', `${pointer}#outReset`)),
+        );
+      }
+      if (schema.type === 'object') {
+        const object = value as Record<string, unknown>;
+        const members = Object.entries(schema.fields).map(([key, property]) => {
+          const child = `${pointer}/${formatPointer([key]).slice(1)}`;
+          if (Object.hasOwn(object, key)) {
+            const remove = property.required ? [] : [this.#button(t, 'Remove {name}', `${child}#outRemove`, { values: { name: key } })];
+            return h('li', {}, this.#outputValue(child, object[key], property, context, key, remove));
+          }
+          return h('li', {}, h('div', { class: 'absent', 'data-pointer': child }, editable ? this.#button(t, 'Add {name}', `${child}#outAdd`, { add: true, values: { name: key } }) : h('span', { class: 'empty' }, `${key}: ${t('not set')}`)));
+        });
+        const legend = h('legend', {}, label, nullable && nullBox());
+        return h('fieldset', { part: 'output-object', 'data-pointer': pointer }, legend, h('ol', { 'data-slot': 'members' }, ...members), ...tail());
+      }
+      if (schema.type === 'array') {
+        const items = value as unknown[];
+        const list = items.map((item, index) => {
+          const child = `${pointer}/${index}`;
+          const name = t('Item {n}', { n: index + 1 });
+          const buttons = [
+            this.#button(t, 'Move up', `${child}#outUp`, { disabled: index === 0, name: `${t('Move up')}: ${name}` }),
+            this.#button(t, 'Move down', `${child}#outDown`, { disabled: index === items.length - 1, name: `${t('Move down')}: ${name}` }),
+            this.#button(t, 'Remove', `${child}#outRemove`, { name: `${t('Remove')}: ${name}` }),
+          ];
+          return h('li', {}, this.#outputValue(child, item, schema.items, context, name, buttons));
+        });
+        const legend = h('legend', {}, label, nullable && nullBox());
+        return h(
+          'fieldset',
+          { part: 'output-list', 'data-pointer': pointer },
+          legend,
+          list.length > 0 && h('ol', { 'data-slot': 'items' }, ...list),
+          editable && h('div', { class: 'actions', 'data-slot': 'add' }, this.#button(t, 'Add item', `${pointer}#outAddItem`, { add: true, disabled: items.length >= schema.maxItems })),
+          ...tail(),
+        );
+      }
+      const key = `${pointer}#out`;
+      const control = describe(this.#scalar(key, value, schema.type, t, editable, this.#pending.get(key)));
+      return h('div', { part: 'output-value', 'data-pointer': pointer }, h('label', {}, label, control), nullable && nullBox(), ...tail());
     }
 
     #details(document_: Record<string, unknown>, { t, editable }: Context): HTMLElement {
@@ -533,8 +874,8 @@ export function defineRuleDesigner(): void {
       );
     }
 
-    #button(t: Translate, label: string, key: string, options: { disabled?: boolean; add?: boolean; name?: string } = {}) {
-      return h('button', { part: options.add ? 'button add-button' : 'button', type: 'button', 'data-focus': key, disabled: options.disabled, 'aria-label': options.name }, t(label));
+    #button(t: Translate, label: string, key: string, options: { disabled?: boolean; add?: boolean; name?: string; values?: Record<string, string> } = {}) {
+      return h('button', { part: options.add ? 'button add-button' : 'button', type: 'button', 'data-focus': key, disabled: options.disabled, 'aria-label': options.name }, t(label, options.values));
     }
 
     /** Move up, move down and remove, for a member of a group. */
