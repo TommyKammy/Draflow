@@ -2,7 +2,7 @@
 
 `@draflow/rule-designer` は、Draflow の定義（`draflow.rule`・`draflow.decisionTable`）を編集する任意のパッケージである。カスタム要素 `<draflow-rule-designer>` として、ホストの画面に置く。決定は [ADR 0006](adr/0006-rule-designer.md)、計画と進み具合は [R1c 計画](rules-r1c-plan.md) にある。
 
-今の版で編集できるのは、規則（`draflow.rule`）の条件・出力・タイトル・説明（R1c-02・R1c-03）と、決定表（`draflow.decisionTable`）の行・ヒットポリシー・既定の出力・タイトル・説明（R1c-03）である。Simulator と管理の画面は R1c-04 以降で足す。
+今の版で編集できるのは、規則（`draflow.rule`）の条件・出力・タイトル・説明（R1c-02・R1c-03）と、決定表（`draflow.decisionTable`）の行・ヒットポリシー・既定の出力・タイトル・説明（R1c-03）である。下書きは Simulator でサンプル入力を使って試し、保存テストを実行できる（R1c-04）。管理の画面は R1c-05 で足す。
 
 - 依存は `@draflow/rules` だけである。`@draflow/element` にも `@draflow/core` にも依存しない。Designer を使わないホストの配布物は変わらない。
 - 検査は headless と同じ `validateRuleDefinition` で行う。画面と公開処理で結果が食い違わない。
@@ -46,11 +46,12 @@ document.body.append(designer);
 | --- | --- | --- |
 | `definition` | プロパティ | 表示する定義。代入すると開き直す。読むと、編集後の文書の写しを返す（読取専用の定義は渡された値そのもの） |
 | `fieldLabels` | プロパティ | field ID ごとの表示名（`{ label, description? }`）。表示中の locale のものをホストが渡す。定義には入れない |
-| `options` | プロパティ | ホストの上限（`{ limits, tableLimits }`、`@draflow/rules` と同じ形）。上限を超えた定義は誤りとして示し、直せる |
+| `tests` | プロパティ | 保存テストの文書（`draflow.ruleTests`、`@draflow/rules/manage` と同じ形）。ないときは `undefined`。Simulator が実行し、サンプルから足した case を含む新しい文書をイベントで返す。代入すると前の実行結果を捨てる |
+| `options` | プロパティ | ホストの上限（`{ limits, tableLimits }`、`@draflow/rules` と同じ形）。上限を超えた定義は誤りとして示し、直せる。代入すると、保存テストの前の実行結果を捨てる |
 | `status`・`issues` | 読取専用プロパティ | 今の分類（`valid`・`invalid`・`readOnly`）と検査の結果 |
 | `locale` | 属性 | `en`（既定）・`ja` |
 | `theme` | 属性 | `light`・`dark`・`auto`（既定） |
-| `readonly` | 属性 | 表示だけにする。編集の操作と変更の通知を出さない。表示を隠しても認可にはならないので、ホストは保存と公開の処理で権限を確かめる |
+| `readonly` | 属性 | 表示だけにする。編集の操作と変更の通知を出さない。Simulator でサンプルを試し、保存テストを実行することはできるが、case は保存できない。表示を隠しても認可にはならないので、ホストは保存と公開の処理で権限を確かめる |
 
 `<draflow-rule-designer>` の登録前に代入したプロパティも、登録時に反映される。
 
@@ -66,6 +67,15 @@ document.body.append(designer);
 | `issues` | `@draflow/rules` の検査結果。`path` は文書の中の JSON Pointer |
 
 誤りが残る編集（空のグループ、整数でない値など）も受け付けて、`invalid` として知らせる。下書きとして残すかはホストが決める。
+
+`draflow-rule-tests-change` は、Simulator でサンプルを保存テストの case として保存したときに送られる（`bubbles`・`composed`）。`detail.tests` は、case を末尾に足した保存テストの文書全体で、`tests` プロパティもこの値になる。保存するかはホストが決める。
+
+- 足す case は `{ id, title?, input, expect }` で、`expect` はそのときの結果（`status` と、出力・ヒットした行・最初の誤りのコードのうちあるもの）である。trace は入れない（R-12）。
+- ID は、文書のどの case とも重ならない `case-N` である。
+- 文書のほかの部分（`metadata`、既存の case など）は、渡された値のまま、キーの順序も同じで返す。`tests` がないときは、定義の ID を `target.id` とする新しい文書を作る。
+- `cases` が配列でない文書など、Designer が case を足せない文書は書き換えない。「保存できない」と示し、保存のボタンを押せなくする。
+- case を足した文書を保存テストの検査（`runSavedTests` と同じ上限）にかけ、通らないとき（文字列が長すぎる、case が多すぎるなど）は送らない。その文書ではどの case も実行できなくなるためである。理由を保存のボタンの下に示す。
+- ホストの文書は記述子で読み、getter を実行しない。getter を持つ case は一覧に出すが、「入力を使う」は押せない。
 
 ## 編集
 
@@ -88,6 +98,17 @@ document.body.append(designer);
 - **誤り：** 検査の誤りは、該当する条件・出力の値・行の下に示し、入力欄に `aria-invalid` と `aria-describedby` を付ける。どこにも属さない誤りは上にまとめる。
 - **キーボード：** すべての操作は Tab と Enter・Space・文字の入力でできる。追加・移動・削除の後は、追加した条件の項目（行なら、その条件の項目）、移動した条件・行・要素の同じボタン、削除した位置の次の「削除」へ focus が移る。出力の項目や要素を足すと、その最初の入力欄へ移る。値（条件と出力）は Enter か、欄を離れたときに確定する。確定前の文字は、ホストが `fieldLabels`・`options`・`locale`・`theme` を変えても残り、`definition` を代入すると捨てられる。文字列の値は複数行の欄で、Shift+Enter で改行する。改行を含む値を貼り付けても、そのまま入る。値の改行文字（`\r\n`・`\r`）は、編集していなければ変わらない。改行がすべて同じ種類なら、編集した後もその種類を保つ。入力メソッドの変換を確定する Enter では確定しない。
 
+## Simulator
+
+定義の下に置く。下書きを、利用者が入力したサンプルで評価する。評価は headless と同じ `evaluateRule`・`evaluateDecisionTable` で、ホストの上限（`options`）の下で行うので、Node で同じ定義と入力を評価した結果と同じになる（R-04）。
+
+- **サンプル入力：** 入力 schema の field ごとに、与え方（「値」「null」「与えない」）と値を選ぶ。必須の field は型の既定値（`false`・`0`・`''`）から、省略できる field は「与えない」から始まる。値は条件の値と同じ入力欄で、Enter か欄を離れたときに確定する（数値は丸めない）。
+- **結果：** 「一致」「一致なし」「無効」と、出力、決定表ならヒットした行（または既定の出力）を示す。ヒットした行は、行の欄にも「サンプルが一致」と示す。「無効」のときは誤りを field の表示名つきで示す。条件が比べる値が与えられていない・null のときは、「値がある」「null である」などで確かめるよう案内する。
+- **trace：** 評価した条件を入れ子のまま並べ、それぞれの結果（真・偽・評価せず・無効）と、読んだ値を示す（`conditionsWithValues`）。決定表は行ごとに示す。サンプルと trace は画面にだけ置き、ホストには送らない。
+- **編集との関係：** 定義を編集すると、同じサンプルで評価し直す。サンプルを変えても定義は変わらず、`draflow-rule-change` も送らない。定義に誤りがある間は評価せず、「定義の問題を直すと試せます」と示す。
+- **保存テスト：** `tests` の case を一覧にし、「保存テストを実行」で下書きに対して実行する（`runSavedTests`）。case ごとに「合格」か、食い違った点（状態・出力・ヒット・誤りのコード）を示す。「入力を使う」で case の入力をサンプルに戻す（schema にない field や型の違う値を持つ入力は戻せない）。
+- **case の保存：** 「case の名前」を入れて（省略できる）「サンプルを保存テストの case にする」を押すと、`draflow-rule-tests-change` を送る。`readonly` のときは出さないサンプルに読めない文字が残っている間は押せない（その field は前の値のままなので、画面と違う入力の case になるため）。
+
 ## 読めない定義
 
 この版で読めない内容（未対応の `schemaVersion`・意味論、未知の演算子・項目、plain data でない値など）を含む定義は、読取専用で開く（D-R1c-4）。元の JSON をそのまま表示し、編集の操作も変更の通知も出さない。表示のために getter や `toJSON` を実行することはない。同じオブジェクトは1回だけ書き出し、2回目からは `[shared]`（自身の中への参照は `[circular]`）と示す。とても大きな定義は、先頭の 10,000 個の値までを表示し、その先を `…` で切る。`definition` は渡された値をそのまま返す。
@@ -107,6 +128,7 @@ document.body.append(designer);
 | `values` | 「いずれかに等しい」の値の一覧 |
 | `rows` / `row` / `default` | 決定表の行の欄 / 1つの行 / 既定の出力の欄 |
 | `output-object` / `output-list` / `output-value` | 出力のオブジェクト / 配列 / 1つの値（真偽値・数値・文字列・null） |
+| `simulator` / `sample` / `result` / `tests` | Simulator の欄 / サンプル入力 / 結果と trace / 保存テスト |
 | `control` | 入力欄と選択欄 |
 | `button` / `add-button` | ボタン / そのうち追加のボタン |
 | `issues` / `issue` | 誤りの一覧 / 1件の誤り |

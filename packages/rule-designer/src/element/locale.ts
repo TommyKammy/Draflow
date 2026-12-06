@@ -38,6 +38,47 @@ const japanese: Record<string, string> = {
   'No default output: when no row matches, the result is “not matched”.': '既定の出力はありません。一致する行がないときの結果は「一致なし」です。',
   'Add default output': '既定の出力を追加',
   'Remove default output': '既定の出力を削除',
+  Simulator: 'シミュレーター',
+  'Try the definition with a sample input. The sample and its trace stay on this screen.': 'サンプルの入力で定義を試します。サンプルと trace はこの画面にだけ表示します。',
+  'Sample input': 'サンプルの入力',
+  'How {name} is given': '「{name}」の与え方',
+  'A value': '値',
+  'Not given': '与えない',
+  Result: '結果',
+  Matched: '一致',
+  'Not matched': '一致なし',
+  Invalid: '無効',
+  Hit: '一致したもの',
+  Trace: 'trace',
+  True: '真',
+  False: '偽',
+  'Not evaluated': '未評価',
+  'read {value}': '読んだ値 {value}',
+  'Matched by the sample': 'サンプルが一致',
+  'Saved tests': '保存テスト',
+  'No saved tests yet.': '保存テストはまだありません。',
+  'The saved tests cannot be read here.': 'この保存テストは、ここでは読めません。',
+  Expects: '期待',
+  Passed: '合格',
+  Failed: '不合格',
+  status: '結果の種類',
+  output: '出力',
+  hit: '一致したもの',
+  'issue code': '誤りのコード',
+  'Use input': '入力を使う',
+  'Use the input of {name}': '「{name}」の入力を使う',
+  'All saved tests passed.': 'すべての保存テストに合格しました。',
+  '{n} of {total} saved tests failed.': '保存テスト {total} 件のうち {n} 件が不合格です。',
+  'Fix the issues in the definition to try it.': '定義の問題を直すと試せます。',
+  'A condition compares this value, but it is not given. “is present” and “is missing” check for it.': '条件がこの値を比べていますが、値が与えられていません。有無は「値がある」「値がない」で確かめます。',
+  'A condition compares this value, but it is null. “is null” and “is not null” check for it.': '条件がこの値を比べていますが、値が null です。null かどうかは「null である」「null でない」で確かめます。',
+  'This value cannot be null.': 'この値は null にできません。',
+  'Correct the sample input to save it as a case.': 'サンプル入力を直すと case として保存できます。',
+  'The case cannot be saved:': 'case を保存できません：',
+  'There are too many cases.': 'case が多すぎます。',
+  'Run saved tests': '保存テストを実行',
+  'Name of the case': 'case の名前',
+  'Save the sample as a test case': 'サンプルを保存テストの case にする',
   Conditions: '条件',
   Condition: '条件',
   Group: 'グループ',
@@ -103,6 +144,11 @@ const japanese: Record<string, string> = {
   'The table needs at least one row.': '決定表には行が1つ以上必要です。',
   'There are too many rows.': '行が多すぎます。',
   'Another row has the same ID.': 'ほかの行と ID が重なっています。',
+  'This is not in the schema.': 'スキーマにない項目です。',
+  'More than one row matched.': '複数の行が一致しました。',
+  'The saved tests are for another definition.': 'この保存テストは別の定義のものです。',
+  'The saved tests have no cases.': '保存テストに case がありません。',
+  'The value is not plain data.': '値が plain data ではありません。',
   'The revision is not valid.': 'revision が正しくありません。',
 };
 
@@ -138,11 +184,31 @@ const MESSAGES: Record<string, string> = {
   no_rows: 'The table needs at least one row.',
   too_many_rows: 'There are too many rows.',
   duplicate_id: 'Another row has the same ID.',
+  unknown_property: 'This is not in the schema.',
+  conflict: 'More than one row matched.',
+  target_mismatch: 'The saved tests are for another definition.',
+  no_cases: 'The saved tests have no cases.',
+  too_many_cases: 'There are too many cases.',
+  not_plain_data: 'The value is not plain data.',
   invalid_revision: 'The revision is not valid.',
 };
 
 export function issueMessage(reason: string, t: Translate): string {
   return Object.hasOwn(MESSAGES, reason) ? t(MESSAGES[reason]!) : reason;
+}
+
+/**
+ * The message for an issue of a result. A sample's value a condition cannot compare has its
+ * own wording; a sample is the user's, so the message says how to check for it instead.
+ */
+const INPUT_MESSAGES: Record<string, string> = {
+  missing_value: 'A condition compares this value, but it is not given. “is present” and “is missing” check for it.',
+  null_value: 'A condition compares this value, but it is null. “is null” and “is not null” check for it.',
+};
+export function resultIssueMessage(issue: { code: string; reason: string; path?: string }, t: Translate): string {
+  if (issue.code === 'invalid_input' && issue.path !== undefined && Object.hasOwn(INPUT_MESSAGES, issue.reason)) return t(INPUT_MESSAGES[issue.reason]!);
+  if (issue.code === 'invalid_input' && issue.reason === 'null_value') return t('This value cannot be null.');
+  return issueMessage(issue.reason, t);
 }
 
 /** Operators and group kinds as the designer names them; `@draflow/rules` keeps the codes. */

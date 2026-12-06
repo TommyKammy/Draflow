@@ -9,6 +9,9 @@
  *   entry defines nothing, so it runs in Node.
  * - Decision tables and outputs (R1c-03): rows, hit policy and the default output, and one
  *   output editor, by the output schema, for a rule's `then`, a row's `then` and the default.
+ * - The Simulator (R1c-04): a sample input made from the input schema, the draft's result with
+ *   the value trace, the hit row, saved tests run against the draft, and a sample saved as a
+ *   test case. The sample and the trace stay on screen; a saved case has no trace (R-12).
  * See docs/rules-r1c-plan.md and docs/rule-designer.md.
  */
 export { openDraft } from './draft.js';
@@ -18,6 +21,8 @@ export type { Edit, EditRefusal, EditResult, GroupKind } from './edits.js';
 export { operatorsFor } from './operators.js';
 export { formatPointer, parsePointer } from './pointer.js';
 export { defineRuleDesigner } from './element/designer.js';
-export type { FieldLabel, FieldLabels, RuleChangeDetail, RuleDesignerElement } from './element/designer.js';
+export type { FieldLabel, FieldLabels, RuleChangeDetail, RuleDesignerElement, RuleTestsChangeDetail } from './element/designer.js';
+export { canAddCase, expectationOf, inputOf, runTests, sampleFor, sampleFromInput, simulate, withCase } from './simulate.js';
+export type { Sample, SampleValue, SimulationResult } from './simulate.js';
 export { asLeaf, fieldsOf, operatorChoices, parseScalar, withField, withOperator } from './leaf.js';
 export type { Fields, ParseFailure, Parsed } from './leaf.js';
