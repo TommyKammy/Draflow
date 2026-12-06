@@ -86,6 +86,12 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     const history = (tab) => tab.getByRole('region', { name: 'Execution history' });
     const status = (tab) => studio(tab).getByRole('status');
 
+    // Both tabs stay off Prood's live event stream. A live update re-renders the history
+    // panel: it would take the decision buttons away from the tab that has not decided yet,
+    // or the focus from a button between focusing and pressing it. The history is refreshed
+    // with its Refresh button instead.
+    await page.context().route('**/api/v1/workspaces/*/events*', (route) => route.abort());
+
     // The standalone editor's route now opens the project's Automation view.
     await page.goto(origin + '/projects/' + project.id + '/automation');
     await expect(page).toHaveURL(new RegExp('[?&]project=' + project.id + '(&|$)'));
@@ -142,7 +148,8 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     await history(page).getByRole('combobox', { name: 'Filter by task' }).selectOption(task.id);
     await expect(run(page).getByRole('button', { name: 'Keep' })).toBeVisible();
 
-    // Two tabs decide the run at once: one decision is recorded, the other is refused.
+    // Two tabs that both show the run undecided decide it at once: one decision is recorded,
+    // the other is refused.
     const second = await page.context().newPage();
     await second.goto(page.url());
     await history(second).getByRole('combobox', { name: 'Filter by task' }).selectOption(task.id);
