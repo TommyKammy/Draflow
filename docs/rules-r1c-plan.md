@@ -2,7 +2,7 @@
 
 対象は Draflow main `3fa8323`（H2 の完了後）と Prood `619ccf7`（CI の `prood-integration` の固定コミット）。機能拡張企画書 v0.3 の R1c（第6.4節、第11.2節、第13.1節「R1c / U1」）を実装単位に分解する。
 
-企画書は R1c を「条件ビルダー、シミュレーター」とし、完了条件を「headless API共用、JSON往復、テーマ・操作性・権限を検証」と定めている。受入は R-09（Designer での JSON 往復と未知 AST）と U-01（テーマ・キーボード）である。R2 では画面を作らず、revision の一覧・差分・保存テスト・決定表の編集を R1c に回した（D-R2-6、ADR 0005）。本書は、それらをどこに・どの範囲で作るかを第3節で決める。第3節の決定は PO の判断を待つ。
+企画書は R1c を「条件ビルダー、シミュレーター」とし、完了条件を「headless API共用、JSON往復、テーマ・操作性・権限を検証」と定めている。受入は R-09（Designer での JSON 往復と未知 AST）と U-01（テーマ・キーボード）である。R2 では画面を作らず、revision の一覧・差分・保存テスト・決定表の編集を R1c に回した（D-R2-6、ADR 0005）。本書は、それらをどこに・どの範囲で作るかを第3節で決めた。PO は 2026-12-06 に D-R1c-1〜D-R1c-5 をすべて推奨案どおりに決定した（R1c-00）。決定は [ADR 0006](adr/0006-rule-designer.md) に記録した。
 
 R1c の到達点は次のとおり。
 
@@ -43,11 +43,13 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 - **trace と値。** 既定の trace は値を含まない（R-12）。Simulator は利用者が入力したサンプルで評価するので、値を見せても漏えいにはならないが、ホストの実データを Simulator に流す経路を作ると、企画書第11.1節（非公開の事実を配布しない）に触れる。
 - **大きさ。** 規則の条件は最大 256、決定表の行は最大 256 である（既定の上限）。上限いっぱいの定義でも、編集と再検査が操作を妨げない速さで動く必要がある。
 
-## 3. 決めること（PO 決定待ち）
+## 3. PO の決定（2026-12-06）
+
+PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以下は決定の内容と理由、検討した代替案である。
 
 ### D-R1c-1　R1c の範囲
 
-- **推奨：** R1c は次の4つとする。
+- **決定（推奨案）：** R1c は次の4つとする。
   - Designer（規則と決定表）
   - Simulator（サンプルでの評価と保存テスト）
   - 管理の画面（revision の一覧・差分・公開前の検査）
@@ -61,7 +63,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 
 ### D-R1c-2　部品の置き場所
 
-- **推奨：** 新しい任意のパッケージ `@draflow/rule-designer` に、custom element（`<draflow-rule-designer>`）として置く。
+- **決定（推奨案）：** 新しい任意のパッケージ `@draflow/rule-designer` に、custom element（`<draflow-rule-designer>`）として置く。
   - **依存：** `@draflow/rules`（root・`table`・`manage`）だけ。`@draflow/element` にも `@draflow/core` にも依存しない。
   - **見た目と言語：** element と同じ CSS 変数（`--draflow-*`）・`theme`・`locale`（`en`・`ja`）の属性を受ける。`::part()` の部品名は R1c-02 で決めて、公開 API として扱う。
   - **element に入れない：** `<draflow-editor>` の予算（120 KB）と、規則を使わないホストの配布物を変えない（P-02）。Designer を使うホストだけが読み込む。
@@ -72,7 +74,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 
 ### D-R1c-3　schema の編集
 
-- **推奨：** 入力 schema と出力 schema はホストが渡し、Designer では読取専用とする。Designer で編集するのは次の部分である。
+- **決定（推奨案）：** 入力 schema と出力 schema はホストが渡し、Designer では読取専用とする。Designer で編集するのは次の部分である。
   - 規則：`when`（条件）、`then`（定数の出力）
   - 決定表：行（追加・削除・並べ替え・条件・出力）、`default`、`hitPolicy`
   - 共通：`title`・`description`
@@ -82,7 +84,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 
 ### D-R1c-4　読めない定義の扱い
 
-- **推奨：** 読み込んだ定義を検査し、結果で3つに分ける。
+- **決定（推奨案）：** 読み込んだ定義を検査し、結果で3つに分ける。
   - **編集できる：** 検査に通る。
   - **誤りがあるが編集できる：** 誤りがすべて「この版で扱える」もの（型の不一致、空のグループ、知らない field、上限超過など）。誤りを該当箇所に示し、直せるようにする。
   - **読取専用：** `unsupported_version`、未知の演算子、未知の項目、文書の形の誤り（plain data でない、循環など）を1つでも含む。元の JSON を表示し、編集の操作と変更の通知を出さない。
@@ -92,7 +94,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 
 ### D-R1c-5　ホストとの境界
 
-- **推奨：** Designer は定義を保存しない。ホストが次の境界を渡す。
+- **決定（推奨案）：** Designer は定義を保存しない。ホストが次の境界を渡す。
   - **読み込み：** 定義の文書（とその revision の digest）、schema、field の表示名、保存テスト。
   - **revision の一覧と取得：** 管理の画面で使う（Prood の公開 API の一覧・取得と同じ形）。
   - **変更の通知：** 編集のたびに `draflow-rule-change` イベントで、文書全体と検査の結果を出す。下書きを保存するかはホストが決める。
@@ -101,7 +103,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 - **理由：** 定義の正本をホストに置く決定（D-R2-5）を保つ。element でも、Workflow の保存先はホストが渡す保存アダプターが決め、エディターは保存先を持たない。Designer は保存の手段も持たず、変更をイベントで知らせるだけにする。
 - **代替案：** Designer が公開の API を直接呼ぶ。ホストごとの API の形と認証を Designer が知る必要があり、正本の持ち主があいまいになる。
 
-## 4. 設計の要点（推奨案の場合）
+## 4. 設計の要点
 
 - **文書の操作：** Designer の状態は「読み込んだ文書」と「それに対する操作の列」である。操作は、条件の追加・削除・移動・演算子と値の変更、行の追加・削除・移動、出力の変更などで、純粋な関数として DOM なしで試験する（R1c-01）。触っていない部分は、読み込んだ値のまま残す。
 - **往復の判定：** 「編集せずに保存した文書」と「読み込んだ文書」は、`canonicalJson` が同じで、`diffDefinitions` の変更がない。1か所を編集したら、`diffDefinitions` にはその変更だけが出る。
@@ -117,7 +119,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 
 | ID | 変更 | 主なファイル | 受入の中心 |
 | --- | --- | --- | --- |
-| R1c-00 | 本書の決定の記録 | `docs/rules-r1c-plan.md`、`docs/adr/0006-rule-designer.md` | D-R1c-1〜D-R1c-5 の PO の決定が記録される |
+| R1c-00 | 本書の決定の記録（完了） | `docs/rules-r1c-plan.md`、`docs/adr/0006-rule-designer.md` | D-R1c-1〜D-R1c-5 の PO の決定が記録される |
 | R1c-01 | 文書のモデル（DOM なし） | `packages/rule-designer/src/model/*` | 操作の純粋関数、D-R1c-4 の3分類、往復の判定（第4節）を Node の試験で確かめる。`metadata`・未知の内容を保つ |
 | R1c-02 | 条件ビルダー（規則） | `packages/rule-designer/src/*` | `all`・`any` と葉の編集。field は schema から、演算子は型に合うものだけ、値は型どおり。誤りを該当箇所に示す。キーボード・`theme`・`locale`・部品名 |
 | R1c-03 | 決定表の編集 | 同上 | 行の追加・削除・並べ替え、`hitPolicy`・`default`、出力の型。行の ID を保つ |
@@ -127,7 +129,7 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 | R1c-07 | demo とブラウザ試験 | `apps/demo/*`、`apps/demo/test/rule-designer*.spec.*` | メモリー上のホストで、R-09 の往復、読めない定義の読取専用、キーボードだけの操作、テーマの部品、Node と同じ評価の結果（R-04）をブラウザで確かめる |
 
 **順序：**
-- R1c-00 を最初に出す。
+- R1c-00 を最初に出す（PO の決定を記録済み）。
 - R1c-01 → R1c-02・R1c-03（並行してよい）→ R1c-04 → R1c-05。
 - R1c-06 は R1c-00 の後で、ほかと並行してよい。
 - R1c-07 は R1c-05 と R1c-06 の後。試験は各 Issue で足し、R1c-07 で demo の画面と通しの試験をまとめる。
@@ -163,3 +165,10 @@ Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication
 - `::part()` の部品名と、element と共通にする部品の範囲（R1c-02 で決める）。
 - 決定表の大きな表での表示の方式（全行を描くか、見えている範囲だけを描くか）。R1c-03 の計測で決める。
 - element の「パラメーターの選択肢をホストから受け取る口」の形。R1c-06 で、既存の `resourceLocator` 型との関係を確かめてから決める。
+
+## 10. 実施の記録
+
+### R1c-00（決定の記録）
+
+- PO は 2026-12-06 に D-R1c-1〜D-R1c-5 をすべて推奨案どおりに決定した。
+- 決定は [ADR 0006](adr/0006-rule-designer.md) に記録した。ADR 0002 の「エディターは未対応」と、ADR 0005 の「管理画面（PO 決定）」に、R1c で扱う形を追記した。

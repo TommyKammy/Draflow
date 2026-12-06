@@ -103,6 +103,7 @@ contentDigest = "sha256:" + 小文字16進( SHA-256( UTF-8( canonical(definition
 - **R2 は headless の API とキットの契約までとする。** 画面は作らない。
 - **Draflow の画面。** revision の一覧、差分の表示、保存テストの実行と結果、決定表の編集は、R1c の `rule-designer` で、同じ validator・evaluator・`manage` の API の上に作る。
 - **Prood の画面。** 公開の操作をどの画面に置くかは Prood が決める。
+- **R1c での形（追記、2026-12-06）。** 画面は任意のパッケージ `@draflow/rule-designer` に置く。Designer は保存も公開もせず、公開の依頼をイベントでホストに渡す（[ADR 0006](0006-rule-designer.md)）。
 
 ### 7. 差分
 
