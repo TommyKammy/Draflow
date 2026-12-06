@@ -178,7 +178,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 
 - **パッケージ：** `packages/rule-designer`（`@draflow/rule-designer` 0.1.0）を足した。依存は `@draflow/rules` だけで、R1c-01 の部分は DOM・IO・時計を使わない（tsconfig の `lib` は ES2022 だけ）。
 - **draft：** `openDraft(document, { limits, tableLimits })` が、ホストの読み込んだ定義を開く。
-  - 種類は `schema` で決める（`rule`・`decisionTable`・`unknown`）。
+  - 種類は `schema` で決める（`rule`・`decisionTable`・`unknown`）。`schema` は自身のデータ項目として読み、getter は実行しない（getter の文書は plain data でないので読取専用）。
   - 状態は `valid`・`invalid`・`readOnly`（D-R1c-4）。
     - 読めるかどうかは、上限を外した検査で文書の形だけを見て決める。ホストの上限を超えた定義は `invalid` で、読取専用にはしない。
     - 読取専用になるのは、`unsupported_version`、未知の演算子・項目・ヒットポリシー・field の型、条件として読めない値、plain data でない値、検査の件数の上限（100件）を超えたとき、または Designer が編集しない部分（schema、`id`、`revision` など）の誤りである。
@@ -193,10 +193,10 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 結果を毎回検査し直す。誤りが残る編集（空のグループ、整数でない値など）は受け付けて、`invalid` として示す。値は丸めない（R-11）。
   - 次の編集は受け付けない：
     - 読めない内容が残る編集（未知の演算子、未知のヒットポリシーなど）は `unreadable_result`。Designer は、開けないものを書かない。
-    - plain data でない値（`Date`、関数、`NaN`、自分を含む値、穴のある配列、getter、列挙できない項目、symbol のキー、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
+    - plain data でない値（`Date`、関数、`NaN`、自分を含む値、同じオブジェクトを2回以上含む値（共有された参照は写すたびに増え、小さな値でも指数的に大きくなる。headless の検査も拒否する）、穴のある配列、getter、列挙できない項目、symbol のキー、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
   - `replaceCondition` は、ない `when`（規則の根、行の根）にも条件を置ける。ほかの操作は、ある条件だけを指す。
 - **補助：** `operatorsFor(field)` は、field に使える演算子を返す。検査が受け付ける組み合わせと一致することを、すべての field と演算子で確かめた。
-- **試験：** `packages/rule-designer/test/model.test.ts`（42件）と `boundary.test.ts`（4件）。
+- **試験：** `packages/rule-designer/test/model.test.ts`（43件）と `boundary.test.ts`（4件）。
   - 編集せずに開いた文書は、`canonicalJson` が同じで、`diffDefinitions` の変更がない。1か所の編集では、`diffDefinitions` にその変更だけが出る。
   - JSON で保存して開き直しても、同じ文書になる（R-09）。開いた値は凍結しても書き換えられない。
   - 読取専用になる14の場合と、循環する値、読める深さを超える文書（深さ 50,000 まで）。

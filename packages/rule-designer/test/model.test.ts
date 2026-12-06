@@ -202,6 +202,18 @@ describe('opening a draft', () => {
     expect(draft.status).toBe('readOnly');
     expect(draft.document).toBe(circular);
   });
+
+  it('opens a document whose schema is an accessor read-only, without running it', () => {
+    let calls = 0;
+    const throwing = Object.defineProperty({ ...rule() }, 'schema', { get: () => { calls++; throw new Error('getter'); }, enumerable: true });
+    const counting = Object.defineProperty({ ...rule() }, 'schema', { get: () => { calls++; return 'draflow.rule'; }, enumerable: true });
+    for (const document of [throwing, counting]) {
+      const draft = openDraft(document);
+      expect(draft.status).toBe('readOnly');
+      expect(draft.document).toBe(document);
+    }
+    expect(calls).toBe(0);
+  });
 });
 
 describe('editing a rule', () => {
@@ -320,6 +332,15 @@ describe('editing a rule', () => {
     const loop: Record<string, unknown> = {};
     loop['self'] = loop;
     expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: loop as never })).toEqual({ ok: false, reason: 'invalid_value' });
+
+    // An object referenced twice would be copied once per reference: 2^40 copies here.
+    let shared: unknown = { level: 'manager' };
+    for (let index = 0; index < 40; index++) shared = { left: shared, right: shared };
+    const started = Date.now();
+    expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: shared as never })).toEqual({ ok: false, reason: 'invalid_value' });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    const twice = { level: 'manager' };
+    expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: { a: twice, b: twice } as never })).toEqual({ ok: false, reason: 'invalid_value' });
   });
 
   it("adds a rule's or a row's missing condition, which opened as an issue to fix", () => {

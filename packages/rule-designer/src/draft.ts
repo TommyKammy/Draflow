@@ -109,9 +109,15 @@ const OPEN: DraftOptions = {
   tableLimits: { maxRows: MAX },
 };
 
+/**
+ * The kind of `document`, by its own `schema` data property. The descriptor is read rather
+ * than the property, so an accessor is never run: a document whose `schema` is a getter is
+ * not plain data, and the check then opens it read-only.
+ */
 export function kindOf(document: unknown): DraftKind {
   if (typeof document !== 'object' || document === null || Array.isArray(document)) return 'unknown';
-  const schema = (document as Record<string, unknown>)['schema'];
+  const descriptor = Object.getOwnPropertyDescriptor(document, 'schema');
+  const schema = descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
   return schema === RULE_SCHEMA ? 'rule' : schema === TABLE_SCHEMA ? 'decisionTable' : 'unknown';
 }
 

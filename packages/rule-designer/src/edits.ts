@@ -120,8 +120,10 @@ function groupArray(draft: Draft, pointer: string): string[] | undefined {
  * `undefined` when it is not plain JSON data, so nothing is turned into something else
  * silently. Not plain: a class instance, a function, `undefined`, a number that is not
  * finite, a symbol key, an accessor or a property that is not enumerable, an array with a
- * hole or an extra property, a value that contains itself, or nesting past what a draft can
- * read (`READABLE_NESTING`).
+ * hole or an extra property, a value that contains itself or the same object twice, or
+ * nesting past what a draft can read (`READABLE_NESTING`). `seen` holds every object of the
+ * value, not only those on the path: a shared object would be copied once per reference, so a
+ * small graph could expand exponentially (the headless check refuses shared references too).
  */
 function copyValue<T>(value: T, seen = new Set<unknown>(), depth = 1): T | undefined {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
@@ -143,7 +145,6 @@ function copyValue<T>(value: T, seen = new Set<unknown>(), depth = 1): T | undef
     if (item === undefined) return undefined;
     (copy as Record<string, unknown>)[key] = item;
   }
-  seen.delete(value);
   return copy as T;
 }
 
