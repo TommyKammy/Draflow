@@ -5,7 +5,7 @@ import { applyEdit, type Edit, type GroupKind } from '../edits.js';
 import { asLeaf, defaultValue, fieldFor, fieldsOf, formatScalar, hasValue, newLeaf, operatorChoices, parseScalar, placeIssues, withField, withLineBreaks, withOperator, type Fields, type ParseFailure } from '../leaf.js';
 import { defaultOutput, outputPlace, outputPlaces, partAt, schemaAt, withItemMoved, withPart } from '../output.js';
 import { arrayIndex, clonePlain, formatPointer, parsePointer, readAt } from '../pointer.js';
-import { canAddCase, inputOf, runTests, sampleFor, sampleFromInput, simulate, startValue, traceDepth, withCase, type SampleValue, type SimulationResult } from '../simulate.js';
+import { canAddCase, inputOf, itemsOf, runTests, sampleFor, sampleFromInput, simulate, startValue, traceDepth, withCase, type SampleValue, type SimulationResult } from '../simulate.js';
 import type { SavedTestResult, SavedTests } from '@draflow/rules/manage';
 import type { TraceEntry } from '@draflow/rules';
 import { h, morph } from './dom.js';
@@ -233,6 +233,8 @@ export function defineRuleDesigner(): void {
     #tests: unknown;
     /** The last run of the saved tests; cleared when the definition or the tests change. */
     #report: SavedTestResult | undefined;
+    /** Why the last case could not be saved: the issues of the test document it would make. */
+    #saveIssues: readonly DecisionIssue[] | undefined;
 
     get definition(): unknown {
       const draft = this.#draft;
@@ -243,6 +245,7 @@ export function defineRuleDesigner(): void {
       this.#pending.clear();
       this.#typed.clear();
       this.#report = undefined;
+      this.#saveIssues = undefined;
       this.#draft = value === undefined ? undefined : openDraft(value, this.#options);
       this.#render();
     }
@@ -251,6 +254,9 @@ export function defineRuleDesigner(): void {
     }
     set options(value: DraftOptions) {
       this.#options = { ...value };
+      // Saved-test results and save refusals were found under the old limits.
+      this.#report = undefined;
+      this.#saveIssues = undefined;
       if (this.#draft) this.#draft = openDraft(this.#draft.document, this.#options);
       this.#render();
     }
@@ -267,6 +273,7 @@ export function defineRuleDesigner(): void {
     set tests(value: unknown) {
       this.#tests = value;
       this.#report = undefined;
+      this.#saveIssues = undefined;
       this.#render();
     }
     get status() {
@@ -481,6 +488,7 @@ export function defineRuleDesigner(): void {
         const value = current?.state === 'value' && typeof current.value === field.type ? current.value : startValue(field);
         sample.set(id, state === 'value' ? { state, value } : ({ state } as SampleValue));
         this.#sample = sample;
+        this.#saveIssues = undefined;
         this.#pending.delete(`${pointer}#simValue`);
         this.#typed.delete(`${pointer}#simValue`);
         return this.#render();
@@ -488,6 +496,7 @@ export function defineRuleDesigner(): void {
       if (control instanceof HTMLSelectElement) {
         sample.set(id, { state: 'value', value: control.value === 'true' });
         this.#sample = sample;
+        this.#saveIssues = undefined;
         return this.#render();
       }
       this.#commitSample(key, control);
@@ -510,6 +519,7 @@ export function defineRuleDesigner(): void {
       const value = typeof parsed.value === 'string' ? withLineBreaks(parsed.value, current.value) : parsed.value;
       sample.set(id, { state: 'value', value });
       this.#sample = sample;
+      this.#saveIssues = undefined;
       this.#pending.delete(key);
       this.#typed.delete(key);
       this.#render();
@@ -525,11 +535,12 @@ export function defineRuleDesigner(): void {
       }
       if (role === 'useInput') {
         const index = arrayIndex(pointer.slice('tests/'.length));
-        const cases = (this.#tests as { cases?: unknown } | undefined)?.cases;
-        const test = index !== undefined && Array.isArray(cases) ? cases[index] : undefined;
-        const sample = sampleFromInput(fieldsOf(draft.document), (test as { input?: unknown } | undefined)?.input);
+        const cases = own(this.#tests, 'cases');
+        const test = index !== undefined && Array.isArray(cases) && index < cases.length ? own(cases, String(index)) : undefined;
+        const sample = sampleFromInput(fieldsOf(draft.document), own(test, 'input'));
         if (!sample) return;
         this.#sample = sample;
+        this.#saveIssues = undefined;
         for (const key of [...this.#pending.keys(), ...this.#typed.keys()]) {
           if (key.startsWith('sample/')) {
             this.#pending.delete(key);
@@ -545,6 +556,14 @@ export function defineRuleDesigner(): void {
         const titleControl = this.#root?.querySelector<HTMLInputElement>('[data-focus="caseTitle"]');
         const title = titleControl?.value.trim() ?? '';
         const tests = withCase(this.#tests, id, input, simulate(draft, input), title === '' ? undefined : title);
+        // A document the saved tests refuse (a text over the limit, too many cases) would stop
+        // every case from running, so it is not sent; the issues say why.
+        const check = runTests(draft, tests);
+        if (!check.ok) {
+          this.#saveIssues = check.issues;
+          return this.#render();
+        }
+        this.#saveIssues = undefined;
         this.#tests = tests;
         this.#report = undefined;
         this.#typed.delete('caseTitle');
@@ -683,6 +702,7 @@ export function defineRuleDesigner(): void {
       this.#pending.clear();
       this.#typed.clear();
       this.#report = undefined;
+      this.#saveIssues = undefined;
       this.#render(focus);
       const detail: RuleChangeDetail = { definition: clonePlain(draft.document), kind: draft.kind, status: draft.status, issues: draft.issues.map((issue) => ({ ...issue })) };
       this.dispatchEvent(new CustomEvent('draflow-rule-change', { bubbles: true, composed: true, detail }));
@@ -946,15 +966,16 @@ export function defineRuleDesigner(): void {
 
     #savedTests(draft: Draft, t: Translate, editable: boolean, valid: boolean): HTMLElement {
       const tests = this.#tests;
-      const cases = canAddCase(tests) && tests !== undefined ? ((tests as Record<string, unknown>)['cases'] as unknown[]) : [];
+      const cases = canAddCase(tests) && tests !== undefined ? itemsOf(own(tests, 'cases') as unknown[]) : [];
       const report = this.#report;
       const results = new Map(report?.ok ? report.report.cases.map((item) => [item.case, item]) : []);
       const fields = fieldsOf(draft.document);
       const list = cases.map((test, index) => {
-        const item = (typeof test === 'object' && test !== null ? test : {}) as Record<string, unknown>;
-        const id = typeof item['id'] === 'string' ? item['id'] : '';
-        const title = typeof item['title'] === 'string' && item['title'] !== '' ? item['title'] : id;
-        const expected = (item['expect'] as Record<string, unknown> | undefined)?.['status'];
+        const rawId = own(test, 'id');
+        const rawTitle = own(test, 'title');
+        const id = typeof rawId === 'string' ? rawId : '';
+        const title = typeof rawTitle === 'string' && rawTitle !== '' ? rawTitle : id;
+        const expected = own(own(test, 'expect'), 'status');
         const outcome = results.get(id);
         return h(
           'li',
@@ -962,7 +983,7 @@ export function defineRuleDesigner(): void {
           h('span', { class: 'case-title' }, title),
           typeof expected === 'string' && h('span', { class: 'case-expect' }, `${t('Expects')}: ${t(RESULT_LABELS[expected as SimulationResult['status']] ?? expected)}`),
           outcome && h('span', { class: 'case-outcome' }, outcome.passed ? t('Passed') : `${t('Failed')}: ${outcome.mismatches.map((mismatch) => t(MISMATCH_LABELS[mismatch])).join(', ')}`),
-          this.#button(t, 'Use input', `tests/${index}#useInput`, { disabled: sampleFromInput(fields, item['input']) === undefined, name: t('Use the input of {name}', { name: title }) }),
+          this.#button(t, 'Use input', `tests/${index}#useInput`, { disabled: sampleFromInput(fields, own(test, 'input')) === undefined, name: t('Use the input of {name}', { name: title }) }),
         );
       });
       const failure = report && !report.ok ? report.issues : undefined;
@@ -983,6 +1004,14 @@ export function defineRuleDesigner(): void {
           editable && h('label', { class: 'case-title-field' }, t('Name of the case'), title),
           editable && this.#button(t, 'Save the sample as a test case', 'tests#saveCase', { add: true, disabled: !canAddCase(tests) || !valid }),
         ),
+        editable &&
+          this.#saveIssues &&
+          h(
+            'div',
+            { class: 'save-refusal', role: 'alert', 'data-slot': 'saveIssues' },
+            h('p', { class: 'local-error' }, t('The case cannot be saved:')),
+            h('ul', { part: 'issues' }, ...this.#saveIssues.map((issue) => h('li', { part: 'issue', 'data-reason': issue.reason, 'data-path': issue.path }, issueMessage(issue.reason, t)))),
+          ),
       );
     }
 

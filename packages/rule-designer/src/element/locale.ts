@@ -73,6 +73,8 @@ const japanese: Record<string, string> = {
   'A condition compares this value, but it is not given. “is present” and “is missing” check for it.': '条件がこの値を比べていますが、値が与えられていません。有無は「値がある」「値がない」で確かめます。',
   'A condition compares this value, but it is null. “is null” and “is not null” check for it.': '条件がこの値を比べていますが、値が null です。null かどうかは「null である」「null でない」で確かめます。',
   'This value cannot be null.': 'この値は null にできません。',
+  'The case cannot be saved:': 'case を保存できません：',
+  'There are too many cases.': 'case が多すぎます。',
   'Run saved tests': '保存テストを実行',
   'Name of the case': 'case の名前',
   'Save the sample as a test case': 'サンプルを保存テストの case にする',
@@ -185,6 +187,7 @@ const MESSAGES: Record<string, string> = {
   conflict: 'More than one row matched.',
   target_mismatch: 'The saved tests are for another definition.',
   no_cases: 'The saved tests have no cases.',
+  too_many_cases: 'There are too many cases.',
   not_plain_data: 'The value is not plain data.',
   invalid_revision: 'The revision is not valid.',
 };

@@ -50,13 +50,19 @@ export function inputOf(sample: Sample): JsonObject {
  */
 export function sampleFromInput(fields: Readonly<Record<string, FieldSchema>>, input: unknown): Map<string, SampleValue> | undefined {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
-  const record = input as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !Object.hasOwn(fields, key))) return undefined;
+  if (Object.keys(input).some((key) => !Object.hasOwn(fields, key))) return undefined;
   const sample = new Map<string, SampleValue>();
   for (const [id, field] of Object.entries(fields)) {
-    if (!Object.hasOwn(record, id)) sample.set(id, { state: 'missing' });
-    else if (record[id] === null) sample.set(id, { state: 'null' });
-    else if (typeof record[id] === field.type && (field.type !== 'number' || Number.isFinite(record[id]))) sample.set(id, { state: 'value', value: record[id] as Scalar });
+    // Read from descriptors: a host's accessor is not run, and the input is not used.
+    const descriptor = Object.getOwnPropertyDescriptor(input, id);
+    if (!descriptor) {
+      sample.set(id, { state: 'missing' });
+      continue;
+    }
+    if (!('value' in descriptor)) return undefined;
+    const value: unknown = descriptor.value;
+    if (value === null) sample.set(id, { state: 'null' });
+    else if (typeof value === field.type && (field.type !== 'number' || Number.isFinite(value))) sample.set(id, { state: 'value', value: value as Scalar });
     else return undefined;
   }
   return sample;
@@ -108,16 +114,22 @@ export function expectationOf(result: SimulationResult): SavedTestExpectation {
 
 /** A case ID no case of `cases` has: `case-1`, `case-2`, ... */
 export function newCaseId(cases: readonly unknown[]): string {
-  const taken = new Set(cases.map((test) => (typeof test === 'object' && test !== null ? own(test, 'id') : undefined)));
+  const taken = new Set(itemsOf(cases).map((test) => (typeof test === 'object' && test !== null ? own(test, 'id') : undefined)));
   let number = cases.length + 1;
   while (taken.has(`case-${number}`)) number++;
   return `case-${number}`;
 }
 
-/** An own data property, read from its descriptor so no accessor runs. */
-function own(value: object, key: string): unknown {
+/** An own data property, read from its descriptor so no accessor runs; `undefined` for anything else. */
+export function own(value: unknown, key: string): unknown {
+  if (typeof value !== 'object' || value === null) return undefined;
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   return descriptor && 'value' in descriptor ? descriptor.value : undefined;
+}
+
+/** The items of an array, read from descriptors: an accessor item reads as `undefined`, unrun. */
+export function itemsOf(items: readonly unknown[]): unknown[] {
+  return Array.from({ length: items.length }, (_, index) => own(items, String(index)));
 }
 
 /**
@@ -149,7 +161,15 @@ export function withCase(tests: unknown, definitionId: string, input: JsonObject
   } else Object.assign(base, { schema: RULE_TESTS_SCHEMA, schemaVersion: 1, target: { id: definitionId }, cases: [] });
   const cases = base['cases'] as unknown[];
   const test: SavedTestCase = { id: newCaseId(cases), ...(title ? { title } : {}), input: clonePlain(input), expect: expectationOf(result) };
-  base['cases'] = [...cases, test];
+  // The cases already there are copied by descriptors, so none of their accessors runs.
+  const copy: unknown[] = [];
+  for (let index = 0; index < cases.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(cases, String(index));
+    if (descriptor) Object.defineProperty(copy, String(index), descriptor);
+  }
+  copy.length = cases.length;
+  copy.push(test);
+  base['cases'] = copy;
   return base as unknown as SavedTests;
 }
 

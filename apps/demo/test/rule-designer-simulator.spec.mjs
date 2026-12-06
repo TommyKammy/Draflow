@@ -328,3 +328,43 @@ test('tries samples read-only and in Japanese, without saving cases', async ({ p
   for (const part of ['simulator', 'sample', 'result', 'tests']) await expect(designer.locator(`[part~="${part}"]`), part).toBeAttached();
   expect(await page.evaluate(() => [globalThis.changes, globalThis.saved])).toEqual([[], []]);
 });
+
+test("refuses a case the saved tests would refuse, drops results under new limits, and runs no host getter", async ({ page }) => {
+  const designer = await mount(page, table(), { tests: tests() });
+  const saved = designer.getByRole('region', { name: 'Saved tests' });
+  await saved.getByRole('button', { name: 'Run saved tests' }).click();
+  await expect(saved.locator('[data-passed]')).not.toHaveCount(0);
+  // Results found under the old limits are dropped; running again uses the new ones.
+  await designer.evaluate((element) => (element.options = { limits: { maxInputBytes: 1 } }));
+  await expect(saved.locator('[data-passed]')).toHaveCount(0);
+  await saved.getByRole('button', { name: 'Run saved tests' }).click();
+  await expect(saved.locator('[data-case="case-2"]')).toHaveAttribute('data-passed', 'false');
+  await designer.evaluate((element) => (element.options = {}));
+
+  // A text over the saved tests' limit would stop every case from running: nothing is sent.
+  await control(designer, 'sample/priority#simValue').fill('x'.repeat(4097));
+  await page.keyboard.press('Enter');
+  await saved.getByRole('button', { name: 'Save the sample as a test case' }).click();
+  await expect(saved.locator('[data-slot=saveIssues]')).toContainText('The case cannot be saved:');
+  await expect(saved.locator('[data-slot=saveIssues] [part~=issue]')).toHaveText(['The text is too long.']);
+  await expect(saved.locator('[data-case]')).toHaveCount(3);
+  expect(await page.evaluate(() => globalThis.saved)).toEqual([]);
+  // A new sample clears the refusal.
+  await control(designer, 'sample/priority#simValue').fill('high');
+  await page.keyboard.press('Enter');
+  await expect(saved.locator('[data-slot=saveIssues]')).toHaveCount(0);
+
+  // A host case with accessors is shown without running them, and cannot be tried again.
+  await designer.evaluate((element) => {
+    const input = { amount: 5 };
+    Object.defineProperty(input, 'priority', { enumerable: true, get: () => { throw new Error('getter ran'); } });
+    const test = { input, expect: { status: 'matched' } };
+    Object.defineProperty(test, 'id', { enumerable: true, get: () => { throw new Error('getter ran'); } });
+    element.tests = { schema: 'draflow.ruleTests', schemaVersion: 1, target: { id: 'routing' }, cases: [test] };
+  });
+  await expect(saved.locator('[data-case]')).toHaveCount(1);
+  await expect(saved.getByRole('button', { name: /Use the input/ })).toBeDisabled();
+  await saved.getByRole('button', { name: 'Run saved tests' }).click();
+  await expect(saved.locator('[data-slot=issues] [part~=issue]').first()).toBeVisible();
+  await expect(designer.getByRole('region', { name: 'Simulator' })).toBeVisible();
+});

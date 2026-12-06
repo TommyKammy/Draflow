@@ -148,4 +148,26 @@ describe('saved tests', () => {
     const run = runTests(draft, { schema: 'draflow.ruleTests', schemaVersion: 1, target: { id: 'other' }, cases: tests.cases });
     expect(run.ok).toBe(false);
   });
+
+  it("runs none of the host's accessors when reading cases and adding one", () => {
+    const draft = openDraft(rule);
+    let runs = 0;
+    const getter = () => (runs++, 'high');
+    const input = { amount: 1 };
+    Object.defineProperty(input, 'priority', { enumerable: true, get: getter });
+    expect(sampleFromInput(fields, input)).toBeUndefined();
+    const item = { input: {}, expect: { status: 'invalid' } };
+    Object.defineProperty(item, 'id', { enumerable: true, get: getter });
+    const cases: unknown[] = [{ id: 'case-1', input, expect: { status: 'invalid' } }];
+    Object.defineProperty(cases, '1', { enumerable: true, configurable: true, get: () => (runs++, item) });
+    const tests = { schema: 'draflow.ruleTests', schemaVersion: 1, target: { id: 'escalation' }, cases };
+    expect(newCaseId(cases)).toBe('case-3');
+    const more = withCase(tests, 'escalation', { priority: 'x', amount: 1 }, simulate(draft, { priority: 'x', amount: 1 }));
+    expect(more.cases).toHaveLength(3);
+    expect(Object.getOwnPropertyDescriptor(more.cases, '1')?.get).toBeDefined();
+    expect(Object.getOwnPropertyDescriptor(more.cases, '2')?.value).toMatchObject({ id: 'case-3' });
+    // The saved tests refuse such a document without running its accessors either.
+    expect(runTests(draft, more).ok).toBe(false);
+    expect(runs).toBe(0);
+  });
 });

@@ -47,7 +47,7 @@ document.body.append(designer);
 | `definition` | プロパティ | 表示する定義。代入すると開き直す。読むと、編集後の文書の写しを返す（読取専用の定義は渡された値そのもの） |
 | `fieldLabels` | プロパティ | field ID ごとの表示名（`{ label, description? }`）。表示中の locale のものをホストが渡す。定義には入れない |
 | `tests` | プロパティ | 保存テストの文書（`draflow.ruleTests`、`@draflow/rules/manage` と同じ形）。ないときは `undefined`。Simulator が実行し、サンプルから足した case を含む新しい文書をイベントで返す。代入すると前の実行結果を捨てる |
-| `options` | プロパティ | ホストの上限（`{ limits, tableLimits }`、`@draflow/rules` と同じ形）。上限を超えた定義は誤りとして示し、直せる |
+| `options` | プロパティ | ホストの上限（`{ limits, tableLimits }`、`@draflow/rules` と同じ形）。上限を超えた定義は誤りとして示し、直せる。代入すると、保存テストの前の実行結果を捨てる |
 | `status`・`issues` | 読取専用プロパティ | 今の分類（`valid`・`invalid`・`readOnly`）と検査の結果 |
 | `locale` | 属性 | `en`（既定）・`ja` |
 | `theme` | 属性 | `light`・`dark`・`auto`（既定） |
@@ -74,6 +74,8 @@ document.body.append(designer);
 - ID は、文書のどの case とも重ならない `case-N` である。
 - 文書のほかの部分（`metadata`、既存の case など）は、渡された値のまま、キーの順序も同じで返す。`tests` がないときは、定義の ID を `target.id` とする新しい文書を作る。
 - `cases` が配列でない文書など、Designer が case を足せない文書は書き換えない。「保存できない」と示し、保存のボタンを押せなくする。
+- case を足した文書を保存テストの検査（`runSavedTests` と同じ上限）にかけ、通らないとき（文字列が長すぎる、case が多すぎるなど）は送らない。その文書ではどの case も実行できなくなるためである。理由を保存のボタンの下に示す。
+- ホストの文書は記述子で読み、getter を実行しない。getter を持つ case は一覧に出すが、「入力を使う」は押せない。
 
 ## 編集
 

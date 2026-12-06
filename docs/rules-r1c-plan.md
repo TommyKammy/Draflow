@@ -148,7 +148,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
-  - **R1c-04：** Simulator を足して 20.8 KB（21,301 B）gzip。予算を 25.0 KB にした。`@draflow/rules/manage`（保存テストの実行）を新たに外部として使う。element・rules の各入口・demo の値は変わらない。
+  - **R1c-04：** Simulator を足して 21.0 KB（21,531 B）gzip（Codex の指摘への対応で、保存前の検査と記述子での読み取りを足した後。最初は 21,301 B）。予算を 25.2 KB にした。`@draflow/rules/manage`（保存テストの実行）を新たに外部として使う。element・rules の各入口・demo の値は変わらない。
   - **R1c-03：** 決定表と出力の編集を足して 16.3 KB（16,668 B）gzip。予算を 19.6 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 20.1 KB gzip。element・rules の各入口・demo の値は変わらない。
   - **R1c-02：** 文書のモデルと `<draflow-rule-designer>` を合わせて 12.9 KB（13,253 B）gzip（Codex の指摘への対応で、値ごとの入力欄・不完全な条件の表示・JSON の表示の上限・条件のない規則の修正・改行を含む値の入力と改行文字の保持・丸まる小数の拒否・入力中の文字の保持を足した後。最初は 11,673 B）。予算を 14.8 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 16.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない（demo は Designer を載せていない）。
   - **R1c-01：** 文書のモデルだけで 3.22 KB（3,300 B）gzip（Codex の指摘への対応で、値の厳密な検査と読める深さの上限を足した後。最初は 3,121 B）。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
@@ -261,7 +261,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ### R1c-04（Simulator）
 
 - **ホストとの境界（ここで決めた）：** 保存テストは、ホストが `tests` プロパティで渡す（`draflow.ruleTests`）。サンプルを case として保存すると、case を末尾に足した文書全体を `draflow-rule-tests-change` で返す。保存するかはホストが決める（D-R1c-5 の「変更の通知」と同じ形）。サンプルと値付きの trace は画面にだけ置き、case には入力と期待する結果だけを入れる（R-12）。`readonly` のときも試行と保存テストの実行はでき、case の保存だけを出さない。
-- **判断の置き場所：** DOM なしの `src/simulate.ts` に置き、Node で試験した（`simulate.test.ts`、6件）。
+- **判断の置き場所：** DOM なしの `src/simulate.ts` に置き、Node で試験した（`simulate.test.ts`、7件）。
   - `sampleFor` が入力 schema からサンプルを作る（必須の field は `false`・`0`・`''`、省略できる field は「与えない」）。schema が変わっても、型の合う値は残す。`inputOf`・`sampleFromInput` がサンプルと入力を行き来する。schema にない field や型の違う値を持つ入力はサンプルに戻さない。
   - `simulate` は `evaluateRule`・`evaluateDecisionTable` を `trace: 'conditionsWithValues'` とホストの上限で呼ぶ。下書きには digest がないので、`contentDigest` は `'draft'` とする。`runTests` は `runSavedTests` を同じ上限で呼ぶ。
   - `withCase` は、渡された文書の最上位だけを記述子で写して case を足す。既存の case や `metadata` は辿らず、getter も実行しない。キーの順序を保つ。case の ID は重ならない `case-N`、`expect` は結果の状態と、出力・ヒット・最初の誤りのコード。`canAddCase` が偽の文書（`cases` が配列でないなど）は書き換えない。
@@ -269,9 +269,13 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 定義に誤りがある間は評価せず、保存テストの実行と case の保存も押せない（評価すると定義の誤りが結果に出て、サンプルの結果と区別できないため。画面で確かめる途中で見つけた）。
   - 条件が比べる値が与えられていない（`missing_value`）・null（`null_value`）ときは、strict の意味論で「無効」になる。結果の誤りには、確かめ方（「値がある」「null である」など）を案内する文言を足した。
   - サンプルの真偽値を「値」に切り替えたときの既定値を、条件の既定値（`true`）ではなくサンプルの既定値（`false`）にそろえた（試験で見つけた）。
+- **Codex の指摘への対応：**
+  - case を足した文書を保存の前に `runSavedTests` で検査し、通らない文書（上限を超える文字列、257件目の case など）は送らずに理由を示す。送ると、その文書ではどの case も実行できなくなる。
+  - `options` を代入したら、前の上限で得た保存テストの結果を捨てる。
+  - ホストの case（ID・名前・期待・入力、配列の要素）を記述子で読み、getter を実行しない。`withCase` も既存の case を記述子のまま写す。
 - **部品名：** `simulator`・`sample`・`result`・`tests` を足した。
 - **試験：**
-  - Node：`simulate.test.ts`（6件）。`boundary.test.ts` の文書のモデルに `src/output.ts`・`src/simulate.ts` を加え、`@draflow/rules/manage` の読み込みを許した。
-  - ブラウザ：`apps/demo/test/rule-designer-simulator.spec.mjs`（5件）。画面の結果（状態・出力・行ごとと条件ごとの trace）を、同じ定義と入力を Node で `packages/rules/dist` から評価した結果と比べる（R-04）。サンプルの編集（Enter での確定、null、真偽値、与えない、読めない文字）、ヒットした行の表示、field の表示名つきの誤り、編集した定義での評価し直し、誤りのある定義、保存テストの実行（合格・食い違い・読めない入力）、入力を使う、case の保存（文書全体とキーの順序の保持、trace を含まないこと（R-12）、ID、名前、無効のサンプル）、文書がないときの新しい文書、書き換えない文書、`readonly`・日本語・部品。既存の `readonly` の試験は、編集の欄にボタンがないことと保存のボタンがないことを確かめる形にした。R1c-02・R1c-03 の試験と合わせて29件、10回の繰り返しで安定。
+  - Node：`simulate.test.ts`（7件）。`boundary.test.ts` の文書のモデルに `src/output.ts`・`src/simulate.ts` を加え、`@draflow/rules/manage` の読み込みを許した。
+  - ブラウザ：`apps/demo/test/rule-designer-simulator.spec.mjs`（6件）。画面の結果（状態・出力・行ごとと条件ごとの trace）を、同じ定義と入力を Node で `packages/rules/dist` から評価した結果と比べる（R-04）。サンプルの編集（Enter での確定、null、真偽値、与えない、読めない文字）、ヒットした行の表示、field の表示名つきの誤り、編集した定義での評価し直し、誤りのある定義、保存テストの実行（合格・食い違い・読めない入力）、入力を使う、case の保存（文書全体とキーの順序の保持、trace を含まないこと（R-12）、ID、名前、無効のサンプル）、文書がないときの新しい文書、書き換えない文書、`readonly`・日本語・部品。既存の `readonly` の試験は、編集の欄にボタンがないことと保存のボタンがないことを確かめる形にした。保存を断る文書、上限の変更で捨てる結果、getter を持つホストの case も確かめる。R1c-02・R1c-03 の試験と合わせて30件、10回の繰り返しで安定。
   - 速さ：`bench` の予算は変えない（第7節）。
-- **確かめたこと：** `pnpm typecheck`、vitest 796件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 29件を10回、全体 133件）、`bench`。
+- **確かめたこと：** `pnpm typecheck`、vitest 797件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 30件を10回、全体 133件）、`bench`。
