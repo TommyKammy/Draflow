@@ -84,6 +84,11 @@ describe('the conformance kit against the test host', () => {
     expect(results.filter((result) => result.status !== 'passed')).toEqual([]);
   });
 
+  it('passes every case on a host whose requests stay open for a minute only', async () => {
+    const results = await runConformance(() => testHost({ approvalMs: 60_000 }), conformanceCases);
+    expect(results.filter((result) => result.status !== 'passed')).toEqual([]);
+  });
+
   it('skips cases that need fault injection when the host has none', async () => {
     const withoutFaults = (): ConformanceHost => {
       const { faults: _faults, ...rest } = testHost();

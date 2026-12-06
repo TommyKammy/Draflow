@@ -182,6 +182,8 @@ export interface TestHostOptions {
   reassignment?: boolean;
   /** `false` makes a host without `delegation`, which denies answers with `onBehalfOf`. */
   delegation?: boolean;
+  /** How long an approval request stays open. Defaults to `TEST_HOST_APPROVAL_MS`. */
+  approvalMs?: number;
   /** With it, the test host publishes rule definitions (`rulePublication`); without it, it has no such capability. */
   checkPublication?(request: PublicationRequest): Promise<PublicationResult>;
 }
@@ -203,6 +205,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const returns = options.sendBack ?? true;
   const reassigns = options.reassignment ?? true;
   const delegates = options.delegation ?? true;
+  const approvalMs = options.approvalMs ?? TEST_HOST_APPROVAL_MS;
   const answers = new Set(['approve', 'reject', ...(returns ? ['return'] : [])]);
   let now = options.start ?? Date.UTC(2027, 0, 4, 9);
   let sequence = 0;
@@ -417,7 +420,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
           assignees,
           answers: [],
           reassignments: [],
-          dueAt: now + TEST_HOST_APPROVAL_MS,
+          dueAt: now + approvalMs,
           subjectContentVersion: operation.subjectContentVersion,
           state: 'pending',
         });
@@ -769,7 +772,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
         member,
         foreign: { tenantId: foreignId, user: foreignId + '-user' },
         approvalStepId: APPROVAL_STEP,
-        approvalMs: TEST_HOST_APPROVAL_MS,
+        approvalMs,
         policy: ref('single'),
         emptyPolicy: ref('empty'),
         selfPolicy: ref('self'),

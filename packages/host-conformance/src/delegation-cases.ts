@@ -124,10 +124,12 @@ export const delegationCases: readonly ConformanceCase[] = [
     title: 'a delegate is denied before and after the period, after revocation, and once their access is revoked',
     async run(host) {
       const { scene, requestId } = await pendingRequest(host);
+      // Steps within the host's approval lifetime, so the request stays pending throughout.
+      const step = Math.max(1, Math.floor(scene.approvalMs / 4));
       const t0 = host.clock.now();
-      await delegate(host, scene, scene.approver, scene.member, { startsAt: t0 + HOUR, endsAt: t0 + 2 * HOUR });
+      await delegate(host, scene, scene.approver, scene.member, { startsAt: t0 + step, endsAt: t0 + 2 * step });
       assert.equal((await answerAs(host, scene, requestId, scene.member, scene.approver)).status, 'denied', 'before the period');
-      await host.clock.advance(2 * HOUR);
+      await host.clock.advance(2 * step);
       assert.equal((await answerAs(host, scene, requestId, scene.member, scene.approver)).status, 'denied', 'at its end');
 
       const revoked = await delegate(host, scene, scene.approver, scene.member);
