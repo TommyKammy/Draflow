@@ -308,6 +308,9 @@ describe('Rule Evaluate node', () => {
     expect(node.meta.externalEffect).toBe('none');
     expect(node.ports.outputs.map((port) => port.label)).toEqual(['Matched', 'Not matched']);
     expect(node.errorModes).toEqual(['errorOutput']);
+    // The host's list of published rules fills the three pinning parameters together.
+    expect(node.parameterSets).toEqual([{ name: 'rule', label: 'Published rule', parameters: ['ruleId', 'revision', 'contentDigest'] }]);
+    expect(new NodeRegistry().register(node).has(node.type)).toBe(true);
   });
 });
 

@@ -100,6 +100,15 @@ export interface NodeType {
    */
   errorModes?: readonly OnErrorMode[];
   /**
+   * Parameters filled in together from a list the host supplies, such as the rule ID,
+   * revision and content digest that pin a published rule. The editor asks the host for
+   * the entries of each set and writes all of a set's parameters when one is chosen; the
+   * parameters stay ordinary fields, so a host without a list still types them in.
+   * Registration rejects a set that names no parameter, a nested or missing parameter,
+   * or a parameter another set already names.
+   */
+  parameterSets?: readonly ParameterSet[];
+  /**
    * `false`: the node's output must come from executing it. Validation and the engine
    * refuse pin data for it, and partial runs never reuse an earlier output. For nodes
    * whose output records a decision made elsewhere, such as an approval. Omitted: true.
@@ -117,6 +126,16 @@ export interface NodeType {
   trigger?: (ctx: TriggerContext) => Promise<TriggerHandle> | TriggerHandle;
   webhook?: (ctx: WebhookContext) => Promise<WebhookResult> | WebhookResult;
   methods?: NodeMethods;
+}
+
+/** Parameters of a node type that a host fills in together (see `NodeType.parameterSets`). */
+export interface ParameterSet {
+  /** Names the set within its node type. */
+  name: string;
+  label: string;
+  description?: string;
+  /** Top-level parameter names, all written when an entry is chosen. */
+  parameters: readonly string[];
 }
 
 export interface NodeMethods {

@@ -217,6 +217,7 @@ export const styles = `
   .details-node .field.expression > label > :is(input,textarea) { font-family:var(--mono); font-size:12.5px;
     border-color:color-mix(in srgb, var(--accent) 45%, var(--surface)); background:color-mix(in srgb, var(--accent) 6%, var(--surface)) }
   .details-node .field > small:empty { display:none }
+  .parameter-set-slot { display:contents }
   .details-node .field > small { align-self:flex-start; max-width:100%; padding:1px 6px; border-radius:4px; overflow-wrap:anywhere;
     font:12px var(--mono); background:color-mix(in srgb, var(--text) 6%, var(--surface)) }
   .node-details small[data-type]::after { content:" · " attr(data-type); color:var(--muted); font-family:var(--font) }

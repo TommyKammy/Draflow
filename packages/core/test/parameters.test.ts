@@ -7,6 +7,7 @@ import {
 } from '../src/parameters.js';
 import type { NodeType } from '../src/node.js';
 import { createNode } from '../src/serialize.js';
+import { NodeRegistry } from '../src/registry.js';
 
 const nodeType: NodeType = {
   type: 'test.node',
@@ -144,5 +145,19 @@ describe('parameters', () => {
   it('unwraps resource locator values', () => {
     expect(unwrapParameterValue({ __rl: true, mode: 'id', value: 'abc' })).toBe('abc');
     expect(unwrapParameterValue('plain')).toBe('plain');
+  });
+
+  it('registers parameter sets only over distinct top-level parameters', () => {
+    const withSets = (parameterSets: NodeType['parameterSets']): NodeType => ({ ...nodeType, parameterSets: parameterSets ?? [] });
+    const registry = new NodeRegistry().register(withSets([
+      { name: 'contact', label: 'Contact', parameters: ['resource', 'contactId'] },
+      { name: 'company', label: 'Company', parameters: ['companyId'] },
+    ]));
+    expect(registry.get('test.node')?.parameterSets?.map((set) => set.name)).toEqual(['contact', 'company']);
+    const refused = (parameterSets: NodeType['parameterSets']) => () => new NodeRegistry().register(withSets(parameterSets));
+    expect(refused([{ name: 'a', label: 'A', parameters: [] }])).toThrow('Node type "test.node" version 1 declares parameter set "a" without parameters');
+    expect(refused([{ name: 'a', label: 'A', parameters: ['limit'] }, { name: 'a', label: 'B', parameters: ['companyId'] }])).toThrow('declares parameter set "a" twice');
+    expect(refused([{ name: 'a', label: 'A', parameters: ['timeout'] }])).toThrow('names "timeout" in parameter set "a", which is not a top-level parameter');
+    expect(refused([{ name: 'a', label: 'A', parameters: ['limit'] }, { name: 'b', label: 'B', parameters: ['limit'] }])).toThrow('names "limit" in more than one parameter set');
   });
 });

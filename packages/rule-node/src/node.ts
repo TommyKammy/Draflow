@@ -174,6 +174,8 @@ export function createRuleEvaluateNode(options: RuleEvaluateNodeOptions): NodeTy
       ],
     },
     parameters,
+    // The host lists its published rules; choosing one pins all three at once (ADR 0006 §6).
+    parameterSets: [{ name: 'rule', label: 'Published rule', parameters: ['ruleId', 'revision', 'contentDigest'] }],
     // 'continue' would send failed items to output 0, which means Matched.
     errorModes: ['errorOutput'],
     async execute(ctx) {

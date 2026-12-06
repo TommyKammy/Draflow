@@ -125,7 +125,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 | R1c-03 | 決定表の編集（完了） | 同上 | 行の追加・削除・並べ替え、`hitPolicy`・`default`、出力の型。行の ID を保つ。出力の編集欄は規則の `then` と共通にし、ここで規則の `then` も編集できるようにする（R1c-02 から移した） |
 | R1c-04 | Simulator（完了） | 同上 | サンプル入力の欄（schema から作る）、評価の結果と trace、ヒットした行。保存テストの実行と、サンプルからの case の作成 |
 | R1c-05 | 管理の画面（完了） | 同上 | revision の一覧、2つの revision の差分（`diffDefinitions`）、公開前の検査の結果、`draflow-rule-publish` |
-| R1c-06 | エディターとの接続 | `packages/element/src/details/*`、`packages/core/src/node.ts`（必要なら） | On Error の選択肢が `errorModes` に絞られる。ホストの一覧から Rule を選ぶと3項目が一度に入る。element が rules に依存しない |
+| R1c-06 | エディターとの接続（完了） | `packages/element/src/details/*`、`packages/core/src/node.ts`（必要なら） | On Error の選択肢が `errorModes` に絞られる。ホストの一覧から Rule を選ぶと3項目が一度に入る。element が rules に依存しない |
 | R1c-07 | demo とブラウザ試験 | `apps/demo/*`、`apps/demo/test/rule-designer*.spec.*` | メモリー上のホストで、R-09 の往復、読めない定義の読取専用、キーボードだけの操作、テーマの部品、Node と同じ評価の結果（R-04）をブラウザで確かめる |
 
 **順序：**
@@ -148,6 +148,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
+  - **R1c-06：** element（core を外部）は 49.8 KB（51,005 B）から 51.4 KB（52,593 B）gzip になった（+1,588 B）。予算 120 KB は変えない。rule-designer・rules の各入口・rule-node の値は変わらない。demo は 83.6 KB gzip（Rule Evaluate は載せていない）。
   - **R1c-05：** 管理の画面を足して 25.2 KB（25,813 B）gzip。予算を 30.2 KB にした（Codex の指摘への対応の後は 25.3 KB、25,893 B）（Designer の画面はこれで揃うので、以後は R1c-07 で見直す）。`@draflow/rules` を含めてホストが組み込んだときは 33.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない。
   - **R1c-04：** Simulator を足して 21.0 KB（21,531 B）gzip（Codex の指摘への対応で、保存前の検査と記述子での読み取りを足した後。最初は 21,301 B）。予算を 25.2 KB にした。`@draflow/rules/manage`（保存テストの実行）を新たに外部として使う。element・rules の各入口・demo の値は変わらない。
   - **R1c-03：** 決定表と出力の編集を足して 16.3 KB（16,668 B）gzip。予算を 19.6 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 20.1 KB gzip。element・rules の各入口・demo の値は変わらない。
@@ -173,7 +174,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 
 - ~~`::part()` の部品名と、element と共通にする部品の範囲~~：R1c-02 で決めた。部品名は [rule-designer.md](rule-designer.md#テーマと部品) に記録した。element と共通にするのは CSS 変数だけで、部品名は Designer 独自とした（element の部品は Workflow の画面の構造を指すため）。
 - ~~決定表の大きな表での表示の方式（全行を描くか、見えている範囲だけを描くか）~~：R1c-03 で決めた。全行を描く。上限の 256 行で表示が中央値 83 ms に収まり（第7節）、全行が DOM にあるほうが、ページ内検索・支援技術・キーボードでの移動が素直に働く。
-- element の「パラメーターの選択肢をホストから受け取る口」の形。R1c-06 で、既存の `resourceLocator` 型との関係を確かめてから決める。
+- ~~element の「パラメーターの選択肢をホストから受け取る口」の形~~：R1c-06 で決めた。ノード型の `parameterSets` と element の `loadParameterSets` である。`resourceLocator` は使わない（[ADR 0006](adr/0006-rule-designer.md) 第6節）。
 
 ## 10. 実施の記録
 
@@ -305,3 +306,23 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - ブラウザ：`apps/demo/test/rule-designer-manage.spec.mjs`（6件）。一覧（順序・最新・digest・公開者・日時・読めない項目）、差分（既定の比較、Node の `diffDefinitions` と同じ変更、選択の変更、変更なし、revision を1回ずつ読む）、読み込み中・読めない・読む手段がない、ホストの一覧の差し替えで途中の読み込みを捨てる、公開前の検査（理由、「revision N にする」の編集と focus、保存テストの差し替え、Node の `computeContentDigest` と同じ digest、`draflow-rule-publish` の中身、検査の後の編集で公開を隠す）、最初の revision、変更のない下書き、誤りのある定義、WebCrypto のないページ、ホストが古くした検査の終了、計算できない差分、日付にできない時刻、`readonly`・日本語・部品。
   - 速さ：`apps/demo/bench/rule-designer.spec.mjs` の決定表に、比べる revision を足した（第7節）。
 - **確かめたこと：** `pnpm typecheck`、vitest 802件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 36件を10回、全体 140件）、`bench`。
+
+### R1c-06（エディターとの接続）
+
+- **On Error：** ノード詳細の設定の「エラー時の動作」に、ノード型が `errorModes` で宣言したモードと「停止」だけを出す（`isErrorModeSupported`）。Rule Evaluate では「続行」が出ない。rule-node に限らない一般の処理で、承認ノード・ホスト業務コマンドのノードも同じになる。
+  - 読み込んだ文書がすでに使えないモードを持っているときは、「続行 — このノードでは使えません」のように選べない形で表示し、ほかを選ぶまで値を変えない。黙って書き換えると、利用者の知らないうちに文書が変わるためである。検証は引き続き拒否する。
+- **パラメーターの組（ここで決めた）：** element の「パラメーターの選択肢をホストから受け取る口」を、次の2つにした。
+  - **core：** `NodeType.parameterSets`（`{ name, label, description?, parameters }` の配列）。まとめて入れる最上位のパラメーターを宣言する。登録の時点で、パラメーターのない組、同じ名前の組、最上位にないパラメーター、2つの組に入るパラメーターを拒否する。
+  - **element：** `loadParameterSets`（`<draflow-editor>` のプロパティと `EditorOptions`）。`({ nodeType, typeVersion, set })` に `{ label, description?, values }` の配列を返す。Promise でもよい。差し替えても再マウントしない。
+  - Rule Evaluate は組 `rule`（ラベル「公開済みのルール」）に `ruleId`・`revision`・`contentDigest` を宣言する。
+  - `resourceLocator` を使わない理由は ADR 0006 第6節に記録した（1つの値を包む形で、一覧はノード型の `listSearch` が返す。Rule の固定は実行時にそのまま読む3つの普通のパラメーター）。
+- **画面：** ノード詳細のパラメーターの先頭に、組ごとの選択欄を置く。
+  - ホストの関数は描画の中では呼ばず、ノード詳細を開くたびに組ごとに1回呼ぶ。答えが来ると選択欄だけを描き直すので、入力中の欄の文字とフォーカスは残る。`loadParameterSets` の差し替えと開き直しで読み直し、古い一覧の答えは捨てる。
+  - 項目は、組のすべてのパラメーターの値を持ち、ほかを含まず、値が欄の型に合うものだけを並べる（数値の `min`・`max`・`precision`、select の選択肢、`=` で始まらない文字列）。ホストの値を式として評価しないためである。合わない項目の数を示す。
+  - 選ぶと組のパラメーターをすべて1回の編集で書く。元に戻すと3項目がまとめて戻る。値が一覧のどれとも一致しないときは「一覧にない値」、読めないときは「一覧を読み込めませんでした。」と出し、下の欄で手入力できる。一覧を渡さないホストでは選択欄を出さない。`readonly` では選べない。
+- **境界：** element は `@draflow/rules`・`@draflow/rule-node`・`@draflow/rule-designer` に依存しない（`packages/rule-node/test/boundary.test.ts` に試験を足した）。core に足したのは宣言の型と登録時の検査だけで、engine の動作は変わらない。
+- **文書：** [embedding.md](embedding.md#rule-evaluate-ノードをつなぐ) に「Rule Evaluate ノードをつなぐ」を足した。例は `pnpm package:check` で、インストールした packages に対して型検査する。ADR 0002 の「エディターは未対応」に、R1c-06 で加えたことを追記した。
+- **試験：**
+  - Node：`packages/core/test/parameters.test.ts`（登録時の検査）、`packages/element/test/parameter-sets.test.ts`（2件。使える項目の判定、描画の後に1回だけ呼ぶこと、古い答えを捨てること、失敗）、`packages/rule-node/test/node.test.ts`（組の宣言と登録）、`boundary.test.ts`（element の依存）。
+  - ブラウザ：`apps/demo/test/editor-rule-node.spec.mjs`（4件）。出荷する Rule Evaluate ノード（`packages/rule-node/dist`）を demo のエディタに登録する。読み込み中、入力中の欄の保持、項目の並びと使えない項目の数、選んだときの3項目と文書、元に戻す、開き直しでの読み直しと古い答えの破棄、読込の失敗、一覧のないホストでの手入力、On Error の選択肢（Rule Evaluate と Set）、使えないモードを持つ文書（日本語）、`readonly`。5回の繰り返しで安定。
+- **確かめたこと：** `pnpm typecheck`、vitest 806件、`pnpm size`、`pnpm package:check`、ブラウザ試験（全体 144件）。

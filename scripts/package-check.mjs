@@ -9,7 +9,7 @@
  * 2. Verify each tarball: every export target exists, no build cache is shipped,
  *    and runtime dependencies are only other @draflow packages.
  * 3. `npm install` the tarballs offline into an empty project, then:
- *    - type-check and bundle the embedding guide's custom element and vanilla
+ *    - type-check the embedding guide's Rule Evaluate snippet, and type-check and bundle its custom element and vanilla
  *      snippets from that project, with no aliases or source conditions;
  *    - run a headless Manual → Set → If workflow in Node;
  *    - register @draflow/rule-node (outside the standard node set) and route an
@@ -96,6 +96,7 @@ try {
   };
   writeFileSync(join(host, 'element.ts'), snippet('Web Component をホストする'));
   writeFileSync(join(host, 'vanilla.ts'), snippet('通常の HTML 要素に埋め込む'));
+  writeFileSync(join(host, 'rules.ts'), snippet('Rule Evaluate ノードをつなぐ'));
   writeFileSync(join(host, 'rule-designer.ts'), snippet('ホストに置く', 'docs/rule-designer.md'));
   // Plain JS so Node resolves the installed packages' exports itself; type-checked with checkJs.
   writeFileSync(join(host, 'headless.mjs'), `
@@ -236,7 +237,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
       target: 'ES2022', lib: ['ES2022', 'DOM', 'DOM.Iterable'], module: 'ESNext', moduleResolution: 'Bundler',
       strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
     },
-    files: ['element.ts', 'vanilla.ts', 'rule-designer.ts', 'headless.mjs'],
+    files: ['element.ts', 'vanilla.ts', 'rules.ts', 'rule-designer.ts', 'headless.mjs'],
   }, null, 2));
   try {
     run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], host);
