@@ -199,6 +199,17 @@ test('checks the draft before publishing, fixes its revision and sends the publi
   const digest = await computeContentDigest(table(3, 1));
   await expect(publication.locator('.facts code')).toHaveText(digest.contentDigest);
 
+  // A value that could not be read leaves the draft as it was: nothing is checked or published
+  // until it is corrected.
+  await control(designer, '/rows/1/then/level#out').fill('abc');
+  await page.keyboard.press('Enter');
+  await expect(publication).toContainText('Correct the values that could not be read to check the draft.');
+  await expect(control(designer, 'manage#check')).toBeDisabled();
+  await expect(control(designer, 'manage#publish')).toHaveCount(0);
+  await control(designer, '/rows/1/then/level#out').fill('1');
+  await page.keyboard.press('Enter');
+  await expect(publication.locator('.publication-status')).toHaveText('Ready to publish.');
+
   await control(designer, 'manage#publish').click();
   const [request] = await page.evaluate(() => globalThis.published);
   expect(request.definition).toEqual(table(3, 1));

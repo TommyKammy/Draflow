@@ -565,6 +565,14 @@ export function defineRuleDesigner(): void {
     // Simulator ------------------------------------------------------------------------
 
     /** The sample for the current input schema, from what the Simulator holds. */
+    /**
+     * Whether a value of the definition has text that could not be read: the draft still holds
+     * the previous value, so checking or publishing it would not be what the screen shows.
+     */
+    #definitionHasError(): boolean {
+      return [...this.#pending.keys()].some((key) => !key.startsWith('sample/'));
+    }
+
     /** Whether a field of the sample has text that could not be read. */
     #sampleHasError(): boolean {
       return [...this.#pending.keys()].some((key) => key.startsWith('sample/'));
@@ -699,6 +707,7 @@ export function defineRuleDesigner(): void {
       const draft = this.#draft;
       if (!draft || draft.status === 'readOnly') return;
       const { entries } = revisionList(this.#revisions);
+      if (this.#definitionHasError()) return;
       if (role === 'check') return void this.#runCheck(draft, entries);
       const check = this.#currentCheck();
       if (this.hasAttribute('readonly') || !check?.result) return;
@@ -1203,8 +1212,10 @@ export function defineRuleDesigner(): void {
       const check = this.#currentCheck();
       const checking = this.#checking === draft;
       const result = check?.result;
+      const unread = this.#definitionHasError();
       const parts: Array<Node | false> = [];
       if (draft.status !== 'valid') parts.push(h('p', { class: 'notice' }, t('Fix the issues in the definition to check it.')));
+      else if (unread) parts.push(h('p', { class: 'notice' }, t('Correct the values that could not be read to check the draft.')));
       else if (checking) parts.push(h('p', { class: 'checking', role: 'status' }, t('Checking…')));
       else if (check && !result) {
         parts.push(h('p', { class: 'notice' }, check.previous !== undefined && this.#loaded.get(check.previous)?.revision === undefined ? t('Revision {n} could not be read.', { n: check.previous }) : t('This page cannot compute digests, so the draft cannot be checked here.')));
@@ -1239,9 +1250,9 @@ export function defineRuleDesigner(): void {
       const actions = h(
         'div',
         { class: 'actions', 'data-slot': 'actions' },
-        this.#button(t, 'Check for publication', 'manage#check', { disabled: draft.status !== 'valid' }),
-        editable && result && revisionFixes(result) && this.#button(t, 'Use revision {n}', 'manage#useRevision', { values: { n: String(nextRevision(entries, draft)) } }),
-        editable && result?.publishable && this.#button(t, 'Publish revision {n}', 'manage#publish', { values: { n: String(own(draft.document, 'revision')) } }),
+        this.#button(t, 'Check for publication', 'manage#check', { disabled: draft.status !== 'valid' || unread }),
+        editable && !unread && result && revisionFixes(result) && this.#button(t, 'Use revision {n}', 'manage#useRevision', { values: { n: String(nextRevision(entries, draft)) } }),
+        editable && !unread && result?.publishable && this.#button(t, 'Publish revision {n}', 'manage#publish', { values: { n: String(own(draft.document, 'revision')) } }),
       );
       return h('div', { part: 'publication', role: 'region', 'aria-label': t('Publication'), 'aria-live': 'polite', 'data-slot': 'publication' }, h('h4', {}, t('Publication')), ...parts, actions);
     }
