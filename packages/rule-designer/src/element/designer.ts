@@ -472,6 +472,11 @@ export function defineRuleDesigner(): void {
     // Simulator ------------------------------------------------------------------------
 
     /** The sample for the current input schema, from what the Simulator holds. */
+    /** Whether a field of the sample has text that could not be read. */
+    #sampleHasError(): boolean {
+      return [...this.#pending.keys()].some((key) => key.startsWith('sample/'));
+    }
+
     #currentSample(): Map<string, SampleValue> {
       return sampleFor(fieldsOf(this.#draft?.document), this.#sample);
     }
@@ -549,7 +554,7 @@ export function defineRuleDesigner(): void {
         }
         return this.#render('@sample');
       }
-      if (role === 'saveCase' && draft.status === 'valid' && !this.hasAttribute('readonly') && canAddCase(this.#tests)) {
+      if (role === 'saveCase' && draft.status === 'valid' && !this.hasAttribute('readonly') && canAddCase(this.#tests) && !this.#sampleHasError()) {
         const id = (draft.document as Record<string, unknown>)['id'];
         if (typeof id !== 'string') return;
         const input = inputOf(this.#currentSample());
@@ -966,6 +971,9 @@ export function defineRuleDesigner(): void {
 
     #savedTests(draft: Draft, t: Translate, editable: boolean, valid: boolean): HTMLElement {
       const tests = this.#tests;
+      // A field whose text could not be read still holds its previous value: a case saved now
+      // would cover an input other than the one on screen.
+      const sampleError = this.#sampleHasError();
       const cases = canAddCase(tests) && tests !== undefined ? itemsOf(own(tests, 'cases') as unknown[]) : [];
       const report = this.#report;
       const results = new Map(report?.ok ? report.report.cases.map((item) => [item.case, item]) : []);
@@ -1002,8 +1010,9 @@ export function defineRuleDesigner(): void {
           { class: 'actions', 'data-slot': 'actions' },
           this.#button(t, 'Run saved tests', 'tests#runTests', { disabled: tests === undefined || !valid }),
           editable && h('label', { class: 'case-title-field' }, t('Name of the case'), title),
-          editable && this.#button(t, 'Save the sample as a test case', 'tests#saveCase', { add: true, disabled: !canAddCase(tests) || !valid }),
+          editable && this.#button(t, 'Save the sample as a test case', 'tests#saveCase', { add: true, disabled: !canAddCase(tests) || !valid || sampleError }),
         ),
+        editable && sampleError && h('p', { class: 'notice', 'data-slot': 'sampleError' }, t('Correct the sample input to save it as a case.')),
         editable &&
           this.#saveIssues &&
           h(

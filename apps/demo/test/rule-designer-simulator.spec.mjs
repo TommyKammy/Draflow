@@ -201,6 +201,13 @@ test('tries a table with a sample made from the input schema, as Node evaluates 
   await page.keyboard.press('Enter');
   await expect(designer.locator('[data-pointer="sample/amount"] [data-slot=error]')).not.toBeEmpty();
   await expect(control(designer, 'sample/amount#simValue')).toHaveValue('lots');
+  // Saving would cover the previous value, not the text on screen, so it waits for a fix.
+  await expect(control(designer, 'tests#saveCase')).toBeDisabled();
+  await expect(designer.locator('[data-slot=sampleError]')).toHaveText('Correct the sample input to save it as a case.');
+  await control(designer, 'sample/amount#simValue').fill('7');
+  await page.keyboard.press('Enter');
+  await expect(control(designer, 'tests#saveCase')).toBeEnabled();
+  await expect(designer.locator('[data-slot=sampleError]')).toHaveCount(0);
   // Trying samples never changes the definition.
   expect(await page.evaluate(() => globalThis.changes)).toEqual([]);
 });

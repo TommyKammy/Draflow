@@ -273,6 +273,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - case を足した文書を保存の前に `runSavedTests` で検査し、通らない文書（上限を超える文字列、257件目の case など）は送らずに理由を示す。送ると、その文書ではどの case も実行できなくなる。
   - `options` を代入したら、前の上限で得た保存テストの結果を捨てる。
   - ホストの case（ID・名前・期待・入力、配列の要素）を記述子で読み、getter を実行しない。`withCase` も既存の case を記述子のまま写す。
+  - サンプルに読めない文字が残っている間は、case を保存できない。その field は前の値のままなので、画面と違う入力の case になっていた。
 - **部品名：** `simulator`・`sample`・`result`・`tests` を足した。
 - **試験：**
   - Node：`simulate.test.ts`（7件）。`boundary.test.ts` の文書のモデルに `src/output.ts`・`src/simulate.ts` を加え、`@draflow/rules/manage` の読み込みを許した。

@@ -73,6 +73,7 @@ const japanese: Record<string, string> = {
   'A condition compares this value, but it is not given. “is present” and “is missing” check for it.': '条件がこの値を比べていますが、値が与えられていません。有無は「値がある」「値がない」で確かめます。',
   'A condition compares this value, but it is null. “is null” and “is not null” check for it.': '条件がこの値を比べていますが、値が null です。null かどうかは「null である」「null でない」で確かめます。',
   'This value cannot be null.': 'この値は null にできません。',
+  'Correct the sample input to save it as a case.': 'サンプル入力を直すと case として保存できます。',
   'The case cannot be saved:': 'case を保存できません：',
   'There are too many cases.': 'case が多すぎます。',
   'Run saved tests': '保存テストを実行',
