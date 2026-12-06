@@ -127,6 +127,9 @@ test('decision table at 256 rows', async ({ page }, info) => {
     const designer = document.querySelector('draflow-rule-designer');
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     const times = { renderRows256: [], editRows256: [] };
+    // A published revision to compare with (R1c-05): every render lists the changes from it.
+    designer.loadRevision = () => ({ definition, contentDigest: 'sha256:published' });
+    designer.revisions = [{ revision: definition.revision, contentDigest: 'sha256:published' }];
     for (let index = 0; index < 9; index++) {
       designer.definition = undefined;
       await frame();
@@ -146,11 +149,12 @@ test('decision table at 256 rows', async ({ page }, info) => {
       await frame();
       if (index > 0) times.editRows256.push(performance.now() - start);
     }
-    return { times, status: designer.status, rows: shadow.querySelectorAll('[part~=row]').length, value: designer.definition.rows[200].then.queue };
+    return { times, status: designer.status, rows: shadow.querySelectorAll('[part~=row]').length, value: designer.definition.rows[200].then.queue, changes: shadow.querySelectorAll('[part~=diff] .changes > li').length };
   }, definition);
   expect(result.status).toBe('valid');
   expect(result.rows).toBe(256);
   expect(result.value).toBe('edited 8');
+  expect(result.changes).toBe(1);
   const report = summary(result.times);
   console.log(JSON.stringify(report, null, 2));
   await info.attach('rule-designer-table-baseline.json', { body: JSON.stringify(report), contentType: 'application/json' });

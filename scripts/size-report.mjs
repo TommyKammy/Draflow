@@ -123,9 +123,8 @@ if (ruleNodeInputs.some((input) => !input.startsWith('packages/rule-node/'))) {
   process.exitCode = 1;
 }
 // The rule designer with @draflow/rules and its subpaths external: its own code only, the
-// document model and the custom element together. Budget: the R1c-04 measurement (21.0 KB,
-// 21,531 B, with the Simulator) plus 20%, revised as R1c-05 adds the management views;
-// see docs/rules-r1c-plan.md.
+// document model and the custom element together. Budget: the R1c-05 measurement (25.2 KB,
+// 25,813 B, with the Simulator and the management views) plus 20%; see docs/rules-r1c-plan.md.
 const ruleDesignerBundle = await build({
   entryPoints: [join(root, 'packages/rule-designer/dist/index.js')],
   bundle: true,
@@ -170,7 +169,7 @@ for (const [name, bytes, budget] of [
   ['rules/table (bundled alone)', gzipSync(tableBundle.outputFiles[0].contents).length, 7.3],
   ['rules/manage (bundled alone)', gzipSync(manageBundle.outputFiles[0].contents).length, 11.5],
   ['rule-node (external rules)', gzipSync(ruleNodeBundle.outputFiles[0].contents).length, 2.4],
-  ['rule-designer (external rules)', gzipSync(ruleDesignerBundle.outputFiles[0].contents).length, 25.2],
+  ['rule-designer (external rules)', gzipSync(ruleDesignerBundle.outputFiles[0].contents).length, 30.2],
   ['human-task (bundled alone)', gzipSync(humanTaskBundle.outputFiles[0].contents).length, 2.0],
   ['demo (shipped JS)', demoGzip, 250],
 ]) {

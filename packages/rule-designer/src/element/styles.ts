@@ -112,4 +112,24 @@ export const styles = `
   [data-passed=false] > .case-outcome, .tests-summary[data-passed=false] { color:var(--error) }
   [data-passed=true] > .case-outcome, .tests-summary[data-passed=true] { color:var(--ok) }
   .case-title-field { flex:1 1 12rem }
+  [part~=manage] { margin-top:16px; padding-top:4px; border-top:1px solid var(--line) }
+  [part~=manage] h4 { margin:12px 0 6px; font-size:13px; font-weight:600 }
+  [part~=revisions] { border-collapse:collapse; font-size:13px; width:100% }
+  [part~=revisions] th, [part~=revisions] td { text-align:start; padding:4px 8px; border-bottom:1px solid var(--line); font-weight:normal }
+  [part~=revisions] thead th { font-size:12px; color:var(--muted) }
+  [part~=revisions] tbody th { font-weight:600 }
+  .badge { margin-inline-start:6px; font-size:11px; color:var(--accent) }
+  .compare { display:flex; flex-wrap:wrap; gap:8px }
+  .compare > label { flex:0 1 12rem }
+  .changes { display:grid; gap:8px; margin:8px 0 0; padding-inline-start:20px; font-size:13px }
+  .change-title code { font-size:12px; color:var(--muted) }
+  .change-move { display:block; font-size:12px; color:var(--muted) }
+  .change-value { display:grid; gap:2px; margin-top:4px }
+  .publication-status { font-weight:600 }
+  .publication-status[data-publishable=true] { color:var(--ok) }
+  .publication-status[data-publishable=false], .reasons { color:var(--error) }
+  .reasons { margin:4px 0; padding-inline-start:20px; font-size:13px }
+  .facts { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:8px 0; font-size:13px }
+  .facts dt { color:var(--muted) }
+  .facts dd { margin:0; overflow-wrap:anywhere }
 `;
