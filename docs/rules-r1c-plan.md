@@ -148,7 +148,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
-  - **R1c-01：** 文書のモデルだけで 3.05 KB（3,121 B）gzip。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
+  - **R1c-01：** 文書のモデルだけで 3.22 KB（3,300 B）gzip（Codex の指摘への対応で、値の厳密な検査と読める深さの上限を足した後。最初は 3,121 B）。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
 - **画面の速さ：** 上限いっぱいの定義（条件 256、行 256）で、初回の表示と、1回の編集から再検査・再表示までの時間を、headless Chromium で計測する。予算は R1c-02・R1c-03 の計測で決め、`bench` に置く。
 
 ## 8. R1c でやらないこと
@@ -182,7 +182,8 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 状態は `valid`・`invalid`・`readOnly`（D-R1c-4）。
     - 読めるかどうかは、上限を外した検査で文書の形だけを見て決める。ホストの上限を超えた定義は `invalid` で、読取専用にはしない。
     - 読取専用になるのは、`unsupported_version`、未知の演算子・項目・ヒットポリシー・field の型、条件として読めない値、plain data でない値、検査の件数の上限（100件）を超えたとき、または Designer が編集しない部分（schema、`id`、`revision` など）の誤りである。
-    - 規則の `then` と `outputSchema` の片方だけがあるときは、`then` を足すか消して直せるので、編集できる誤りとして扱う。
+    - 規則の `then` と `outputSchema` の片方だけがあるときは、`then` を足すか消して直せるので、編集できる誤りとして扱う。規則や行に `when` がないときも、条件を置けば直せるので編集できる誤りとする。
+    - 入れ子は条件の深さ 256（既定の上限の16倍、JSON の入れ子で 520）までを読む。それより深い文書は、条件でも `metadata` でも読取専用にする。検査と写しの手間が有限になり、深い文書でスタックやメモリーが尽きない（深さ 50,000 の `metadata` でも開ける）。
   - 読める定義は写して持つ（キーの順序と `-0` を保つ）。読取専用の定義は、渡された値をそのまま持ち、写さない。
   - `issues` は、ホストの上限での `@draflow/rules` の検査結果である。パスは JSON Pointer で、編集の場所の指し方と同じ。
 - **編集：** `applyEdit(draft, edit)` が新しい draft を返し、渡した draft は変えない。
@@ -192,11 +193,12 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - 結果を毎回検査し直す。誤りが残る編集（空のグループ、整数でない値など）は受け付けて、`invalid` として示す。値は丸めない（R-11）。
   - 次の編集は受け付けない：
     - 読めない内容が残る編集（未知の演算子、未知のヒットポリシーなど）は `unreadable_result`。Designer は、開けないものを書かない。
-    - plain data でない値（`Date`、関数、`NaN`、自分を含む値）は `invalid_value`。黙って別の値に変えない。
+    - plain data でない値（`Date`、関数、`NaN`、自分を含む値、穴のある配列、getter、列挙できない項目、symbol のキー、`undefined`、読める深さを超える入れ子）は `invalid_value`。黙って別の値に変えない。
+  - `replaceCondition` は、ない `when`（規則の根、行の根）にも条件を置ける。ほかの操作は、ある条件だけを指す。
 - **補助：** `operatorsFor(field)` は、field に使える演算子を返す。検査が受け付ける組み合わせと一致することを、すべての field と演算子で確かめた。
-- **試験：** `packages/rule-designer/test/model.test.ts`（35件）と `boundary.test.ts`（4件）。
+- **試験：** `packages/rule-designer/test/model.test.ts`（42件）と `boundary.test.ts`（4件）。
   - 編集せずに開いた文書は、`canonicalJson` が同じで、`diffDefinitions` の変更がない。1か所の編集では、`diffDefinitions` にその変更だけが出る。
   - JSON で保存して開き直しても、同じ文書になる（R-09）。開いた値は凍結しても書き換えられない。
-  - 読取専用になる14の場合と、循環する値。
+  - 読取専用になる14の場合と、循環する値、読める深さを超える文書（深さ 50,000 まで）。
 - **配布物：** `package:check` に足した。tarball から入れた `@draflow/rule-designer` が決定表を開き、行を足す。
 - **確かめたこと：** `pnpm typecheck`、vitest 761件、`pnpm size`、`pnpm package:check`。

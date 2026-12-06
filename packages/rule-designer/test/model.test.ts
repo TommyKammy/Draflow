@@ -166,6 +166,35 @@ describe('opening a draft', () => {
     expect(applyEdit(draft, { type: 'setTitle', value: 'changed' })).toEqual({ ok: false, reason: 'read_only' });
   });
 
+  /** A rule whose metadata, or whose condition, nests `depth` levels deep. */
+  function nested(depth: number, where: 'metadata' | 'when'): unknown {
+    if (where === 'metadata') {
+      const root: Record<string, unknown> = {};
+      let level = root;
+      for (let index = 0; index < depth; index++) level = level['n'] = {};
+      return { ...rule(), metadata: root };
+    }
+    let condition: Condition = leaf('priority', 'eq', 'high');
+    for (let index = 0; index < depth; index++) condition = { all: [condition] };
+    return { ...rule(), when: condition };
+  }
+
+  it("opens a document nested deeper than the host's limit as invalid, so it can be flattened", () => {
+    const draft = openDraft(nested(20, 'when'));
+    expect(draft.status).toBe('invalid');
+    expect(draft.issues[0]).toMatchObject({ code: 'limit_exceeded', reason: 'too_deep' });
+    expect(openDraft(nested(200, 'metadata')).status).toBe('invalid');
+  });
+
+  it('opens a document nested past what it can read read-only, without exhausting the stack or memory', () => {
+    for (const [depth, where] of [[300, 'when'], [600, 'metadata'], [5_000, 'metadata'], [50_000, 'metadata']] as const) {
+      const document = nested(depth, where);
+      const draft = openDraft(document);
+      expect(draft.status, `${where} ${depth}`).toBe('readOnly');
+      expect(draft.document).toBe(document);
+    }
+  });
+
   it('opens a circular value read-only without walking it forever', () => {
     const circular: Record<string, unknown> = rule() as never;
     (circular['metadata'] as Record<string, unknown>)['self'] = circular;
@@ -275,9 +304,39 @@ describe('editing a rule', () => {
     // A value that is not plain data is refused as it is, never turned into something else.
     expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: { level: new Date(0) } as never })).toEqual({ ok: false, reason: 'invalid_value' });
     expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: { level: Number.NaN } })).toEqual({ ok: false, reason: 'invalid_value' });
+    const values: Array<[string, unknown]> = [
+      ['a sparse array', new Array(1)],
+      ['an array with a hole', [1, , 3]],
+      ['an array with an extra property', Object.assign([1], { extra: true })],
+      ['an accessor', Object.defineProperty({}, 'level', { get: () => 'manager', enumerable: true })],
+      ['a property that is not enumerable', Object.defineProperty({}, 'level', { value: 'manager', enumerable: false })],
+      ['a symbol key', { level: 'manager', [Symbol('s')]: 1 }],
+      ['undefined', { level: undefined }],
+      ['nesting past what a draft can read', Array.from({ length: 600 }).reduce<unknown>((inner) => [inner], 1)],
+    ];
+    for (const [label, value] of values) {
+      expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: value as never }), label).toEqual({ ok: false, reason: 'invalid_value' });
+    }
     const loop: Record<string, unknown> = {};
     loop['self'] = loop;
     expect(applyEdit(draft, { type: 'setOutput', at: '/then', value: loop as never })).toEqual({ ok: false, reason: 'invalid_value' });
+  });
+
+  it("adds a rule's or a row's missing condition, which opened as an issue to fix", () => {
+    const { when: _when, ...withoutWhen } = rule();
+    const draft = openDraft(withoutWhen);
+    expect(draft.status).toBe('invalid');
+    expect(reasons(draft)).toEqual(['missing_property /when']);
+    expect(applyEdit(draft, { type: 'insertCondition', group: '/when', index: 0, condition: leaf('priority', 'eq', 'x') })).toEqual({ ok: false, reason: 'not_found' });
+    const fixed = edit(draft, { type: 'replaceCondition', at: '/when', condition: leaf('priority', 'eq', 'high') });
+    expect(fixed.status).toBe('valid');
+    expect(Object.keys(fixed.document as object).at(-1)).toBe('when');
+
+    const { when: _rowWhen, ...rowWithoutWhen } = structuredClone(table.rows[0]!);
+    const tableDraft = openDraft({ ...table, rows: [rowWithoutWhen, table.rows[1]] });
+    expect(reasons(tableDraft)).toEqual(['missing_property /rows/0/when']);
+    expect(edit(tableDraft, { type: 'replaceCondition', at: '/rows/0/when', condition: leaf('delayDays', 'gte', 14) }).status).toBe('valid');
+    expect(applyEdit(tableDraft, { type: 'replaceCondition', at: '/rows/2/when', condition: leaf('delayDays', 'gte', 14) })).toEqual({ ok: false, reason: 'not_found' });
   });
 
   it('refuses places that are not what the edit works on', () => {

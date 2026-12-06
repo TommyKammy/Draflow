@@ -77,7 +77,10 @@ export function updateAt(document: unknown, segments: readonly string[], update:
   return undefined;
 }
 
-/** A deep copy of plain data (already checked to be plain), keeping key order and `-0`. */
+/**
+ * A deep copy of plain data (already checked to be plain), keeping key order and `-0`. Only
+ * readable documents are copied, so the recursion is bounded by `READABLE_NESTING`.
+ */
 export function clonePlain<T>(value: T): T {
   if (Array.isArray(value)) return value.map(clonePlain) as T;
   if (isObject(value)) {

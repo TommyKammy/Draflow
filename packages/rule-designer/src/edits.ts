@@ -1,6 +1,6 @@
 import type { Condition, JsonValue } from '@draflow/rules';
 import type { HitPolicy } from '@draflow/rules/table';
-import { redraft, type Draft } from './draft.js';
+import { READABLE_NESTING, redraft, type Draft } from './draft.js';
 import { arrayIndex, formatPointer, parsePointer, readAt, updateAt } from './pointer.js';
 
 export type GroupKind = 'all' | 'any';
@@ -72,8 +72,12 @@ function groupKey(value: unknown): GroupKind | undefined {
   return keys.length === 1 && (keys[0] === 'all' || keys[0] === 'any') && Array.isArray(value[keys[0]]) ? keys[0] : undefined;
 }
 
-/** The segments of a condition's place, checked against the document's kind; `undefined` when it is not one. */
-function conditionPlace(draft: Draft, pointer: string): string[] | undefined {
+/**
+ * The segments of a condition's place, checked against the document's kind; `undefined` when
+ * it is not one. With `missingRoot`, a rule's or an existing row's own condition may be
+ * absent, so that `replaceCondition` can add it.
+ */
+function conditionPlace(draft: Draft, pointer: string, missingRoot = false): string[] | undefined {
   const segments = parsePointer(pointer);
   if (!segments || segments.length === 0) return undefined;
   let rest: string[];
@@ -86,7 +90,11 @@ function conditionPlace(draft: Draft, pointer: string): string[] | undefined {
   for (let index = 0; index < rest.length; index += 2) {
     if ((rest[index] !== 'all' && rest[index] !== 'any') || arrayIndex(rest[index + 1]!) === undefined) return undefined;
   }
-  return readAt(draft.document, segments).found ? segments : undefined;
+  if (readAt(draft.document, segments).found) return segments;
+  // A missing root condition can be added where its parent (the document or the row) is an object.
+  if (!missingRoot || rest.length > 0) return undefined;
+  const parent = readAt(draft.document, segments.slice(0, -1));
+  return parent.found && typeof parent.value === 'object' && parent.value !== null && !Array.isArray(parent.value) ? segments : undefined;
 }
 
 /** A condition's place that is a member of a group: the group's array and the member's index. */
@@ -109,21 +117,29 @@ function groupArray(draft: Draft, pointer: string): string[] | undefined {
 
 /**
  * Copies an edit's value, so later changes to the caller's object do not reach the draft;
- * `undefined` when it is not plain JSON data (a class instance, a function, `undefined`, a
- * number that is not finite, or a value that contains itself), so nothing is turned into
- * something else silently.
+ * `undefined` when it is not plain JSON data, so nothing is turned into something else
+ * silently. Not plain: a class instance, a function, `undefined`, a number that is not
+ * finite, a symbol key, an accessor or a property that is not enumerable, an array with a
+ * hole or an extra property, a value that contains itself, or nesting past what a draft can
+ * read (`READABLE_NESTING`).
  */
-function copyValue<T>(value: T, seen = new Set<unknown>()): T | undefined {
+function copyValue<T>(value: T, seen = new Set<unknown>(), depth = 1): T | undefined {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== 'object' || seen.has(value)) return undefined;
+  if (typeof value !== 'object' || seen.has(value) || depth > READABLE_NESTING) return undefined;
+  const array = Array.isArray(value);
   const prototype = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return undefined;
+  if (prototype !== (array ? Array.prototype : Object.prototype) && !(prototype === null && !array)) return undefined;
+  const keys = Reflect.ownKeys(value);
+  if (array && keys.length !== value.length + 1) return undefined; // the indexes and `length`
   seen.add(value);
-  const keys = Object.keys(value);
-  const copy: Record<string, unknown> | unknown[] = Array.isArray(value) ? [] : {};
+  const copy: Record<string, unknown> | unknown[] = array ? [] : {};
   for (const key of keys) {
-    const item = copyValue((value as Record<string, unknown>)[key], seen);
+    if (array && key === 'length') continue;
+    if (typeof key !== 'string' || (array && arrayIndex(key) === undefined)) return undefined;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    if (!('value' in descriptor) || !descriptor.enumerable) return undefined;
+    const item = copyValue(descriptor.value, seen, depth + 1);
     if (item === undefined) return undefined;
     (copy as Record<string, unknown>)[key] = item;
   }
@@ -211,7 +227,7 @@ function edited(draft: Draft, edit: Edit): unknown | EditRefusal {
       return arrayEdit(removed, targetPath, (items) => (items.splice(edit.index, 0, moving), items));
     }
     case 'replaceCondition': {
-      const segments = conditionPlace(draft, edit.at);
+      const segments = conditionPlace(draft, edit.at, true);
       if (!segments) return 'not_found';
       const condition = copyValue(edit.condition);
       if (condition === undefined) return 'invalid_value';

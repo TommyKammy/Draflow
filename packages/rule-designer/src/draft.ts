@@ -81,14 +81,24 @@ const EDITABLE: Record<Exclude<DraftKind, 'unknown'>, RegExp[]> = {
 const OUTPUT_PRESENCE = new Set<string>(['output_schema_without_then', 'then_without_output_schema']);
 
 /**
+ * Condition depth up to which a document can be read: 16 times the default limit. Deeper
+ * documents, conditions or other nesting alike, open read-only. The bound keeps the checks
+ * and copies of a draft finite (`@draflow/rules` walks nesting up to `2 * maxDepth + 8`
+ * levels), so an unbounded document cannot exhaust the stack or memory.
+ */
+export const READABLE_DEPTH = 256;
+/** JSON nesting allowed at `READABLE_DEPTH`, as `@draflow/rules` derives it. */
+export const READABLE_NESTING = 2 * READABLE_DEPTH + 8;
+
+/**
  * Limits high enough that only the document's shape is checked. Whether a document can be
  * read must not depend on the host's limits: a definition over a lowered limit is still
- * shown and can be cut down (D-R1c-4).
+ * shown and can be cut down (D-R1c-4). Only nesting stays bounded (`READABLE_DEPTH`).
  */
 const MAX = Number.MAX_SAFE_INTEGER;
 const OPEN: DraftOptions = {
   limits: {
-    maxDepth: 1_000_000,
+    maxDepth: READABLE_DEPTH,
     maxConditions: MAX,
     maxInValues: MAX,
     maxStringLength: MAX,
@@ -116,9 +126,13 @@ export function check(kind: DraftKind, document: unknown, options: DraftOptions)
   return result.ok ? [] : result.issues;
 }
 
-/** Whether an issue the shape check found means the document cannot be read. */
+/**
+ * Whether an issue the shape check found means the document cannot be read. Under the open
+ * limits only nesting can exceed a limit, and the check stops walking there, so any limit
+ * issue means the document was not fully read.
+ */
 function unreadable(kind: DraftKind, issue: DecisionIssue): boolean {
-  if (kind === 'unknown' || issue.code === 'unsupported_version' || UNREADABLE.has(issue.reason)) return true;
+  if (kind === 'unknown' || issue.code === 'unsupported_version' || issue.code === 'limit_exceeded' || UNREADABLE.has(issue.reason)) return true;
   if (kind === 'rule' && OUTPUT_PRESENCE.has(issue.reason)) return false;
   return issue.path === undefined || !EDITABLE[kind].some((pattern) => pattern.test(issue.path!));
 }
