@@ -1,0 +1,174 @@
+# R1c 計画　Rule Designer／Simulator
+
+対象は Draflow main `3fa8323`（H2 の完了後）と Prood `619ccf7`（CI の `prood-integration` の固定コミット）。機能拡張企画書 v0.3 の R1c（第6.4節、第11.2節、第13.1節「R1c / U1」）を実装単位に分解する。
+
+企画書は R1c を「条件ビルダー、シミュレーター」とし、完了条件を「headless API共用、JSON往復、テーマ・操作性・権限を検証」と定めている。受入は R-09（Designer での JSON 往復と未知 AST）と U-01（テーマ・キーボード）である。R2 では画面を作らず、revision の一覧・差分・保存テスト・決定表の編集を R1c に回した（D-R2-6、ADR 0005）。本書は、それらをどこに・どの範囲で作るかを第3節で決めた。PO は 2026-12-06 に D-R1c-1〜D-R1c-5 をすべて推奨案どおりに決定した（R1c-00）。決定は [ADR 0006](adr/0006-rule-designer.md) に記録した。
+
+R1c の到達点は次のとおり。
+
+- **Designer：** `draflow.rule` の条件と、`draflow.decisionTable` の行・出力・ヒットポリシーを画面で編集できる。検査は headless と同じ `validateRuleDefinition`・`validateDecisionTable` で行う。
+- **JSON 往復（R-09）：** 編集 → 保存 → 再読込で、条件と行の順序・型・ネスト・参照 revision が保たれる。編集しなかった部分は変わらない。
+- **読めない定義：** 未対応の `schemaVersion`・意味論・演算子・未知の項目を含む定義は、読取専用で表示し、元のデータを保持する。黙って削除・書換えをしない。
+- **Simulator：** 下書きの定義をサンプル入力で評価し、`matched`・`notMatched`・`invalid` と trace を表示する。保存テストを実行し、サンプルを保存テストの case にできる。
+- **管理の画面：** revision の一覧、2つの revision の差分、公開前の検査（`checkPublication`）の結果を表示する。公開そのものはホストが行う（D-R2-5）。
+- **エディターとの接続：** Rule Evaluate ノードの On Error の選択肢をノード型の宣言で絞り、固定する Rule をホストの一覧から選べる（ADR 0002 で R1c 以降に回した2点）。
+
+**担当の分け方。** 定義の正本はホストにある（D1、D-R2-5）。Draflow は定義を保存せず、公開もしない。
+
+| 担当 | 作業 |
+| --- | --- |
+| Draflow | Designer・Simulator・管理の画面の部品。ホストとの境界（読み込み・変更の通知・公開の依頼）。demo とブラウザ試験 |
+| ホスト | 定義の保存・下書き・公開・revision の一覧。入力と出力の schema（field ID）の提供。編集してよい人の判定 |
+
+R1c は Draflow だけで完了する。Prood への依頼はない（D-R1c-1）。完了は、demo のテスト用の境界（メモリー上のホスト）とブラウザ試験で判定する。
+
+## 1. 今あるもの
+
+| 部品 | 今の状態 | R1c で使う部分 |
+| --- | --- | --- |
+| `@draflow/rules` | 検査・評価（root）、決定表（`table`）、digest・差分・保存テスト・公開前の検査（`manage`）。どれも DOM なしの純粋な API | すべて。Designer は独自の検査を持たない |
+| `@draflow/element` | 唯一の UI パッケージ。`<draflow-editor>`（open Shadow DOM）、CSS 変数・`::part()`・`theme`・`locale`（`en`・`ja`）の公開契約（[embedding.md](embedding.md)）。予算 120 KB gzip | 見た目と言語の契約に合わせる。パラメーターの編集欄は型ごとに固定の switch（`details/fields.ts`）で、型やパラメーターごとに部品を差し込む口はない |
+| If・Filter の条件欄 | `filter` 型の編集欄。演算子は固定の一覧で、`exists`/`notExists` を含む | 使わない。意味が違う（`hasField` と `exists` は逆、ADR 0001）。同じ画面に並べるときの混同を避ける |
+| Rule Evaluate ノード（`draflow.ruleEvaluate`） | `ruleId`・`revision`・`contentDigest` で定義を固定する。エディターに専用の表示はない。On Error は `continue` を選べるが、検証で拒否される | 選択肢の絞り込みと Rule の選択（R1c-06） |
+| demo | `<draflow-editor>` と標準ノードだけ。rules も rule-node も載っていない。予算 250 KB gzip | Designer の画面を足す（R1c-07） |
+| ブラウザ試験 | Playwright（Chromium）。キーボードだけの操作、`getByRole`・`getByLabel`、IME の確定、テーマの部品の試験がある | 同じ書き方で足す |
+
+Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication`・digest）にだけ使う。公開の API（`POST .../rules/publish`、revision の一覧と取得）はあるが、Draflow の定義を編集する画面はない。Prood の Automation Studio の「もし」は Prood 独自の語彙で、`@draflow/rules` に置き換えないと R1b-04 で決めた。
+
+## 2. 何が難しいか
+
+- **往復で壊さないこと。** 条件の順序（`all`・`any` の中）と行の順序は意味を持つ（FIRST は定義順に試す）。定義には `metadata` があり、評価器は解釈しない。画面の状態から文書を作り直すと、触っていない部分の順序・`metadata`・数値の型（整数か）が変わりうる。編集は「読み込んだ文書に対する操作」として表し、触った部分だけを変える。
+- **読めない定義の線引き。** 検査の結果には、「この版では扱えない」（`unsupported_version`、未知の演算子・項目）と、「扱えるが誤りがある」（型の不一致、空のグループ、上限超過）が混ざる。前者を編集させると、未知の内容を落として保存しうる。後者を編集させないと、誤りを直せない。
+- **schema の持ち主。** 入力 schema の field ID は、ホストが業務の記録から射影する値の名前である（企画書第11.1節「表示名の変更で field ID を変えない」）。画面で field を足したり型を変えたりできると、ホストの射影と合わない定義ができる。
+- **trace と値。** 既定の trace は値を含まない（R-12）。Simulator は利用者が入力したサンプルで評価するので、値を見せても漏えいにはならないが、ホストの実データを Simulator に流す経路を作ると、企画書第11.1節（非公開の事実を配布しない）に触れる。
+- **大きさ。** 規則の条件は最大 256、決定表の行は最大 256 である（既定の上限）。上限いっぱいの定義でも、編集と再検査が操作を妨げない速さで動く必要がある。
+
+## 3. PO の決定（2026-12-06）
+
+PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以下は決定の内容と理由、検討した代替案である。
+
+### D-R1c-1　R1c の範囲
+
+- **決定（推奨案）：** R1c は次の4つとする。
+  - Designer（規則と決定表）
+  - Simulator（サンプルでの評価と保存テスト）
+  - 管理の画面（revision の一覧・差分・公開前の検査）
+  - エディターとの接続（On Error の絞り込みと Rule の選択）
+- **やらないもの：**
+  - **汎用 Inbox（U1）：** D1 で、受信箱と回答の画面はホスト（Prood）の責務と決めた。Draflow は回答を受け取らない。U1 は Draflow では作らず、本書でその判断を記録する。
+  - **State Designer（S2）：** I1b の D-B4 で `state` を独立させず、利用者が Draflow の試験だけであることを確かめた。需要が出てから別に計画する。
+  - **Prood への組み込み：** Prood の Automation Studio は独自の語彙のまま（R1b-04）。Prood が利用者定義の条件を足す時点で、Designer の部品を使うかを Prood と決める。R1c で依頼書は出さない。
+- **理由：** D-R2-6 で R1c に回した画面は、Draflow の定義（`draflow.rule`・`draflow.decisionTable`）を編集する人のためのもので、Draflow の側でしか作れない。U1 と S2 は、需要か責務の点で今 Draflow が作るものではない。
+- **代替案：** エディターとの接続を R1c から外し、Designer だけにする。小さくなるが、ADR 0002 の残り（選べるのに拒否される `continue`）が続く。
+
+### D-R1c-2　部品の置き場所
+
+- **決定（推奨案）：** 新しい任意のパッケージ `@draflow/rule-designer` に、custom element（`<draflow-rule-designer>`）として置く。
+  - **依存：** `@draflow/rules`（root・`table`・`manage`）だけ。`@draflow/element` にも `@draflow/core` にも依存しない。
+  - **見た目と言語：** element と同じ CSS 変数（`--draflow-*`）・`theme`・`locale`（`en`・`ja`）の属性を受ける。`::part()` の部品名は R1c-02 で決めて、公開 API として扱う。
+  - **element に入れない：** `<draflow-editor>` の予算（120 KB）と、規則を使わないホストの配布物を変えない（P-02）。Designer を使うホストだけが読み込む。
+- **理由：** 企画書は「後続の Web Component は既存の CSS 変数・part・theme・locale の公開契約と調和させる」とし、Rules を Workflow なしで使えることを求める。独立したパッケージなら、Prood のように Workflow エディターを埋め込まないホストも使える。
+- **代替案：**
+  - **element の中に置く：** エディターの中で Rule を開くのは簡単になるが、すべての利用者の配布物が大きくなる。
+  - **demo の中だけに置く：** 最も小さいが、ホストが使えない。R2 で demo だけの画面を採らなかった理由（D-R2-6）と同じく、作り直しになる。
+
+### D-R1c-3　schema の編集
+
+- **決定（推奨案）：** 入力 schema と出力 schema はホストが渡し、Designer では読取専用とする。Designer で編集するのは次の部分である。
+  - 規則：`when`（条件）、`then`（定数の出力）
+  - 決定表：行（追加・削除・並べ替え・条件・出力）、`default`、`hitPolicy`
+  - 共通：`title`・`description`
+  - 新しい定義を作るときも、ホストが schema（と `id`）を渡す。field の表示名と説明は、ホストが locale ごとに渡す（定義には入れない）。
+- **理由：** field ID はホストの射影の名前で、ホストの外で足すと実行時に `missing_value` か `unknown_field` になる。企画書第11.1節は、field の削除・型変更のときに参照する Rule を検証するよう求めており、これはホストの業務の変更として扱うものである。
+- **代替案：** Designer で schema も編集できるようにする。単独で定義を作れるが、ホストの射影との突き合わせを Designer の外に別に作る必要がある。
+
+### D-R1c-4　読めない定義の扱い
+
+- **決定（推奨案）：** 読み込んだ定義を検査し、結果で3つに分ける。
+  - **編集できる：** 検査に通る。
+  - **誤りがあるが編集できる：** 誤りがすべて「この版で扱える」もの（型の不一致、空のグループ、知らない field、上限超過など）。誤りを該当箇所に示し、直せるようにする。
+  - **読取専用：** `unsupported_version`、未知の演算子、未知の項目、文書の形の誤り（plain data でない、循環など）を1つでも含む。元の JSON を表示し、編集の操作と変更の通知を出さない。
+  - **`metadata`：** どの場合も、読み込んだ値をそのまま保つ。Designer は表示も編集もしない。
+- **理由：** 企画書は「理解できない定義は読取専用または編集拒否にし、元データを保持する」と定める。読取専用でも内容を見られるほうが、拒否するより原因を調べやすい。「扱えるが誤りがある」まで読取専用にすると、上限を下げたときなどに既存の定義を直せなくなる。
+- **代替案：** 検査に通らない定義はすべて読取専用にする。線引きは単純だが、上の理由で直せない定義が出る。
+
+### D-R1c-5　ホストとの境界
+
+- **決定（推奨案）：** Designer は定義を保存しない。ホストが次の境界を渡す。
+  - **読み込み：** 定義の文書（とその revision の digest）、schema、field の表示名、保存テスト。
+  - **revision の一覧と取得：** 管理の画面で使う（Prood の公開 API の一覧・取得と同じ形）。
+  - **変更の通知：** 編集のたびに `draflow-rule-change` イベントで、文書全体と検査の結果を出す。下書きを保存するかはホストが決める。
+  - **公開の依頼：** 「公開」の操作で `draflow-rule-publish` イベントを出す。中身は文書と保存テストと、Designer が手元で実行した `checkPublication` の結果である。公開と、その可否の最終判定はホストが行う（D-R2-5）。
+  - **編集の可否：** ホストが `readonly` 属性で渡す。表示を隠しても認可にはならないので、ホストは公開の処理で権限をもう一度確かめる（企画書第11.2節）。
+- **理由：** 定義の正本をホストに置く決定（D-R2-5）を保つ。element でも、Workflow の保存先はホストが渡す保存アダプターが決め、エディターは保存先を持たない。Designer は保存の手段も持たず、変更をイベントで知らせるだけにする。
+- **代替案：** Designer が公開の API を直接呼ぶ。ホストごとの API の形と認証を Designer が知る必要があり、正本の持ち主があいまいになる。
+
+## 4. 設計の要点
+
+- **文書の操作：** Designer の状態は「読み込んだ文書」と「それに対する操作の列」である。操作は、条件の追加・削除・移動・演算子と値の変更、行の追加・削除・移動、出力の変更などで、純粋な関数として DOM なしで試験する（R1c-01）。触っていない部分は、読み込んだ値のまま残す。
+- **往復の判定：** 「編集せずに保存した文書」と「読み込んだ文書」は、`canonicalJson` が同じで、`diffDefinitions` の変更がない。1か所を編集したら、`diffDefinitions` にはその変更だけが出る。
+- **数値：** `integer: true` の field と出力には、整数でない値・安全な整数の範囲外の値を入れられない。入力欄で丸めず、誤りとして示す（R-11）。
+- **新しい行の ID：** 決定表の行を足すときは、表の中で重ならない ID を作る。既存の行の ID は変えない（trace・差分・保存テストが行を ID で呼ぶため）。
+- **Simulator の trace：** 利用者が入力したサンプルでは、値付きの trace（`conditionsWithValues`）を表示する。Designer はホストからサンプルを受け取る経路を持たず、サンプルと trace をホストに送るのは、利用者が保存テストの case として保存したときだけである。
+- **On Error の絞り込み：** element がノード型の `errorModes` を読んで選択肢を絞る。rule-node に限らない一般の処理で、element は rules に依存しない。
+- **Rule の選択：** element に、パラメーターの選択肢をホストから受け取る一般の口を足す（例：`parameterOptions(nodeType, parameter)`）。ホストは自分の定義の一覧から、`ruleId`・`revision`・`contentDigest` の組を返す。固定の3項目は今と同じく literal で、選んだ組が一度に入る。
+
+## 5. Issue 分割
+
+1 issue = 1 delta とする。どれも Draflow だけで完了する。
+
+| ID | 変更 | 主なファイル | 受入の中心 |
+| --- | --- | --- | --- |
+| R1c-00 | 本書の決定の記録（完了） | `docs/rules-r1c-plan.md`、`docs/adr/0006-rule-designer.md` | D-R1c-1〜D-R1c-5 の PO の決定が記録される |
+| R1c-01 | 文書のモデル（DOM なし） | `packages/rule-designer/src/model/*` | 操作の純粋関数、D-R1c-4 の3分類、往復の判定（第4節）を Node の試験で確かめる。`metadata`・未知の内容を保つ |
+| R1c-02 | 条件ビルダー（規則） | `packages/rule-designer/src/*` | `all`・`any` と葉の編集。field は schema から、演算子は型に合うものだけ、値は型どおり。誤りを該当箇所に示す。キーボード・`theme`・`locale`・部品名 |
+| R1c-03 | 決定表の編集 | 同上 | 行の追加・削除・並べ替え、`hitPolicy`・`default`、出力の型。行の ID を保つ |
+| R1c-04 | Simulator | 同上 | サンプル入力の欄（schema から作る）、評価の結果と trace、ヒットした行。保存テストの実行と、サンプルからの case の作成 |
+| R1c-05 | 管理の画面 | 同上 | revision の一覧、2つの revision の差分（`diffDefinitions`）、公開前の検査の結果、`draflow-rule-publish` |
+| R1c-06 | エディターとの接続 | `packages/element/src/details/*`、`packages/core/src/node.ts`（必要なら） | On Error の選択肢が `errorModes` に絞られる。ホストの一覧から Rule を選ぶと3項目が一度に入る。element が rules に依存しない |
+| R1c-07 | demo とブラウザ試験 | `apps/demo/*`、`apps/demo/test/rule-designer*.spec.*` | メモリー上のホストで、R-09 の往復、読めない定義の読取専用、キーボードだけの操作、テーマの部品、Node と同じ評価の結果（R-04）をブラウザで確かめる |
+
+**順序：**
+- R1c-00 を最初に出す（PO の決定を記録済み）。
+- R1c-01 → R1c-02・R1c-03（並行してよい）→ R1c-04 → R1c-05。
+- R1c-06 は R1c-00 の後で、ほかと並行してよい。
+- R1c-07 は R1c-05 と R1c-06 の後。試験は各 Issue で足し、R1c-07 で demo の画面と通しの試験をまとめる。
+
+## 6. 受入ケースとの対応
+
+| 受入ケース | 確認する Issue | 方法 |
+| --- | --- | --- |
+| R-09 Designer での JSON 往復と未知 AST | R1c-01、R1c-07 | 操作の試験（Node）と、ブラウザでの保存 → 再読込。未対応の定義が読取専用になり、元の JSON が変わらない |
+| U-01 テーマ・キーボード | R1c-02〜R1c-05、R1c-07 | キーボードだけで条件・行を編集し、Simulator を実行する。focus の戻り、ラベル、入力の誤りの表示、`theme`・`locale`、部品名 |
+| R-04 Node とブラウザの同値 | R1c-04、R1c-07 | Simulator の結果が、同じ fixture の Node の結果と同じ |
+| R-11 整数 | R1c-02〜R1c-04 | 整数の field に小数・範囲外の値を入れると誤りになり、丸めない |
+| R-12 既定の trace | R1c-04 | ホストに渡す保存テストの case に trace を入れない。値付きの trace は画面だけ |
+| P-02 従来構成への非混入 | R1c-02、R1c-06 | element の予算と、rules・`table`・`manage` の予算が変わらない。rule-designer は element にも core にも依存しない |
+
+## 7. 計測
+
+- **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、R1c-02 の計測値 +20% を予算にする。R1c-03〜R1c-05 で改める。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
+- **画面の速さ：** 上限いっぱいの定義（条件 256、行 256）で、初回の表示と、1回の編集から再検査・再表示までの時間を、headless Chromium で計測する。予算は R1c-02・R1c-03 の計測で決め、`bench` に置く。
+
+## 8. R1c でやらないこと
+
+- 汎用 Inbox（U1）。D-R1c-1 のとおり、Draflow では作らない。
+- State Designer と定義の移行支援（S2）。
+- schema の編集（D-R1c-3）。
+- 定義の保存・公開・権限の判定（ホストの責務、D-R1c-5）。
+- Prood の画面への組み込みと、Prood への依頼。
+- If・Filter の条件欄の置き換え。旧 Workflow の条件は `strict/1` に自動変換しない（企画書第6.4節）。
+- COLLECT、動的な出力式、Rule 間の参照（企画書第6.5節）。
+
+## 9. 未決事項
+
+- `::part()` の部品名と、element と共通にする部品の範囲（R1c-02 で決める）。
+- 決定表の大きな表での表示の方式（全行を描くか、見えている範囲だけを描くか）。R1c-03 の計測で決める。
+- element の「パラメーターの選択肢をホストから受け取る口」の形。R1c-06 で、既存の `resourceLocator` 型との関係を確かめてから決める。
+
+## 10. 実施の記録
+
+### R1c-00（決定の記録）
+
+- PO は 2026-12-06 に D-R1c-1〜D-R1c-5 をすべて推奨案どおりに決定した。
+- 決定は [ADR 0006](adr/0006-rule-designer.md) に記録した。ADR 0002 の「エディターは未対応」と、ADR 0005 の「管理画面（PO 決定）」に、R1c で扱う形を追記した。
