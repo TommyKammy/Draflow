@@ -42,6 +42,7 @@ describe('revisions', () => {
     const list = revisionList([
       { revision: 2, contentDigest: 'sha256:b', publishedBy: 'kim', publishedAt: 1_700_000_000_000 },
       { revision: 1, contentDigest: 'sha256:a', publishedAt: Number.NaN },
+      { revision: 3, contentDigest: 'sha256:c', publishedAt: 1e20 },
       { revision: 2, contentDigest: 'sha256:again' },
       { revision: 0, contentDigest: 'sha256:z' },
       { revision: 4.5, contentDigest: 'sha256:z' },
@@ -52,6 +53,7 @@ describe('revisions', () => {
     expect(list.entries).toEqual([
       { revision: 1, contentDigest: 'sha256:a' },
       { revision: 2, contentDigest: 'sha256:b', publishedBy: 'kim', publishedAt: 1_700_000_000_000 },
+      { revision: 3, contentDigest: 'sha256:c' },
     ]);
     expect(list.ignored).toBe(6);
     expect(runs).toBe(0);

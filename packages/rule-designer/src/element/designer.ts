@@ -338,6 +338,8 @@ export function defineRuleDesigner(): void {
       this.#tests = value;
       this.#report = undefined;
       this.#saveIssues = undefined;
+      // A check in progress ran with the old tests: its result is dropped, and a new one can start.
+      this.#checking = undefined;
       this.#render();
     }
     get revisions(): unknown {
@@ -725,7 +727,14 @@ export function defineRuleDesigner(): void {
       const previous = latest === undefined ? undefined : await this.#load(latest);
       const failed = latest !== undefined && previous === undefined;
       const result = failed ? undefined : await checkDraft(draft, previous, tests);
-      if (generation !== this.#generation || this.#draft !== draft || this.#tests !== tests) return;
+      if (generation !== this.#generation || this.#draft !== draft || this.#tests !== tests) {
+        // Stale: dropped. A check of the same draft that is still marked as running is ended.
+        if (this.#checking === draft) {
+          this.#checking = undefined;
+          this.#render();
+        }
+        return;
+      }
       this.#checking = undefined;
       this.#check = { draft, tests, result, previous: latest };
       this.#render();
@@ -1213,7 +1222,15 @@ export function defineRuleDesigner(): void {
             result.contentDigest !== undefined && h('dt', {}, t('Digest')),
             result.contentDigest !== undefined && h('dd', {}, h('code', {}, result.contentDigest)),
             h('dt', {}, t('Changes')),
-            h('dd', {}, check.previous === undefined ? t('The first revision.') : t((result.changes?.length ?? 0) === 1 ? '1 change from revision {revision}.' : '{n} changes from revision {revision}.', { n: result.changes?.length ?? 0, revision: check.previous })),
+            h(
+              'dd',
+              {},
+              check.previous === undefined
+                ? t('The first revision.')
+                : result.changes === undefined
+                  ? t('The changes from revision {revision} could not be computed.', { revision: check.previous })
+                  : t(result.changes.length === 1 ? '1 change from revision {revision}.' : '{n} changes from revision {revision}.', { n: result.changes.length, revision: check.previous }),
+            ),
             h('dt', {}, t('Saved tests')),
             h('dd', {}, !tests ? t('Not run.') : tests.passed ? t('All saved tests passed.') : t('{n} of {total} saved tests failed.', { n: tests.cases.filter((item) => !item.passed).length, total: tests.cases.length })),
           ),

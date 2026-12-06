@@ -126,6 +126,7 @@ const japanese: Record<string, string> = {
   'Ready to publish.': '公開できます。',
   'Not ready to publish.': '公開できません。',
   'The first revision.': '最初の revision です。',
+  'The changes from revision {revision} could not be computed.': 'revision {revision} からの変更を計算できませんでした。',
   '1 change from revision {revision}.': 'revision {revision} からの変更 1 件。',
   '{n} changes from revision {revision}.': 'revision {revision} からの変更 {n} 件。',
   'Not run.': '実行していません。',

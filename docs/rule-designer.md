@@ -54,7 +54,7 @@ document.body.append(designer);
 | `definition` | プロパティ | 表示する定義。代入すると開き直す。読むと、編集後の文書の写しを返す（読取専用の定義は渡された値そのもの） |
 | `fieldLabels` | プロパティ | field ID ごとの表示名（`{ label, description? }`）。表示中の locale のものをホストが渡す。定義には入れない |
 | `tests` | プロパティ | 保存テストの文書（`draflow.ruleTests`、`@draflow/rules/manage` と同じ形）。ないときは `undefined`。Simulator が実行し、サンプルから足した case を含む新しい文書をイベントで返す。代入すると前の実行結果を捨てる |
-| `revisions` | プロパティ | 公開した revision の一覧（`{ revision, contentDigest, publishedBy?, publishedAt? }` の配列。`publishedAt` は epoch からのミリ秒）。順序は問わない。読めない項目と重複した revision は除いて、そのことを示す。代入すると、読んだ revision と検査の結果を捨てる |
+| `revisions` | プロパティ | 公開した revision の一覧（`{ revision, contentDigest, publishedBy?, publishedAt? }` の配列。`publishedAt` は epoch からのミリ秒）。順序は問わない。読めない項目と重複した revision は除いて、そのことを示す。日付にできない `publishedAt` は表示しない。代入すると、読んだ revision と検査の結果を捨てる |
 | `loadRevision` | プロパティ | revision を1つ読む関数（`(revision) => { definition, contentDigest }`、Promise でもよい）。差分と公開前の検査で、必要になった revision を1回ずつ呼ぶ。描画の中では呼ばない |
 | `options` | プロパティ | ホストの上限（`{ limits, tableLimits }`、`@draflow/rules` と同じ形）。上限を超えた定義は誤りとして示し、直せる。代入すると、保存テストの前の実行結果を捨てる |
 | `status`・`issues` | 読取専用プロパティ | 今の分類（`valid`・`invalid`・`readOnly`）と検査の結果 |

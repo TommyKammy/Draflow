@@ -215,6 +215,32 @@ test('checks the draft before publishing, fixes its revision and sends the publi
   await expect(publication).toContainText('Check the draft before publishing it.');
 });
 
+test('ends a check the host makes stale, and says when the changes could not be computed', async ({ page }) => {
+  let designer = await mount(page, table(3, 1), { loader: 'manual', saved: tests(1) });
+  await control(designer, 'manage#check').click();
+  await expect(designer.locator('[part~=publication]')).toContainText('Checking…');
+  // New saved tests while the check waits for revision 2: it is dropped, and a new one runs.
+  await designer.evaluate((element, saved) => (element.tests = saved), tests(3));
+  await expect(designer.locator('[part~=publication]')).toContainText('Check the draft before publishing it.');
+  await control(designer, 'manage#check').click();
+  await expect(designer.locator('[part~=publication]')).toContainText('Checking…');
+  await page.evaluate(() => globalThis.release(2));
+  await expect(designer.locator('[part~=publication] [data-reason]')).toHaveText(['A saved test failed.']);
+
+  // The latest revision is over the host's new limit, the draft is not: no diff, not "0 changes".
+  designer = await mount(page, table(3, 1));
+  await designer.evaluate((element, definition) => {
+    element.loadRevision = () => ({ definition: { ...definition, description: 'x'.repeat(3000) }, contentDigest: 'sha256:2' });
+    element.options = { limits: { maxDefinitionBytes: 2000 } };
+  }, table(2, 3));
+  await control(designer, 'manage#check').click();
+  await expect(designer.locator('[part~=publication] .publication-status')).toHaveText('Ready to publish.');
+  await expect(designer.locator('[part~=publication]')).toContainText('The changes from revision 2 could not be computed.');
+  // A time no date can hold is left out instead of stopping the view.
+  await designer.evaluate((element) => (element.revisions = [{ revision: 2, contentDigest: 'sha256:2', publishedAt: 1e20 }]));
+  await expect(designer.locator('[data-revision="2"] td').last()).toHaveText('');
+});
+
 test('checks a first revision, an unchanged draft and a draft with issues', async ({ page }) => {
   let designer = await mount(page, table(1), { listed: [] });
   await expect(designer.getByRole('region', { name: 'Revisions and publication' })).toContainText('No published revisions yet.');

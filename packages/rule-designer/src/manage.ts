@@ -47,7 +47,8 @@ export function revisionList(value: unknown): { entries: RevisionEntry[]; ignore
     const by = own(item, 'publishedBy');
     const at = own(item, 'publishedAt');
     if (typeof by === 'string') entry.publishedBy = by;
-    if (typeof at === 'number' && Number.isFinite(at)) entry.publishedAt = at;
+    // Only a time a date can hold (within 8.64e15 ms of the epoch): another would not format.
+    if (typeof at === 'number' && Number.isFinite(at) && Math.abs(at) <= 8.64e15) entry.publishedAt = at;
     entries.set(revision, entry);
   }
   return { entries: [...entries.values()].sort((a, b) => a.revision - b.revision), ignored };

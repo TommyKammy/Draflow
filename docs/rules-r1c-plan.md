@@ -148,7 +148,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
-  - **R1c-05：** 管理の画面を足して 25.2 KB（25,813 B）gzip。予算を 30.2 KB にした（Designer の画面はこれで揃うので、以後は R1c-07 で見直す）。`@draflow/rules` を含めてホストが組み込んだときは 33.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない。
+  - **R1c-05：** 管理の画面を足して 25.2 KB（25,813 B）gzip。予算を 30.2 KB にした（Codex の指摘への対応の後は 25.3 KB、25,893 B）（Designer の画面はこれで揃うので、以後は R1c-07 で見直す）。`@draflow/rules` を含めてホストが組み込んだときは 33.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない。
   - **R1c-04：** Simulator を足して 21.0 KB（21,531 B）gzip（Codex の指摘への対応で、保存前の検査と記述子での読み取りを足した後。最初は 21,301 B）。予算を 25.2 KB にした。`@draflow/rules/manage`（保存テストの実行）を新たに外部として使う。element・rules の各入口・demo の値は変わらない。
   - **R1c-03：** 決定表と出力の編集を足して 16.3 KB（16,668 B）gzip。予算を 19.6 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 20.1 KB gzip。element・rules の各入口・demo の値は変わらない。
   - **R1c-02：** 文書のモデルと `<draflow-rule-designer>` を合わせて 12.9 KB（13,253 B）gzip（Codex の指摘への対応で、値ごとの入力欄・不完全な条件の表示・JSON の表示の上限・条件のない規則の修正・改行を含む値の入力と改行文字の保持・丸まる小数の拒否・入力中の文字の保持を足した後。最初は 11,673 B）。予算を 14.8 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 16.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない（demo は Designer を載せていない）。
@@ -294,9 +294,13 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - ホストの関数は描画の中では呼ばず、revision ごとに1回だけ呼ぶ。`revisions`・`loadRevision` を代入すると、読んだ revision と検査の結果を捨て、途中の読み込みの結果も使わない。
   - 検査の結果は、検査した下書き（文書のモデルの値そのもの）と保存テストが今のものと同じ間だけ示す。編集・`tests`・`options` の代入で古くなる。
   - Playwright の空のページ（`about:blank`）は安全な文脈でなく、WebCrypto がない。試験は localhost のページ（試験が返す。ネットワークは使わない）で動かし、空のページでは「digest を計算できない」の表示を確かめる（試験を書く途中で見つけた）。
+- **Codex の指摘への対応：**
+  - 検査が revision の読み込みや digest を待っている間にホストが `tests` を代入すると、「検査しています…」のまま次の検査を受け付けなくなっていた。`tests` の代入で途中の検査を終え、古くなった結果を捨てるときにも、その下書きの検査中の印を外す。
+  - 日付にできない `publishedAt`（`1e20` など）は一覧に入れない（`Intl.DateTimeFormat` が例外を出し、Designer 全体が描けなくなっていた）。
+  - 最新の revision がホストの上限を超えて差分を計算できないとき、`checkPublication` の `changes` はない。これを「変更 0 件」ではなく「計算できなかった」と示す。
 - **部品名：** `manage`・`revisions`・`diff`・`publication` を足した。
 - **試験：**
   - Node：`manage.test.ts`（5件）。`boundary.test.ts` の文書のモデルに `src/manage.ts` を加えた。
-  - ブラウザ：`apps/demo/test/rule-designer-manage.spec.mjs`（5件）。一覧（順序・最新・digest・公開者・日時・読めない項目）、差分（既定の比較、Node の `diffDefinitions` と同じ変更、選択の変更、変更なし、revision を1回ずつ読む）、読み込み中・読めない・読む手段がない、ホストの一覧の差し替えで途中の読み込みを捨てる、公開前の検査（理由、「revision N にする」の編集と focus、保存テストの差し替え、Node の `computeContentDigest` と同じ digest、`draflow-rule-publish` の中身、検査の後の編集で公開を隠す）、最初の revision、変更のない下書き、誤りのある定義、WebCrypto のないページ、`readonly`・日本語・部品。
+  - ブラウザ：`apps/demo/test/rule-designer-manage.spec.mjs`（6件）。一覧（順序・最新・digest・公開者・日時・読めない項目）、差分（既定の比較、Node の `diffDefinitions` と同じ変更、選択の変更、変更なし、revision を1回ずつ読む）、読み込み中・読めない・読む手段がない、ホストの一覧の差し替えで途中の読み込みを捨てる、公開前の検査（理由、「revision N にする」の編集と focus、保存テストの差し替え、Node の `computeContentDigest` と同じ digest、`draflow-rule-publish` の中身、検査の後の編集で公開を隠す）、最初の revision、変更のない下書き、誤りのある定義、WebCrypto のないページ、ホストが古くした検査の終了、計算できない差分、日付にできない時刻、`readonly`・日本語・部品。
   - 速さ：`apps/demo/bench/rule-designer.spec.mjs` の決定表に、比べる revision を足した（第7節）。
-- **確かめたこと：** `pnpm typecheck`、vitest 802件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 35件を10回、全体 139件）、`bench`。
+- **確かめたこと：** `pnpm typecheck`、vitest 802件、`pnpm size`、`pnpm package:check`、ブラウザ試験（rule-designer 36件を10回、全体 140件）、`bench`。
