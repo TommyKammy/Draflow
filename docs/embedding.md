@@ -86,6 +86,9 @@ npm install /path/to/Draflow/packages-dist/draflow-*.tgz
 - 空のプロジェクトにオフラインでインストールできる。
 - この文書の Custom Element と関数 API の例が、インストールしたパッケージだけで型チェックとバンドルを通る。
 - UI なしの Manual → Set → If が Node で動く。
+- 従来のパッケージ（`core`・`nodes`・`element`・`runtime`・`storage`）だけを入れたプロジェクトで、型チェックと UI なしの実行が通り、上の2つの例が同じバイト列にバンドルされる。
+- 上の2つの例のバンドルに、拡張のパッケージ（`rules`・`rule-node`・`rule-designer`・`human-task`・`host-command`）が入っていない。全部を入れたプロジェクトでも、バンドルの metafile で確かめる。
+- `core`・`nodes`・`runtime`・`storage`・`human-task` は、DOM も Node 専用の部品も使わない。ブラウザ向けにバンドルし、ECMAScript の組み込みと Web の標準のグローバルだけを残した環境で、公開したワークフローを動かす。
 
 このリポジトリ内のホストは、`workspace:*` で依存に追加し、ルートで `pnpm build` してから使う。デモのホスト実装は [main.ts](../apps/demo/main.ts) にある。
 

@@ -97,4 +97,13 @@
 
 ## 配布物のゲート（第14.1節）
 
-受入ケースではないが、段階の完了に必要なゲートである。今の検査（`scripts/package-check.mjs`）は、実際の tarball で Rules 単独・`state` の利用・従来構成・新機能の利用を確かめる。従来構成だけのホスト、State だけのホスト、bundle の中身での混入の検査、rules 以外の DOM と Node 専用の部品の検査は C1-03 で足す。
+受入ケースではないが、段階の完了に必要なゲートである。`scripts/package-check.mjs`（CI の `test` ジョブの `pnpm package:check`）が、実際の tarball から作った空のホストで次を確かめる（C1-03）。
+
+| 第14.1節の項目 | 確かめ方 |
+| --- | --- |
+| Rules 単独 | `@draflow/rules` だけを入れたホスト。ES2022 の型だけで型検査し、Node で評価し、ブラウザ向けに bundle する |
+| State 単独 | 同じホストで `@draflow/rules/state` だけを import する。遷移を計画し、bundle に table と manage の部品が入らないことを metafile で確かめる |
+| 従来構成 | `core`・`nodes`・`element`・`runtime`・`storage` だけを入れたホスト。型検査と Node での実行が通り、案内の Custom Element と関数 API の例が、全部を入れたホストと同じバイト列に bundle される |
+| 新機能を使う構成 | 全部を入れたホストで、Rule Evaluate・判定表・Rule Designer・承認ノード・キットを使う |
+| 未使用の新機能の混入 | 全部を入れたホストでも、従来の例の bundle に `rules`・`rule-node`・`rule-designer`・`human-task`・`host-command` が入らないことを metafile で確かめる |
+| DOM と Node 専用の部品 | `core`・`nodes`・`runtime`・`storage`・`human-task` をブラウザ向けに bundle し（`node:` の import があれば落ちる）、ECMAScript の組み込みと Web の標準のグローバルだけを残した Node のプロセスで、公開したワークフローと承認ノードを動かす。rules は ES2022 の型だけでの型検査で確かめる |
