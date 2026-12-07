@@ -157,6 +157,9 @@ importers:
         specifier: workspace:*
         version: link:../core
     devDependencies:
+      '@types/node':
+        specifier: '22'
+        version: 22.13.17
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.13.17)

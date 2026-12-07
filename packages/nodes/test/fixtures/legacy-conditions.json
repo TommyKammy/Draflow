@@ -1,0 +1,147 @@
+{
+  "description": "R-06 golden fixture: the legacy If and Filter decision for every operator, with and without loose type validation, plus combinators and empty conditions (proposal §6.4). Expected values record today's behaviour, quirks included; a change here changes the meaning of saved workflows. A case without \"left\" leaves the field out of the item (undefined); a case without \"right\" leaves the right operand out of the condition, which compares as \"\".",
+  "operators": [
+    "equals", "notEquals", "contains", "notContains", "startsWith", "endsWith", "regex",
+    "gt", "gte", "lt", "lte", "isEmpty", "isNotEmpty", "isTrue", "isFalse", "exists", "notExists"
+  ],
+  "conditions": [
+    { "name": "same strings", "operator": "equals", "left": "a", "right": "a", "loose": false, "passed": true },
+    { "name": "number and numeric string, strict", "operator": "equals", "left": 1, "right": "1", "loose": false, "passed": false },
+    { "name": "number and numeric string, loose", "operator": "equals", "left": 1, "right": "1", "loose": true, "passed": true },
+    { "name": "numeric string with decimals and number, loose", "operator": "equals", "left": "1.0", "right": 1, "loose": true, "passed": true },
+    { "name": "null and null", "operator": "equals", "left": null, "right": null, "loose": false, "passed": true },
+    { "name": "null and empty string", "operator": "equals", "left": null, "right": "", "loose": false, "passed": false },
+    { "name": "null and the string null, loose", "operator": "equals", "left": null, "right": "null", "loose": true, "passed": true },
+    { "name": "missing field and omitted right", "operator": "equals", "loose": false, "passed": false },
+    { "name": "boolean and yes, loose", "operator": "equals", "left": true, "right": "yes", "loose": true, "passed": true },
+    { "name": "the string false and false, loose", "operator": "equals", "left": "false", "right": false, "loose": true, "passed": true },
+    { "name": "blank string and zero, loose", "operator": "equals", "left": " ", "right": 0, "loose": true, "passed": false },
+
+    { "name": "same strings", "operator": "notEquals", "left": "a", "right": "a", "loose": false, "passed": false },
+    { "name": "number and numeric string, strict", "operator": "notEquals", "left": 1, "right": "1", "loose": false, "passed": true },
+    { "name": "number and numeric string, loose", "operator": "notEquals", "left": 1, "right": "1", "loose": true, "passed": false },
+    { "name": "null and empty string", "operator": "notEquals", "left": null, "right": "", "loose": false, "passed": true },
+
+    { "name": "substring", "operator": "contains", "left": "hello", "right": "ell", "loose": false, "passed": true },
+    { "name": "empty right", "operator": "contains", "left": "abc", "loose": false, "passed": true },
+    { "name": "array element", "operator": "contains", "left": [1, 2, 3], "right": 2, "loose": false, "passed": true },
+    { "name": "array element of another type", "operator": "contains", "left": ["1"], "right": 1, "loose": false, "passed": false },
+    { "name": "array element of another type, loose", "operator": "contains", "left": [1, 2], "right": "2", "loose": true, "passed": false },
+    { "name": "object key", "operator": "contains", "left": { "a": 1 }, "right": "a", "loose": false, "passed": true },
+    { "name": "number", "operator": "contains", "left": 123, "right": "2", "loose": false, "passed": false },
+    { "name": "null", "operator": "contains", "left": null, "right": "a", "loose": false, "passed": false },
+
+    { "name": "absent substring", "operator": "notContains", "left": "hello", "right": "xyz", "loose": false, "passed": true },
+    { "name": "present substring", "operator": "notContains", "left": "hello", "right": "ell", "loose": false, "passed": false },
+    { "name": "null", "operator": "notContains", "left": null, "right": "a", "loose": false, "passed": true },
+
+    { "name": "prefix", "operator": "startsWith", "left": "Draflow", "right": "Dra", "loose": false, "passed": true },
+    { "name": "not a prefix", "operator": "startsWith", "left": "Draflow", "right": "flow", "loose": false, "passed": false },
+    { "name": "number as text", "operator": "startsWith", "left": 123, "right": "12", "loose": false, "passed": true },
+    { "name": "null as text", "operator": "startsWith", "left": null, "right": "nu", "loose": false, "passed": true },
+    { "name": "missing field as text", "operator": "startsWith", "right": "und", "loose": false, "passed": true },
+
+    { "name": "suffix", "operator": "endsWith", "left": "Draflow", "right": "flow", "loose": false, "passed": true },
+    { "name": "not a suffix", "operator": "endsWith", "left": "Draflow", "right": "Dra", "loose": false, "passed": false },
+    { "name": "number as text", "operator": "endsWith", "left": 1230, "right": "30", "loose": false, "passed": true },
+
+    { "name": "matching pattern", "operator": "regex", "left": "abc-123", "right": "^abc-\\d+$", "loose": false, "passed": true },
+    { "name": "case sensitive", "operator": "regex", "left": "ABC", "right": "abc", "loose": false, "passed": false },
+    { "name": "invalid pattern", "operator": "regex", "left": "abc", "right": "(", "loose": false, "passed": false },
+    { "name": "number as text", "operator": "regex", "left": 42, "right": "^4", "loose": false, "passed": true },
+
+    { "name": "numbers", "operator": "gt", "left": 10, "right": 9, "loose": false, "passed": true },
+    { "name": "numeric strings compare as text", "operator": "gt", "left": "10", "right": "9", "loose": false, "passed": false },
+    { "name": "number and numeric string, strict", "operator": "gt", "left": 10, "right": "9", "loose": false, "passed": false },
+    { "name": "numeric string and number, loose", "operator": "gt", "left": "10", "right": 9, "loose": true, "passed": true },
+    { "name": "null as text", "operator": "gt", "left": null, "right": 0, "loose": false, "passed": true },
+
+    { "name": "equal numbers", "operator": "gte", "left": 5, "right": 5, "loose": false, "passed": true },
+    { "name": "smaller number", "operator": "gte", "left": 4, "right": 5, "loose": false, "passed": false },
+    { "name": "strings", "operator": "gte", "left": "a", "right": "b", "loose": false, "passed": false },
+
+    { "name": "numbers", "operator": "lt", "left": 1, "right": 2, "loose": false, "passed": true },
+    { "name": "strings", "operator": "lt", "left": "b", "right": "a", "loose": false, "passed": false },
+    { "name": "number and numeric string, strict", "operator": "lt", "left": 2, "right": "10", "loose": false, "passed": false },
+    { "name": "number and numeric string, loose", "operator": "lt", "left": 2, "right": "10", "loose": true, "passed": true },
+
+    { "name": "equal numbers", "operator": "lte", "left": 3, "right": 3, "loose": false, "passed": true },
+    { "name": "larger number", "operator": "lte", "left": 4, "right": 3, "loose": false, "passed": false },
+    { "name": "numeric string and number, loose", "operator": "lte", "left": "3", "right": 3, "loose": true, "passed": true },
+
+    { "name": "empty string", "operator": "isEmpty", "left": "", "loose": false, "passed": true },
+    { "name": "null", "operator": "isEmpty", "left": null, "loose": false, "passed": true },
+    { "name": "missing field", "operator": "isEmpty", "loose": false, "passed": true },
+    { "name": "empty array", "operator": "isEmpty", "left": [], "loose": false, "passed": true },
+    { "name": "empty object", "operator": "isEmpty", "left": {}, "loose": false, "passed": true },
+    { "name": "zero", "operator": "isEmpty", "left": 0, "loose": false, "passed": false },
+    { "name": "blank string", "operator": "isEmpty", "left": " ", "loose": false, "passed": false },
+    { "name": "false", "operator": "isEmpty", "left": false, "loose": false, "passed": false },
+    { "name": "false, loose", "operator": "isEmpty", "left": false, "loose": true, "passed": false },
+
+    { "name": "string", "operator": "isNotEmpty", "left": "x", "loose": false, "passed": true },
+    { "name": "empty array", "operator": "isNotEmpty", "left": [], "loose": false, "passed": false },
+    { "name": "zero", "operator": "isNotEmpty", "left": 0, "loose": false, "passed": true },
+    { "name": "missing field", "operator": "isNotEmpty", "loose": false, "passed": false },
+
+    { "name": "true", "operator": "isTrue", "left": true, "loose": false, "passed": true },
+    { "name": "the string true", "operator": "isTrue", "left": "true", "loose": false, "passed": true },
+    { "name": "padded YES", "operator": "isTrue", "left": " YES ", "loose": false, "passed": true },
+    { "name": "on", "operator": "isTrue", "left": "on", "loose": false, "passed": true },
+    { "name": "one", "operator": "isTrue", "left": 1, "loose": false, "passed": true },
+    { "name": "zero", "operator": "isTrue", "left": 0, "loose": false, "passed": false },
+    { "name": "no", "operator": "isTrue", "left": "no", "loose": false, "passed": false },
+    { "name": "null", "operator": "isTrue", "left": null, "loose": false, "passed": false },
+    { "name": "object", "operator": "isTrue", "left": { "a": 1 }, "loose": false, "passed": false },
+    { "name": "true, loose", "operator": "isTrue", "left": true, "loose": true, "passed": true },
+    { "name": "two, loose", "operator": "isTrue", "left": 2, "loose": true, "passed": true },
+
+    { "name": "false", "operator": "isFalse", "left": false, "loose": false, "passed": true },
+    { "name": "the string false", "operator": "isFalse", "left": "false", "loose": false, "passed": true },
+    { "name": "empty string", "operator": "isFalse", "left": "", "loose": false, "passed": true },
+    { "name": "null", "operator": "isFalse", "left": null, "loose": false, "passed": true },
+    { "name": "missing field", "operator": "isFalse", "loose": false, "passed": true },
+    { "name": "one", "operator": "isFalse", "left": 1, "loose": false, "passed": false },
+    { "name": "false, loose", "operator": "isFalse", "left": false, "loose": true, "passed": true },
+
+    { "name": "zero", "operator": "exists", "left": 0, "loose": false, "passed": true },
+    { "name": "empty string", "operator": "exists", "left": "", "loose": false, "passed": true },
+    { "name": "null", "operator": "exists", "left": null, "loose": false, "passed": false },
+    { "name": "missing field", "operator": "exists", "loose": false, "passed": false },
+
+    { "name": "null", "operator": "notExists", "left": null, "loose": false, "passed": true },
+    { "name": "missing field", "operator": "notExists", "loose": false, "passed": true },
+    { "name": "false", "operator": "notExists", "left": false, "loose": false, "passed": false },
+    { "name": "empty string, loose", "operator": "notExists", "left": "", "loose": true, "passed": false }
+  ],
+  "combinations": [
+    { "name": "no conditions with and", "combinator": "and", "conditions": [], "passed": true },
+    { "name": "no conditions with or", "combinator": "or", "conditions": [], "passed": true },
+    { "name": "no conditions parameter", "passed": true },
+    { "name": "and with one false", "combinator": "and", "passed": false, "conditions": [
+      { "operator": "equals", "left": "a", "right": "a" },
+      { "operator": "equals", "left": "a", "right": "b" }
+    ] },
+    { "name": "or with one true", "combinator": "or", "passed": true, "conditions": [
+      { "operator": "equals", "left": "a", "right": "b" },
+      { "operator": "equals", "left": "a", "right": "a" }
+    ] },
+    { "name": "or with none true", "combinator": "or", "passed": false, "conditions": [
+      { "operator": "equals", "left": "a", "right": "b" },
+      { "operator": "isTrue", "left": false }
+    ] },
+    { "name": "missing combinator means and", "passed": false, "conditions": [
+      { "operator": "exists", "left": 1 },
+      { "operator": "exists", "left": null }
+    ] },
+    { "name": "unknown combinator means and", "combinator": "xor", "passed": true, "conditions": [
+      { "operator": "exists", "left": 1 },
+      { "operator": "isNotEmpty", "left": "x" }
+    ] },
+    { "name": "every condition is evaluated after the first false", "combinator": "and", "passed": false, "conditions": [
+      { "operator": "equals", "left": "a", "right": "b" },
+      { "operator": "regex", "left": "abc", "right": "(" },
+      { "operator": "isTrue", "left": true }
+    ] }
+  ]
+}
