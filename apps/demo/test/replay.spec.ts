@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openEnglishDemo, setEnglish } from './locale.js';
 import type {} from '@draflow/element/define';
 
+// X-07: a historical replay runs nothing and reuses no tasks.
 test('replays historical HTTP → Filter → Set data offline and copies without reusing its tasks', async ({ page }) => {
   await openEnglishDemo(page);
   const fixture = await page.evaluateHandle(async () => {

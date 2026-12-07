@@ -86,6 +86,7 @@ describe('standard nodes', () => {
       .toEqual([{ id: 'c', origin: 'c' }]);
   });
 
+  // R-06: the legacy If and Filter semantics are kept (null, loose booleans, empty conditions).
   it.each(['filter', 'if'])('compares resolved null values in %s', async (type) => {
     const wf = workflow([
       node('s', 'draflow.manualTrigger', 'Source', 0),

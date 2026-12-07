@@ -82,6 +82,7 @@ function markRestored(path, organization) {
 const effectKey = (organization, workflowId, operationKey, step) =>
   createHash('sha256').update(JSON.stringify(['effect', organization, workflowId, operationKey, step])).digest('hex');
 
+// X-08: a restored run sends nothing until reconciled.
 test('a restored run that resumes sends nothing until reconciled, and neither does its child', async (t) => {
   const remote = receiver();
   const organization = randomUUID();

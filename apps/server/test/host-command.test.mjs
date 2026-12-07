@@ -196,6 +196,7 @@ test('the host sends the command once with its fixed ID and evaluated input, and
   assert.equal(remote.executes.length, 1);
 });
 
+// S-04: a refused command changes nothing and routes Refused.
 test('a refusal routes Refused with its reason and is final', async (t) => {
   const { open } = setup(t);
   const remote = commandHost({ answer: () => ({ status: 'refused', reason: 'stale_subject' }) });
@@ -259,6 +260,7 @@ test('a command saved before a stop is sent after the restart from its saved inp
   assert.deepEqual(await ran(host, id), ['succeeded']);
 });
 
+// X-03: a settled operation and step returns its outcome again without a second call.
 test('a later run of the same operation and step takes the settled outcome without calling the host', async (t) => {
   const { open } = setup(t);
   const remote = commandHost();
@@ -398,6 +400,7 @@ test('a host without a commands port fails the node instead of waiting', async (
   assert.match(await failure(host, id), /does not handle "command" waits/);
 });
 
+// X-08: a ledger from a newer version is refused.
 test('a SQLite ledger records its version and a newer one is refused', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
   const { open, path } = setup(t);
   const host = open(commandHost().port);

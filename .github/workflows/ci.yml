@@ -27,6 +27,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - name: Acceptance matrix cites its evidence (docs/acceptance.md)
+        run: pnpm acceptance:check
       - run: pnpm test
       - run: pnpm build
       - name: Packed packages install into an empty host
@@ -73,6 +75,7 @@ jobs:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: pnpm bench:canvas
 
+  # P-01: the approval, business and restore suites on PostgreSQL (SQLite runs in `test`).
   shared-ledger:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -115,6 +118,7 @@ jobs:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: node apps/server/test/postgres-ha.mjs
 
+  # X-09: Draflow end to end on Prood at a pinned commit; Prood runs the kit in its own CI.
   prood-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15

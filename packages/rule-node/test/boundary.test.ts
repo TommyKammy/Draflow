@@ -92,6 +92,7 @@ describe('@draflow/rule-node boundaries', () => {
     }
   });
 
+  // P-02: no other package depends on the Rule Evaluate node.
   it('is not a dependency of any other package', () => {
     for (const path of [
       'packages/core',

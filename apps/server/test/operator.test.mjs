@@ -118,6 +118,7 @@ test('recovery candidates require the pinned compensation child to be installed 
   assert.deepEqual(current.guidance, { reason: 'publicationUnavailable', actions: [] });
 });
 
+// X-02, X-06: every request is authorized by organization and role, publishing included.
 test('authorization on every request, across organizations and roles', async (t) => {
   const { hosts } = setup(t);
   const accounts = [],

@@ -143,6 +143,7 @@ async function hits(host, runId) {
   return output.map((items) => items.map((item) => [item.json.task, item.json.rule.status, item.json.rule.hit ?? null]));
 }
 
+// R-07: a pinned revision is used as published; a missing one stops the run, with no fallback.
 test('a published workflow routes items by its pinned rule revision', async (t) => {
   const rules = publishedRules(3, 4);
   const host = open(t, database(t), rules);

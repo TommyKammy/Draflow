@@ -190,6 +190,7 @@ async function branchesRun(host, id, workflow = 'approval') {
 const reasons = (host, id) => host.transitions(id).map((row) => row.reason).filter((r) => r.includes('approval'));
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
+// H-A10: queries are retried with backoff, and cancels are resent until confirmed (this file).
 test('nothing is queried before the query time, and a pending answer waits another interval', async (t) => {
   const { open, remote, clock } = setup(t);
   const host = open();

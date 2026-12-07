@@ -19,6 +19,7 @@
     "bench:canvas": "playwright test -c playwright.bench.config.ts",
     "bench:rules": "node apps/demo/bench/rules.mjs",
     "package:check": "node scripts/package-check.mjs",
+    "acceptance:check": "node scripts/acceptance-check.mjs",
     "pack:packages": "node scripts/package-check.mjs --out packages-dist"
   },
   "devDependencies": {

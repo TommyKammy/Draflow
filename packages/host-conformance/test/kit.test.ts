@@ -52,6 +52,11 @@ describe('the conformance kit against the test host', () => {
     expect(new Set(conformanceCases.map((check) => check.contract))).toEqual(new Set(CONFORMANCE_CONTRACTS));
   });
 
+  // Acceptance cases these cases also support, though kit 0.5.0 lists them under other IDs in
+  // `covers` (docs/acceptance.md; kit 0.6.0 adds their own cases, C1-06):
+  // - S-02: access is checked again at commit (business and command cases), so a candidate is never authorization;
+  // - S-03: the same row is guarded by its version and subject (the H-A07 cases);
+  // - X-06: only a publisher may publish, and published revisions stay as they were (rule publication cases).
   it('covers every host acceptance condition of H1a and H1b and the Phase 8.3 receipt contract', () => {
     const covered = new Set(conformanceCases.flatMap((check) => check.covers));
     const host = ['H-A01', 'H-A02', 'H-A03', 'H-A05', 'H-A06', 'H-A07', 'H-A08', 'H-A09', 'H-A10', 'H-A13', 'H-B01'];

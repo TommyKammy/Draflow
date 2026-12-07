@@ -279,6 +279,7 @@ for (const driver of DRIVERS) {
   });
 
   // X-07: a test webhook run of the reference workflow makes no host record.
+  // H-A04: a test webhook run reaches no host approval record.
   test(`${driver.name}: a test webhook run of the reference workflow is refused at its approval and reaches no host record`, { skip: driver.skip }, async (t) => {
     const approvals = countedApprovals();
     const context = await setup(t, { driver, adapter: approvals.wrap });

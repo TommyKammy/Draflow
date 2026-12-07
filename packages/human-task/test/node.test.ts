@@ -125,6 +125,7 @@ describe('approval node', () => {
     expect(literal).toEqual(['approvalStepId', 'policyId', 'policyRevision', 'occurrence']);
   });
 
+  // H-A04: pinned data is never taken as a human approval.
   it('validation refuses pins, continue, and expressions in pinned parameters', () => {
     const codes = (workflow: ReturnType<typeof flow>) => validateWorkflow(workflow, registry).issues.map((issue) => issue.code);
     expect(codes(flow())).toEqual([]);

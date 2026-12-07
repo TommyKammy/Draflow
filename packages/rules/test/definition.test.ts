@@ -80,6 +80,7 @@ describe('valid definitions', () => {
     expect(issuesOf(rule({ when }))).toEqual([]);
   });
 
+  // R-05: false, 0, the empty string and null are valid constants.
   it('accepts false, 0, empty string and null as constant outputs', () => {
     for (const [type, then] of [['boolean', false], ['number', 0], ['string', '']] as const) {
       expect(issuesOf(rule({ outputSchema: { id: 'out', revision: 1, type }, then }))).toEqual([]);
@@ -113,6 +114,7 @@ describe('versions and the resolved wrapper', () => {
     expect(reasons(issuesOf('rule'))).toEqual(['not_a_rule']);
   });
 
+  // R-01: every branch is validated, and an unknown version is reported.
   it('reports an unknown schema or semantics version alone', () => {
     expect(issuesOf(rule({ schemaVersion: 2, when: { bogus: true } }))).toEqual([
       { code: 'unsupported_version', reason: 'unsupported_schema_version', path: '/schemaVersion' },
@@ -188,6 +190,7 @@ describe('conditions', () => {
     expect(leaf({ any: [] })).toEqual(['empty_group /when/any/1/any']);
   });
 
+  // R-11: integer fields take safe integers only, never rounded.
   it('requires constants of the field type, never null, and safe integers for integer fields', () => {
     expect(leaf({ field: 'delayDays', op: 'eq', value: '14' })).toEqual(['type_mismatch /when/any/1/value']);
     expect(leaf({ field: 'priority', op: 'eq', value: null })).toEqual(['null_value /when/any/1/value']);

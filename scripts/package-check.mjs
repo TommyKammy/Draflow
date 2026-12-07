@@ -263,6 +263,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
   }
   console.log(run('node', ['headless.mjs'], host).trim());
 
+  // R-08: @draflow/rules alone, from its tarball: no UI, DB, server or workflow packages.
   // Rules alone: a host that only needs conditions must not pull in the workflow packages.
   const rulesTarball = files.find((file) => file.startsWith('draflow-rules-'));
   if (!rulesTarball) throw new Error('no @draflow/rules tarball');
