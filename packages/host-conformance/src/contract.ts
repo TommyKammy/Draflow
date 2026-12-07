@@ -117,6 +117,12 @@ export interface ConformanceHost {
    * (H2, D-H2-5), with `onBehalfOf` on the answer. Cases that need it are skipped without it.
    */
   readonly delegation?: Delegation;
+  /**
+   * Present on a host that can stop its next apply at a point the kit picks, so that the kit
+   * writes to the same or a related row right then (S-03, kit 0.6.0). Cases that need it are
+   * skipped without it.
+   */
+  readonly races?: Races;
   /** Releases what the host holds. Called once per case. */
   close?(): Promise<void>;
 }
@@ -248,6 +254,12 @@ export interface RulePublication {
   /** Gives the scene's tenant a user who may publish definitions. The scene's other users may not. */
   prepare(scene: Scene): Promise<{ publisher: string }>;
   /**
+   * Optional (X-06, kit 0.6.0): gives the scene's tenant a user whom the host lets edit rule
+   * definitions but not publish them, such as a role that may change drafts. Cases that need
+   * it are skipped on a host without it.
+   */
+  prepareEditor?(scene: Scene): Promise<{ editor: string }>;
+  /**
    * Publishes a definition document, with the definition's saved tests if given, as the
    * host's publish action would. The definition has no wrapper: the host computes the
    * digest and adds no dependencies.
@@ -332,6 +344,23 @@ export interface Reflection {
 }
 
 export type FaultBoundary = 'beforeCommit' | 'afterCommit' | 'receiptLookup';
+
+/**
+ * A stop in the host's next apply, so that the kit writes to the same or a related row
+ * between the apply's checks and its commit (S-03, kit 0.6.0).
+ */
+export interface Races {
+  /**
+   * Makes the host's next apply of an approved operation stop once it has read and checked
+   * what it applies, before it writes. That apply is `execute`, or the `apply` command of
+   * `commands`. `reached` resolves when the apply has stopped there, and `release` lets it go
+   * on. Meanwhile the kit writes through the host's own calls (`edit`, `changeSets.edit`). The
+   * host may make that write wait until the apply commits, or let it commit first and check
+   * again when the apply commits; either way, the apply and the write never both commit on
+   * what each read before the other.
+   */
+  pauseApply(): { reached: Promise<void>; release(): void };
+}
 
 /**
  * One tenant with synthetic records: a requester, the approvers the policies resolve to,
@@ -569,6 +598,12 @@ export interface DecisionEvent {
   decision: ApprovalDecision;
 }
 
+/**
+ * The final command of the reference operation, a due-date change. An approval given for
+ * another purpose, such as a change set's, never applies through it: naming such an
+ * operation is refused with `not_found` or `receipt_mismatch`, and naming its receipt with
+ * `receipt_mismatch` (H-A03, kit 0.6.0).
+ */
 export interface ExecuteCommand {
   tenantId: string;
   actor: string;

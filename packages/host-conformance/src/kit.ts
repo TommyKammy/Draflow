@@ -22,7 +22,7 @@ export interface ConformanceCase {
   id: string;
   contract: ConformanceContract;
   /**
-   * The acceptance conditions it covers: H-A IDs from proposal 7.9, X and I IDs from 14.2,
+   * The acceptance conditions it covers: H-A IDs from proposal 7.9, S, X and I IDs from 14.2,
    * `8.3` for the Phase 8.3 receipt contract it keeps from regressing, D-I IDs for the
    * I1a plan decisions it checks, B and D-B IDs from the I1b plan, and R IDs from 14.2 and
    * D-R2 IDs from the R2 plan.
@@ -30,7 +30,19 @@ export interface ConformanceCase {
   covers: readonly string[];
   title: string;
   /** Host capabilities it needs. Without them the case is skipped, not failed. */
-  needs?: readonly ('faults' | 'multiApproval' | 'workflowDelivery' | 'commands' | 'changeSets' | 'rulePublication' | 'sendBack' | 'reassignment' | 'delegation')[];
+  needs?: readonly (
+    | 'faults'
+    | 'multiApproval'
+    | 'workflowDelivery'
+    | 'commands'
+    | 'changeSets'
+    | 'rulePublication'
+    | 'sendBack'
+    | 'reassignment'
+    | 'delegation'
+    | 'races'
+    | 'ruleEditing'
+  )[];
   run(host: ConformanceHost): Promise<void>;
 }
 
@@ -57,6 +69,9 @@ export function unsupported(host: ConformanceHost, check: ConformanceCase): stri
   if (check.needs?.includes('sendBack') && !host.sendBack) return 'the host takes no send-back';
   if (check.needs?.includes('reassignment') && !host.reassignment) return 'the host reassigns no approval assignment';
   if (check.needs?.includes('delegation') && !host.delegation) return 'the host takes no delegated answer';
+  if (check.needs?.includes('races') && !host.races) return 'the host cannot stop an apply for the kit';
+  if (check.needs?.includes('ruleEditing') && !host.rulePublication?.prepareEditor)
+    return 'the host has no role that edits rule definitions without publishing them';
   return undefined;
 }
 
@@ -175,6 +190,56 @@ export async function approvedChangeSet(host: ConformanceHost, count = 3) {
 }
 
 export { signal };
+
+/** How long the kit waits for an apply to stop where `races.pauseApply` put it. */
+export const RACE_STOP_MS = 5_000;
+/** How long the kit gives a write made during the stop before it lets the apply go on. */
+export const RACE_WRITE_MS = 50;
+
+/**
+ * Starts `apply` with the host's next apply stopped after its checks (`races.pauseApply`),
+ * makes `write` there, and lets the apply go on once the write has settled, or after
+ * `RACE_WRITE_MS` when the host makes the write wait for the apply (S-03). Returns both
+ * outcomes. Fails when the apply settles without stopping, or has not stopped within
+ * `RACE_STOP_MS`; then it does not wait for that apply to end.
+ */
+export async function raced<A, W>(
+  host: ConformanceHost,
+  apply: () => Promise<A>,
+  write: () => Promise<W>,
+): Promise<{ applied: A; written: W }> {
+  const stop = host.races!.pauseApply();
+  const applying = apply();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const where = await Promise.race([
+    stop.reached.then(() => 'stopped' as const),
+    applying.then(
+      () => 'settled' as const,
+      () => 'settled' as const,
+    ),
+    new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), RACE_STOP_MS))),
+  ]);
+  clearTimeout(timer);
+  if (where !== 'stopped') {
+    stop.release();
+    // An apply that hangs is left behind, so that the case fails now and the next case runs.
+    applying.catch(() => undefined);
+    throw new Error(
+      where === 'settled' ? 'The apply finished without stopping where races.pauseApply put it' : `The apply did not stop within ${RACE_STOP_MS} ms`,
+    );
+  }
+  const writing = write();
+  await Promise.race([
+    writing.then(
+      () => undefined,
+      () => undefined,
+    ),
+    new Promise((resolve) => setTimeout(resolve, RACE_WRITE_MS)),
+  ]);
+  stop.release();
+  const [applied, written] = await Promise.all([applying, writing]);
+  return { applied, written };
+}
 
 /**
  * The content digest of a definition by the rule of ADR 0005 section 3:

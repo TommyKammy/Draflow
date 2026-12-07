@@ -198,7 +198,9 @@ export interface TestHostOptions {
  * that denies `return` as an answer, `reassignment: false` one without reassignment, and
  * `delegation: false` one that denies answers with `onBehalfOf`.
  * With `checkPublication`, it publishes rule definitions per tenant: one publish at a time,
- * so the check and the store of a revision are one step.
+ * so the check and the store of a revision are one step. `races.pauseApply` stops the next
+ * apply before its one step of checks and writes, so a write the kit makes meanwhile commits
+ * first and the apply sees it.
  */
 export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const multi = options.multiApproval ?? true;
@@ -212,6 +214,21 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
   const next = (prefix: string) => `${options.idPrefix ?? ''}${prefix}-${++sequence}`;
   const tenants = new Map<string, Tenant>();
   let fault: FaultBoundary | undefined;
+  /** The stop `races.pauseApply` armed for the next apply (S-03). */
+  let pause: { reached: () => void; released: Promise<void> } | undefined;
+  /**
+   * Stops an apply the kit armed. The stop comes first, and then the test host checks and
+   * writes in one synchronous step, which is the same as checking again when it commits: a
+   * write the kit makes meanwhile is seen. Awaited only when armed, so that no other call
+   * runs between an unarmed call's checks and its commit.
+   */
+  const stopIfArmed = async () => {
+    const armed = pause;
+    if (!armed) return;
+    pause = undefined;
+    armed.reached();
+    await armed.released;
+  };
 
   const tenant = (id: string) => tenants.get(id);
   const check = options.checkPublication;
@@ -268,6 +285,15 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
         t.users.set(publisher, { active: true });
         t.publishers.add(publisher);
         return { publisher };
+      },
+      // The test host has no definition editor: its editor is an active member it would let
+      // change drafts, and only publishers publish (X-06).
+      async prepareEditor(scene: Scene) {
+        const t = tenant(scene.tenantId);
+        if (!t) throw new Error('Unknown tenant');
+        const editor = t.id + '-editor';
+        t.users.set(editor, { active: true });
+        return { editor };
       },
       publish(input: Parameters<typeof publish>[0]) {
         const run = queue.then(() => publish(input));
@@ -687,6 +713,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
 
   const commandPort = (tenantId: string) => ({
     async execute(command: PortCommand): Promise<PortOutcome> {
+      if (pause && command.type === 'apply') await stopIfArmed();
       const t = tenant(tenantId);
       if (!t) return { status: 'refused', reason: 'not_found' };
       if (!PORT_COMMANDS.has(command.type)) return { status: 'refused', reason: 'unknown_command' };
@@ -907,6 +934,7 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       });
     },
     async execute(command: ExecuteCommand): Promise<CommandOutcome> {
+      if (pause) await stopIfArmed();
       const t = tenant(command.tenantId);
       if (!t || !active(t, command.actor)) return { status: 'rejected', reason: 'forbidden' };
       const key = 'execute:' + command.commandId;
@@ -1086,6 +1114,16 @@ export function createTestHost(options: TestHostOptions = {}): ConformanceHost {
       },
       async records(tenantId: string) {
         return [...(tenant(tenantId)?.resources.values() ?? [])].map((resource) => ({ ...resource }));
+      },
+    },
+    races: {
+      pauseApply() {
+        let release!: () => void;
+        let reached!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const stopped = new Promise<void>((resolve) => (reached = resolve));
+        pause = { reached, released };
+        return { reached: stopped, release };
       },
     },
     faults: {

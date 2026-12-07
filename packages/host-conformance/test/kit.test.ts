@@ -14,6 +14,7 @@ import {
   canonicalDigest,
   kitRule,
   kitTable,
+  RACE_STOP_MS,
   type ConformanceHost,
   type DecisionEvent,
   type PolicyRef,
@@ -52,11 +53,10 @@ describe('the conformance kit against the test host', () => {
     expect(new Set(conformanceCases.map((check) => check.contract))).toEqual(new Set(CONFORMANCE_CONTRACTS));
   });
 
-  // Acceptance cases these cases also support, though kit 0.5.0 lists them under other IDs in
-  // `covers` (docs/acceptance.md; kit 0.6.0 adds their own cases, C1-06):
-  // - S-02: access is checked again at commit (business and command cases), so a candidate is never authorization;
-  // - S-03: the same row is guarded by its version and subject (the H-A07 cases);
-  // - X-06: only a publisher may publish, and published revisions stay as they were (rule publication cases).
+  // S-02 has no case of its own (D-C1-3): access is checked again at commit (business and
+  // command cases), so a candidate the host showed is never authorization. Kit 0.6.0 (C1-06)
+  // adds the cases of S-03 (a write at a point the kit picks, `races`), X-06 (an editor cannot
+  // publish, `ruleEditing`) and the purpose of H-A03.
   it('covers every host acceptance condition of H1a and H1b and the Phase 8.3 receipt contract', () => {
     const covered = new Set(conformanceCases.flatMap((check) => check.covers));
     const host = ['H-A01', 'H-A02', 'H-A03', 'H-A05', 'H-A06', 'H-A07', 'H-A08', 'H-A09', 'H-A10', 'H-A13', 'H-B01'];
@@ -69,6 +69,8 @@ describe('the conformance kit against the test host', () => {
     for (const id of ['R-07', 'D-R2-3', 'D-R2-5']) expect(covered, id).toContain(id);
     // What H2-02 to H2-04 add (docs/h2-plan.md, sections 3 and 8).
     for (const id of ['H-C01', 'D-H2-2', 'D-H2-3', 'H-C02', 'D-H2-4', 'H-C03', 'D-H2-5']) expect(covered, id).toContain(id);
+    // What C1-06 adds (docs/c1-plan.md, D-C1-3).
+    for (const id of ['S-03', 'X-06']) expect(covered, id).toContain(id);
   });
 
   it('passes every case on a host whose clock advances asynchronously', async () => {
@@ -317,7 +319,9 @@ describe('the kit fails a host that breaks the contract', () => {
     };
     const results = await runConformance(without, conformanceCases);
     const skipped = results.filter((result) => result.status === 'skipped').map((result) => result.id);
-    expect(skipped.sort()).toEqual(changeSetCases.map((check) => check.id).sort());
+    // With them, the change set cases and the purpose case of H-A03, which applies a set's approval as a due-date change.
+    expect(skipped.sort()).toEqual(conformanceCases.filter((check) => check.needs?.includes('changeSets')).map((check) => check.id).sort());
+    expect(skipped).toEqual(expect.arrayContaining(changeSetCases.map((check) => check.id)));
     expect(results.filter((result) => result.status === 'failed')).toEqual([]);
   });
 
@@ -656,7 +660,7 @@ describe('rule publication', () => {
         publish: async (input) => inner.publish({ ...input, actor: input.tenantId + '-publisher' }),
       })),
     );
-    expect(ids).toEqual(['rule-publication.checked']);
+    expect(ids).toEqual(['rule-publication.checked', 'rule-publication.editor']);
   });
 });
 
@@ -911,5 +915,167 @@ describe('delegation', () => {
       }),
     );
     expect(ids).toEqual(expect.arrayContaining(['delegation.answer', 'delegation.one-answer']));
+  });
+});
+
+describe('kit 0.6.0 (C1-06)', () => {
+  const ids = (needs: string) => conformanceCases.filter((check) => check.needs?.includes(needs as never)).map((check) => check.id).sort();
+
+  it('adds the purpose of H-A03, the races of S-03 and the editor of X-06', () => {
+    for (const id of ['business.purpose', 'business.race-same-row', 'change-set.race', 'rule-publication.editor'])
+      expect(conformanceCases.map((check) => check.id)).toContain(id);
+    expect(ids('races')).toEqual(['business.race-same-row', 'change-set.race']);
+    expect(ids('ruleEditing')).toEqual(['rule-publication.editor']);
+  });
+
+  it('skips the race cases on a host that cannot stop an apply, and the editor case on one without editors', async () => {
+    const withoutRaces = (): ConformanceHost => {
+      const { races: _races, ...rest } = testHost();
+      return rest;
+    };
+    const withoutEditors = (): ConformanceHost => {
+      const inner = testHost();
+      const { prepareEditor: _prepareEditor, ...rules } = inner.rulePublication!;
+      return { ...inner, rulePublication: rules };
+    };
+    for (const [open, skipped] of [
+      [withoutRaces, ids('races')],
+      [withoutEditors, ids('ruleEditing')],
+    ] as const) {
+      const results = await runConformance(open, conformanceCases);
+      expect(results.filter((result) => result.status === 'skipped').map((result) => result.id).sort()).toEqual(skipped);
+      expect(results.filter((result) => result.status === 'failed')).toEqual([]);
+    }
+  });
+
+  it('fails a host whose due-date command applies a change set', async () => {
+    const failures = await failed(
+      flawed((inner) => ({
+        execute: async (command) => {
+          const outcome = await inner.execute(command);
+          if (outcome.status !== 'rejected' || outcome.reason !== 'not_found') return outcome;
+          const applied = await inner.commands!.port(command.tenantId).execute(
+            { type: 'apply', commandId: command.commandId, operationId: command.operationId, input: {} },
+            signal(),
+          );
+          return applied.status === 'succeeded' ? { status: 'committed', recordVersion: command.expectedRecordVersion + 1, replayed: false } : outcome;
+        },
+      })),
+    );
+    expect(failures).toContain('business.purpose');
+  });
+
+  it('fails a host that takes a receipt for another purpose', async () => {
+    const failures = await failed(
+      flawed((inner) => ({
+        execute: async (command) => {
+          if (command.receiptRef === undefined) return inner.execute(command);
+          // Takes any receipt of the tenant as good as the operation's own.
+          const { receiptRef: _receiptRef, ...rest } = command;
+          return inner.execute(rest);
+        },
+      })),
+    );
+    expect(failures).toContain('business.purpose');
+  });
+
+  /** A stop of the host's own, as `races.pauseApply` gives it. */
+  const stop = () => {
+    let release!: () => void;
+    let reached!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const stopped = new Promise<void>((resolve) => (reached = resolve));
+    return { handle: { reached: stopped, release }, reached, released };
+  };
+
+  it('fails a host that checks the version before the stop and writes after it without checking again', async () => {
+    const failures = await failed(
+      flawed((inner) => {
+        let armed: ReturnType<typeof stop> | undefined;
+        return {
+          races: {
+            pauseApply() {
+              armed = stop();
+              return armed.handle;
+            },
+          },
+          execute: async (command) => {
+            const current = armed;
+            armed = undefined;
+            if (!current) return inner.execute(command);
+            const before = await inner.record(command.tenantId);
+            if (before.recordVersion !== command.expectedRecordVersion) return { status: 'rejected', reason: 'stale_version' };
+            current.reached();
+            await current.released;
+            const { recordVersion } = await inner.record(command.tenantId);
+            return inner.execute({ ...command, expectedRecordVersion: recordVersion });
+          },
+        };
+      }),
+    );
+    expect(failures).toContain('business.race-same-row');
+  });
+
+  it('fails a host that reports an edit made during the stop as saved and then loses it to the apply', async () => {
+    const failures = await failed(
+      flawed((inner) => {
+        let stopped = false;
+        const lost = async <T extends { expectedRecordVersion: number }>(input: T, save: (input: T) => ReturnType<ConformanceHost['edit']>) => {
+          if (!stopped) return save(input);
+          stopped = false;
+          return { status: 'saved' as const, recordVersion: input.expectedRecordVersion + 1 };
+        };
+        return {
+          races: {
+            pauseApply() {
+              const inside = inner.races!.pauseApply();
+              return { reached: inside.reached.then(() => void (stopped = true)), release: () => inside.release() };
+            },
+          },
+          edit: (input) => lost(input, (edit) => inner.edit(edit)),
+          changeSets: { ...inner.changeSets!, edit: (input) => lost(input, (edit) => inner.changeSets!.edit(edit)) },
+        };
+      }),
+    );
+    expect(failures).toEqual(expect.arrayContaining(['business.race-same-row', 'change-set.race']));
+  });
+
+  it('fails a host whose apply never stops where the kit put it', async () => {
+    const failures = await failed(flawed(() => ({ races: { pauseApply: () => ({ reached: new Promise<void>(() => undefined), release: () => undefined }) } })));
+    expect(failures).toEqual(expect.arrayContaining(['business.race-same-row', 'change-set.race']));
+  });
+
+  it('fails a case whose apply hangs before the stop, without waiting for that apply', async () => {
+    const hanging = flawed(() => ({
+      races: { pauseApply: () => ({ reached: new Promise<void>(() => undefined), release: () => undefined }) },
+      execute: () => new Promise<never>(() => undefined),
+    }));
+    const started = Date.now();
+    const [result] = await runConformance(hanging, conformanceCases.filter((check) => check.id === 'business.race-same-row'));
+    expect(result!.status).toBe('failed');
+    expect((result!.error as Error).message).toBe(`The apply did not stop within ${RACE_STOP_MS} ms`);
+    expect(Date.now() - started).toBeLessThan(RACE_STOP_MS + 2_000);
+  }, RACE_STOP_MS + 5_000);
+
+  it('passes a host whose editor is a user of the scene', async () => {
+    const memberEdits = flawed((inner) => ({
+      rulePublication: { ...inner.rulePublication!, prepareEditor: async (scene) => ({ editor: scene.member }) },
+    }));
+    const [result] = await runConformance(memberEdits, conformanceCases.filter((check) => check.id === 'rule-publication.editor'));
+    expect(result!.status).toBe('passed');
+  });
+
+  it('fails a host that lets an editor publish', async () => {
+    const failures = await failed(
+      flawed((inner) => ({
+        rulePublication: {
+          ...inner.rulePublication!,
+          // Takes the right to edit as the right to publish.
+          publish: (input) =>
+            inner.rulePublication!.publish(input.actor.endsWith('-editor') ? { ...input, actor: input.actor.replace(/-editor$/, '-publisher') } : input),
+        },
+      })),
+    );
+    expect(failures).toContain('rule-publication.editor');
   });
 });

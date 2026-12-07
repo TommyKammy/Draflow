@@ -5,6 +5,7 @@ import {
   createRequest,
   keyFor,
   pendingChangeSet,
+  raced,
   REFERENCE_OPERATIONS,
   signal,
   type ConformanceCase,
@@ -159,6 +160,49 @@ export const changeSetCases: readonly ConformanceCase[] = [
         expectedRecordVersion: first.recordVersion,
       });
       assert.equal((await apply(host, noted.scene, noted.operationId)).status, 'succeeded');
+    },
+  }),
+  changeSet({
+    id: 'change-set.race',
+    contract: 'host-command',
+    covers: ['S-03', 'B-02'],
+    needs: ['commands', 'races'],
+    title: "an edit of one resource made while the set's apply is stopped after its checks either refuses the whole apply, or waits and is refused",
+    async run(host) {
+      const { scene, before, changes, operationId } = await approvedChangeSet(host, 3);
+      const target = before[1]!;
+      const { applied, written } = await raced(
+        host,
+        () => apply(host, scene, operationId, 'apply-raced'),
+        () =>
+          host.changeSets!.edit({
+            tenantId: scene.tenantId,
+            actor: scene.member,
+            resourceId: target.resourceId,
+            field: 'subject',
+            value: 'edited while applying',
+            expectedRecordVersion: target.recordVersion,
+          }),
+      );
+      const after = await host.changeSets!.records(scene.tenantId);
+      const applies = (await host.businessEvents(scene.tenantId)).filter((event) => event.operationId === operationId);
+      if (written.status === 'saved') {
+        assert.deepEqual(applied, { status: 'refused', reason: 'stale_subject' }, 'the edit committed first, so the apply sees it');
+        for (const [index, resource] of before.entries()) {
+          const edited = resource.resourceId === target.resourceId;
+          assert.equal(after[index]!.subject, edited ? 'edited while applying' : resource.subject, resource.resourceId);
+          assert.equal(after[index]!.subjectContentVersion, resource.subjectContentVersion + (edited ? 1 : 0), resource.resourceId);
+        }
+        assert.deepEqual(applies, [], 'no resource of the set was applied');
+      } else {
+        assert.deepEqual(written, { status: 'rejected', reason: 'stale_version' }, 'the apply committed first, so the edit sees it');
+        assert.equal(applied.status, 'succeeded');
+        for (const [index, resource] of before.entries()) {
+          const change = changes[index];
+          assert.equal(after[index]!.subject, change ? change.value : resource.subject, resource.resourceId);
+        }
+        assert.ok(applies.length > 0, 'the apply committed its events');
+      }
     },
   }),
   changeSet({

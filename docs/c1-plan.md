@@ -193,7 +193,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-03 | 配布物のゲート（第14.1節、完了） | `scripts/package-check.mjs` | 従来構成だけのホストと State だけのホストを tarball から作る。従来構成の bundle に rules・rule-node・human-task・rule-designer が入らないことを、bundle の中身（metafile）で確かめる。core・runtime・storage・human-task が DOM と Node 専用の部品なしにブラウザ向けに bundle できる |
 | C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10、完了） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
 | C1-05 | PostgreSQL の範囲（P-01・X-08・H-A12、完了） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
-| C1-06 | kit 0.6.0（D-C1-3） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
+| C1-06 | kit 0.6.0（D-C1-3、完了） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
 | C1-P1 | Prood への依頼 | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
 | C1-P2 | Prood での確認 | `.github/workflows/ci.yml`、`apps/server/test/*` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
 | C1-07 | 観測値と手順書（D-C1-5、第12節、完了） | `apps/server/src/operator-store.ts`、`apps/server/src/sqlite.ts`・PostgreSQL の実装、`apps/server/README.md` | D-C1-5 の観測値が SQLite と PostgreSQL で同じ値になる。`oldestQueuedMs` を足す。README に更新の手順（ADR 0004 §5）と保持の方針（ADR 0004 §6）を書く |
@@ -338,3 +338,34 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 - **観測値の費用（第6節）：** 承認待ち 10,000 件と終わった run 10,000 件の SQLite 台帳で、観測値の SQL がすべて索引を通ることを、試験で確かめる（`EXPLAIN QUERY PLAN`）。全体を読むのは累計の表だけで、集計は約 15 ms だった。待機は run の状態の索引から、binding と遷移はキーの索引から読む。PostgreSQL の計画は統計で変わるので、試験は SQLite で行う。
 - **手順書：** `apps/server/README.md` に「Upgrading the ledger」（ADR 0004 §5 の5段の手順、戻すときはバックアップから復元）と「Retention」（ADR 0004 §6 の残す表と、削除を足すときの条件）を書いた。
 - **対応表：** H-A10 を確認済みにした（確認済み 38・一部 8・対象外 1）。
+
+### C1-06（kit 0.6.0）
+
+- **版：** キットを 0.6.0 にした（80 件から 84 件）。0.5.0 までの case の中身と型は変えていない。足した型はどれも任意である。0.5.0 の case のうち、`covers` に ID を足したものはない。
+- **H-A03（`business.purpose`）：** 変更セットの承認を、期限変更の最終コマンド（`execute`）で適用させようとする。操作 ID で名指しすれば `not_found` か `receipt_mismatch`、変更セットの受領記録を名指しすれば `receipt_mismatch` で拒否され、何も変わらない。その後、期限変更は自分の受領記録で適用できる。契約の上では、1つの操作は1つの目的しか持たない。そのため、「目的だけが違う受領記録」は、別の目的の承認を持ち込むことでしか作れない。変更セットを使うので、`changeSets` のないホストでは飛ばす。
+- **S-03（`business.race-same-row`・`change-set.race`）：** 新しい capability `races` を足した。`races.pauseApply()` は、ホストの次の適用（`execute` か `apply` コマンド）を、確かめた後・書く前で止める。キットはそこで同じ行（備考の編集）か関連する行（変更セットの別の資源の主題の編集）に書き込み、書き込みが決着するか 50 ms 待ってから適用を進める。
+  - 正しい結果は2つある。書き込みが先に commit して適用が拒否される（`stale_version`・`stale_subject`、変更セットはどの資源も変わらない）か、書き込みが適用の commit を待って `stale_version` で拒否されるかである。
+  - 両方が commit することはない。ロックで待たせるホストも、commit のときに確かめ直すホストも合格する。止まらないホストは、5 秒で失敗にする。止まらないまま適用が終わらなくても、その終わりは待たず、次のケースに進む（Codex の指摘）。
+- **X-06（`rule-publication.editor`）：** `RulePublication` に任意の `prepareEditor` を足した。定義を編集できるが公開できない利用者を返す。その利用者は、新しい revision、公開済みの revision の別の中身、新しい定義のどれも公開できない（`forbidden`）。アクセスを失った公開者も公開できない。どの場合も revision は変わらない。`prepareEditor` のないホストでは飛ばす（capability `ruleEditing`）。
+- **欠陥のあるホスト：** キットの試験に、次のホストを足した。どれも、狙ったケースが狙った理由で落ちることを確かめた。
+  - 期限変更のコマンドで変更セットを適用するホスト
+  - 別の目的の受領記録を受け付けるホスト
+  - 止まる前に version を確かめ、止まった後は確かめずに書くホスト
+  - 止まっている間の編集を「保存した」と答えて適用で失うホスト
+  - 止まらないホスト
+  - 編集者に公開させるホスト
+- **S-02：** D-C1-3 のとおり、ケースは足さない。commit のときの権限の再検査で足りることを、`kit.test.ts` の注記に残した。
+- **Prood（固定コミット `619ccf7`、手元）：** キット 0.6.0 の 84 件を、SQLite と PostgreSQL の両方で走らせた。
+  - 81 件が合格した。`business.purpose` も合格した。
+  - 3 件（`races` と `prepareEditor` が要るもの）は飛ばされた。この実装は C1-P1 で依頼する。
+- **H-A13（`i1a-faults.test.mjs`）：** binding より先に届く決定を、Prood の縦断試験に足した。手順は次のとおり。
+  1. 別のワーカーが申請を取り、run が待機を保存する前に止まる。申請は、そのワーカーのリースで止まっている。
+  2. そのワーカーは、Draflow の鍵で承認の要求を作っていた。承認者がそれに答える。
+  3. 決定が先に届き、台帳が保留する（`held:no_wait_yet`）。
+  4. リースが切れて申請が届き直す。run の待機が保留中の決定を取り、ホストに要求を作り直さずに一度だけ適用する。
+  - テスト用ホストと Prood の両方で、SQLite と PostgreSQL（台帳と Prood の両方）で通った。H-A13 を確認済みにした（確認済み 39・一部 7・対象外 1）。
+- **対応表：**
+  - H-A03 は、Prood の CI で 0.6.0 を走らせるまで一部とした。
+  - S-03 と X-06 は、Prood の実装と合格を待つので一部とした（C1-P1・C1-P2）。
+- **固定コミット：** Prood の固定コミットは上げなかった。D-C1-3 の代替案の欄は、上げる作業を C1-06 に置いていた。しかし、C1-P2 で 0.6.0 に合格した Prood へ上げるので、ここで上げると2度上げることになる。
+
