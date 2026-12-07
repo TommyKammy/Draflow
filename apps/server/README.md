@@ -536,7 +536,7 @@ operation and tenant, which are not labels of the values.
 | `oldestApprovalWaitMs`, `oldestApprovalRun` | The approval wait that began longest ago |
 | `approvalQueriesFailing` | Approval waits whose last query to the host failed |
 | `approvalCancelsPending` | Approval cancels the host has not confirmed yet |
-| `overdueWaits`, `overdueWaitMs`, `overdueWaitRun` | Event and timer waits past their due time that no scheduler has answered, and the oldest of them |
+| `overdueWaits`, `overdueWaitMs`, `overdueWaitRun` | Event and timer waits past their due time that no scheduler has answered, and the oldest of them. A canceled run's wait is not counted: no scheduler answers it |
 | `resumeLagMs`, `resumeLagRun` | The answered wait that has waited longest for a worker to take its run up again |
 | `duplicates` | Running totals of what was turned away as a repeat: `deliveries` (an event key the ledger has), `businessDeliveries` (a Prood delivery it has) and `approvalDecisions` (a redelivered decision event, or the same decision again) |
 | `versionConflicts` | Running totals of `hostCommands` the host refused as stale (`stale_version`, `stale_subject`) and `operator` decisions refused with HTTP 409 |

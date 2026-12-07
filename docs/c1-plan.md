@@ -321,7 +321,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 
 - **観測値：** 運用 API の `metrics` に、D-C1-5 の値を足した。集計は運用 API が呼ばれたときだけ行う。監視の標本（1 秒ごと）は、今までどおり `metrics()` だけを読む。
   - **承認待ち：** 承認待ちの数（`approvalWaits`）と最古の承認待ち（`oldestApprovalWaitMs`・`oldestApprovalRun`）。最古は、その run の最新の `waiting:host:approval` の遷移から測る。
-  - **期限処理の遅れ：** 期限を過ぎてもスケジューラが応えていない event・time の待機の数と、最も古いものの遅れ（`overdueWaits`・`overdueWaitMs`・`overdueWaitRun`）。
+  - **期限処理の遅れ：** 期限を過ぎてもスケジューラが応えていない event・time の待機の数と、最も古いものの遅れ（`overdueWaits`・`overdueWaitMs`・`overdueWaitRun`）。取り消した run の待機は数えない。ワーカーが終わらせるまで待機は残るが、スケジューラは応えないためである（Codex の指摘）。
   - **再開の遅れ：** 応えのあった待機のうち、まだワーカーが取り上げていない run の、応えからの時間（`resumeLagMs`・`resumeLagRun`）。応えの時刻は run の最新の遷移で読む。ホストが承認の作成を拒んだときだけ遷移を残していなかったので、`approval:create-rejected`・`approval:create-conflict` を足した。
   - **取消の伝播中・照会の失敗：** ホストがまだ確定していない取消の数（`approvalCancelsPending`）と、最後の照会が失敗した承認待ちの数（`approvalQueriesFailing`）。
   - **重複の抑止：** 重複として退けた数の累計。event key の配送、Prood の配送、承認の決定（同じイベントの再配送と、別のイベントの同じ決定）を分けて数える。

@@ -336,10 +336,13 @@ export class OperatorStore {
       ORDER BY since IS NULL,since,runId LIMIT 1`,
     ).get();
     const cancels = this.sql("SELECT count(*) AS n FROM approval_bindings WHERE cancelState='requested'").get()!;
-    // Event and timer waits past their due time that the scheduler has not answered yet.
-    const due = "FROM continuations WHERE mode IN ('event','time') AND response IS NULL AND dueAt<=?";
+    // Event and timer waits past their due time that the scheduler has not answered yet. A
+    // canceled run keeps its wait until a worker ends it, but no scheduler answers it.
+    const due = `FROM continuations c JOIN runs r ON r.runId=c.runId
+      WHERE c.mode IN ('event','time') AND c.response IS NULL AND c.dueAt<=? AND r.state='waiting'
+      AND NOT EXISTS(SELECT 1 FROM canceledRuns x WHERE x.runId=c.runId)`;
     const overdue = this.sql(`SELECT count(*) AS n ${due}`).get(now)!;
-    const oldestDue = this.sql(`SELECT runId,dueAt ${due} ORDER BY dueAt,runId LIMIT 1`).get(now);
+    const oldestDue = this.sql(`SELECT c.runId,c.dueAt ${due} ORDER BY c.dueAt,c.runId LIMIT 1`).get(now);
     // A wait that has its answer, in a run no worker has taken up again yet. Child and page
     // continuations have no token: they are not waits.
     const resumed = this.sql(

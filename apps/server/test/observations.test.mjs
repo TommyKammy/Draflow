@@ -282,7 +282,9 @@ test('the metrics read an overdue wait and an answered wait no worker has taken 
   const soon = Date.now() + 300;
   const overdue = host.accept('wait', 'a', { key: randomUUID(), items: [{ json: { dueAt: soon } }] });
   const later = host.accept('wait', 'a', { key: randomUUID(), items: [{ json: { dueAt: Date.now() + 3_600_000 } }] });
-  await until(() => host.receipt(overdue).state === 'waiting' && host.receipt(later).state === 'waiting');
+  // Due first, but canceled below: no scheduler answers it, so it is not overdue work.
+  const canceled = host.accept('wait', 'a', { key: randomUUID(), items: [{ json: { dueAt: soon - 100 } }] });
+  await until(() => [overdue, later, canceled].every((id) => host.receipt(id).state === 'waiting'));
   await host.close();
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, soon + 100 - Date.now())));
 
@@ -290,6 +292,8 @@ test('the metrics read an overdue wait and an answered wait no worker has taken 
   const db = ledger();
   t.after(() => db.close());
   const now = () => db.shared?.now() ?? Date.now();
+  assert.equal(db.operators.observations().overdueWaitRun, canceled);
+  db.cancelTree(canceled);
   let seen = db.operators.observations();
   assert.equal(seen.overdueWaits, 1);
   assert.equal(seen.overdueWaitRun, overdue);
@@ -306,7 +310,7 @@ test('the metrics read an overdue wait and an answered wait no worker has taken 
 
   // The queue age is measured from the run's acceptance, under its own name.
   const stats = db.stats();
-  assert.equal(stats.queued, 1);
+  assert.equal(stats.queued, 2, 'the answered run and the canceled one');
   assert.ok(stats.oldestQueuedMs >= seen.resumeLagMs);
   assert.ok(stats.oldestWaitMs >= stats.oldestQueuedMs, 'the deprecated name reads the same age');
 });
