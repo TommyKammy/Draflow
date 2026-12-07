@@ -162,6 +162,7 @@ if (humanTaskInputs.some((input) => !input.startsWith('packages/human-task/'))) 
 const demoFiles = walk(join(root, 'apps/demo/dist/assets'));
 if (demoFiles.length === 0) throw new Error('Build the demo before measuring its bundle');
 const demoGzip = demoFiles.reduce((sum, path) => sum + gzipSync(readFileSync(path)).length, 0);
+// P-02: unused packages stay out of each budgeted bundle.
 for (const [name, bytes, budget] of [
   ['element (external core)', gzipSync(elementBundle.outputFiles[0].contents).length, 120],
   ['rules (bundled alone)', gzipSync(rulesBundle.outputFiles[0].contents).length, 6.3],

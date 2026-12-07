@@ -111,6 +111,7 @@ test('a delivery whose confirmation is lost comes again and finds the same run a
   assert.equal((await kit.businessEvents(tenantId)).length, 1, 'applied once');
 });
 
+// X-08: a key past the dedup window still finds its run.
 test('a request redelivered after its run finished, past the dedup window, finds that run', async (t) => {
   let lose = 0;
   const receipts = [];

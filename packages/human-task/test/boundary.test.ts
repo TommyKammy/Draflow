@@ -96,6 +96,7 @@ describe('@draflow/human-task boundaries', () => {
     }
   });
 
+  // P-02: the workflow packages do not depend on human-task.
   it('is not a dependency of the workflow packages', () => {
     for (const path of published.filter((path) => path !== 'packages/human-task')) {
       expect(runtimeDependencies(manifest(path)), path).not.toContain('@draflow/human-task');

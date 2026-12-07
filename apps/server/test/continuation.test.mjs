@@ -153,6 +153,7 @@ test('4.2 binds each event to a single wait, serializes cancellation and enforce
   );
 });
 
+// H-A12: the Phase 4.4 approval example keeps its continuation behaviour.
 test('4.4 old approval registers once, new rejection, expiry and cancellation remain inspectable', async (t) => {
   const db = setup(t);
   const posts = [];

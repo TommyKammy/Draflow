@@ -147,6 +147,7 @@ describe('arguments are only read', () => {
   });
 });
 
+// R-02: inputs that are not plain data are invalid, never notMatched.
 describe('inputs that are not plain data', () => {
   it.each([
     ['null', null],
@@ -236,6 +237,7 @@ describe('limits', () => {
   });
 });
 
+// R-05: an output only on matched, a copy, and no values in trace or evidence.
 describe('constant output', () => {
   const withThen = (then: unknown) =>
     resolved(

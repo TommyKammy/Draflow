@@ -125,6 +125,7 @@ test('an approval wait saves its binding with a key fixed by organization and re
   assert.deepEqual(host.transitions(id).map((row) => row.reason), ['waiting:host:approval']);
 });
 
+// H-A04, X-10: no generic resume (token, timer, operator) reaches an approval wait.
 test('no token, timer or operator path can resume an approval wait', async (t) => {
   let now = Date.now();
   const { open, organization } = setup(t);
@@ -190,6 +191,7 @@ test('an invalid request fails the run instead of waiting', async (t) => {
   assert.equal(host.approvalBinding(id), undefined);
 });
 
+// H-A02: one host request is never waited on by two bindings.
 test('the binding survives a restart, and one request cannot be waited on twice', async (t) => {
   const { open } = setup(t);
   let host = open();
@@ -235,6 +237,7 @@ test('a new run takes over a request once the run that waited on it has finished
 });
 
 test(
+  // X-08: an older shared ledger upgrades in place, keeping its waits.
   'a version 6 shared ledger upgrades through version 7 with the binding table',
   { skip: !process.env.DRAFLOW_TEST_POSTGRES },
   async (t) => {

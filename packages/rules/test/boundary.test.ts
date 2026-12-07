@@ -82,6 +82,7 @@ describe('@draflow/rules boundaries', () => {
     }
   });
 
+  // R-04: no clock, randomness or IO, so Node and browsers decide alike.
   it('reads no clock, randomness, IO or host globals, except WebCrypto in one place', () => {
     const forbidden =
       /\b(?:Date|performance|Math\s*\.\s*random|crypto|fetch|XMLHttpRequest|WebSocket|setTimeout|setInterval|queueMicrotask|globalThis|window|self|document|navigator|process|require|module|Buffer|eval|Function|TextEncoder|TextDecoder|structuredClone)\b/;
@@ -106,6 +107,7 @@ describe('@draflow/rules boundaries', () => {
     }
   });
 
+  // P-02: the existing packages do not depend on rules.
   it('is not a dependency of the existing packages', () => {
     for (const path of ['packages/core', 'packages/nodes', 'packages/runtime', 'packages/storage', 'packages/element', 'apps/server']) {
       const own = manifest(path);

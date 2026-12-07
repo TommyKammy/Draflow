@@ -402,6 +402,7 @@ describe('ExecutionEngine', () => {
       ...(pinData === undefined ? {} : { pinData }),
     });
 
+    // X-07: pin data is refused where the mode forbids it.
     it('rejects pin data in the workflow and at run time', () => {
       const pinned = flow({ d: [{ json: { decision: 1 } }] });
       expect(validateWorkflow(pinned, local).issues.map((issue) => [issue.code, issue.nodeId])).toEqual([['PIN_NOT_ALLOWED', 'd']]);
