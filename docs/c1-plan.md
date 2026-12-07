@@ -196,7 +196,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-06 | kit 0.6.0（D-C1-3） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
 | C1-P1 | Prood への依頼 | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
 | C1-P2 | Prood での確認 | `.github/workflows/ci.yml`、`apps/server/test/*` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
-| C1-07 | 観測値と手順書（D-C1-5、第12節） | `apps/server/src/operator-store.ts`、`apps/server/src/sqlite.ts`・PostgreSQL の実装、`apps/server/README.md` | D-C1-5 の観測値が SQLite と PostgreSQL で同じ値になる。`oldestQueuedMs` を足す。README に更新の手順（ADR 0004 §5）と保持の方針（ADR 0004 §6）を書く |
+| C1-07 | 観測値と手順書（D-C1-5、第12節、完了） | `apps/server/src/operator-store.ts`、`apps/server/src/sqlite.ts`・PostgreSQL の実装、`apps/server/README.md` | D-C1-5 の観測値が SQLite と PostgreSQL で同じ値になる。`oldestQueuedMs` を足す。README に更新の手順（ADR 0004 §5）と保持の方針（ADR 0004 §6）を書く |
 | C1-08 | 完了の記録 | `docs/v03-completion.md`、`README.md`、`docs/README.md` | 企画書の段階・47 件の受入ケース・第14.3節の停止条件の判定。対象外のものと見直す条件。README の非目標を v0.3 の結果に合わせる |
 
 **順序：**
@@ -316,3 +316,25 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
   - **`operation-effects`：** 所有の規則の 4 件も同じように共有台帳で走らせる。「組織がないと操作単位の送信ができない」1 件は、共有台帳には必ず組織があるので SQLite だけで走らせる。
 - **見つかった不具合：** なし。PostgreSQL で落ちた試験は、どれも試験の作り（時計・組織・送り先・待ち時間）によるものだった。
 - **対応表：** P-01 を確認済みにした。H-A12 と R-07 のジョブに `shared-flows` を足した。X-08 の残りは期限切れ（対象外、C1-08 で記録する）だけになった（確認済み 37・一部 9・対象外 1）。
+
+### C1-07（観測値と手順書）
+
+- **観測値：** 運用 API の `metrics` に、D-C1-5 の値を足した。集計は運用 API が呼ばれたときだけ行う。監視の標本（1 秒ごと）は、今までどおり `metrics()` だけを読む。
+  - **承認待ち：** 承認待ちの数（`approvalWaits`）と最古の承認待ち（`oldestApprovalWaitMs`・`oldestApprovalRun`）。最古は、その run の最新の `waiting:host:approval` の遷移から測る。
+  - **期限処理の遅れ：** 期限を過ぎてもスケジューラが応えていない event・time の待機の数と、最も古いものの遅れ（`overdueWaits`・`overdueWaitMs`・`overdueWaitRun`）。取り消した run の待機は数えない。ワーカーが終わらせるまで待機は残るが、スケジューラは応えないためである（Codex の指摘）。
+  - **再開の遅れ：** 応えのあった待機のうち、まだワーカーが取り上げていない run の、応えからの時間（`resumeLagMs`・`resumeLagRun`）。応えの時刻は run の最新の遷移で読む。ホストが承認の作成を拒んだときだけ遷移を残していなかったので、`approval:create-rejected`・`approval:create-conflict` を足した。
+  - **取消の伝播中・照会の失敗：** ホストがまだ確定していない取消の数（`approvalCancelsPending`）と、最後の照会が失敗した承認待ちの数（`approvalQueriesFailing`）。
+  - **重複の抑止：** 重複として退けた数の累計。event key の配送、Prood の配送、承認の決定（同じイベントの再配送と、別のイベントの同じ決定）を分けて数える。
+  - **version の競合：** 古いとしてホストが拒んだ業務コマンド（`stale_version`・`stale_subject`）と、運用者の 409 の累計。
+  - 年齢には、測った run の ID を添える。テナントと操作 ID はラベルにせず、その run の詳細で読む（D-C1-5）。
+  - ホストにある値（未配送の outbox、認可の拒否、古い証跡の拒否）は、ホストの責務として README に書いた。
+- **H-A10：** run の詳細に `approvals` を足した。承認の要求ごとに、操作・段・回、ホストの `requestId`、作成の状態、取消の状態、次の照会の時刻、前の回答から失敗した照会の数（`queryFailures`）、決定の結果を返す。回答と理由は返さない。運用画面の稼働状況にも、承認待ち・最長承認待ち・照会の失敗・取消の伝播中を出す。詳細の `version` には含めない。照会のたびに変わり、運用者の操作が 409 になるためである。
+- **台帳の版 11：** 次のものを足した。SQLite と PostgreSQL は、開くときに自動で更新する（版 10 からの更新の試験がある）。`migrate.ts` は累計の表を移す。
+  - `approval_bindings.queryFailures`
+  - 取消の伝播中の部分索引（`approvalCancelRequested`）
+  - 累計の表（`ledger_counters`）
+  - 累計は、退けたのと同じトランザクションで数える。組織のない SQLite 台帳には運用の表がないので、数えない。
+- **`oldestQueuedMs`：** `stats()` に足した。`oldestWaitMs` は同じ値のまま残し、非推奨にした。値はキュー待ちの run の受付からの時間で、再開した run も受付から数える。
+- **観測値の費用（第6節）：** 承認待ち 10,000 件と終わった run 10,000 件の SQLite 台帳で、観測値の SQL がすべて索引を通ることを、試験で確かめる（`EXPLAIN QUERY PLAN`）。全体を読むのは累計の表だけで、集計は約 15 ms だった。待機は run の状態の索引から、binding と遷移はキーの索引から読む。PostgreSQL の計画は統計で変わるので、試験は SQLite で行う。
+- **手順書：** `apps/server/README.md` に「Upgrading the ledger」（ADR 0004 §5 の5段の手順、戻すときはバックアップから復元）と「Retention」（ADR 0004 §6 の残す表と、削除を足すときの条件）を書いた。
+- **対応表：** H-A10 を確認済みにした（確認済み 38・一部 8・対象外 1）。

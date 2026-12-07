@@ -205,6 +205,11 @@ async function monitor() {
       ],
       ['最長照合待ち', age(m.reviewAgeMs)],
       ['補償失敗', m.compensationFailures + ' 件'],
+      // The approval values (C1-07, H-A10); the totals and run IDs are in the API's answer.
+      ['承認待ち', m.approvalWaits + ' 件'],
+      ['最長承認待ち', age(m.oldestApprovalWaitMs)],
+      ['承認の照会の失敗', m.approvalQueriesFailing + ' 件'],
+      ['承認の取消の伝播中', m.approvalCancelsPending + ' 件'],
     ].map(([label, value]) => {
       const d = node('div', label);
       d.append(node('strong', value));

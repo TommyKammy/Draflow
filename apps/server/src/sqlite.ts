@@ -87,7 +87,7 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
  * binary is refused.
  */
-export const LEDGER_VERSION = 10;
+export const LEDGER_VERSION = 11;
 
 /** Run states that have not ended: a run in one may still send its effects. */
 const unfinishedRunStates = ['queued', 'running', 'waiting', 'review'];
@@ -115,6 +115,17 @@ export class ExecutionLedger {
 
   #now() {
     return this.shared?.now() ?? Date.now();
+  }
+
+  /**
+   * Adds one to a running total the operator metrics read (C1-07), in the caller's
+   * transaction. A ledger without an organization has no operator tables, and no total.
+   */
+  #count(name: string) {
+    if (this.#organization === undefined) return;
+    this.#prepare(
+      'INSERT INTO ledger_counters VALUES(?,1) ON CONFLICT(name) DO UPDATE SET value=ledger_counters.value+1',
+    ).run(name);
   }
 
   constructor(
@@ -159,6 +170,9 @@ export class ExecutionLedger {
             businessSchema + businessAttemptsSchema + operatorSchema + sqliteReviewClock + seedReviewClock,
           );
           this.#db.exec(approvalSchema + hostCommandSchema);
+          // Version 11 (C1-07): failed approval queries, for operators.
+          if (!this.#prepare("SELECT 1 FROM pragma_table_info('approval_bindings') WHERE name='queryFailures'").get())
+            this.#db.exec('ALTER TABLE approval_bindings ADD COLUMN queryFailures INTEGER NOT NULL DEFAULT 0');
         }
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('active') WHERE name='registration'").get()) {
           this.#db.exec(
@@ -1188,6 +1202,7 @@ export class ExecutionLedger {
       );
       if (prior) {
         if (prior.fingerprint !== descriptor.fingerprint) throw Error('Business delivery conflict');
+        this.#count('duplicate:businessDelivery');
         return String(prior.run);
       }
       const stored = this.#prepare('SELECT revision FROM business_publications WHERE workflow=?').get(
@@ -1257,7 +1272,10 @@ export class ExecutionLedger {
           WHERE d.workflowId=? AND d.triggerNodeId=? AND d.eventKey=? AND d.source=?
           AND (d.expiresAt=? OR d.expiresAt>? OR runs.state IN ('queued','running','waiting','review','interrupted'))`,
         ).get(id, trigger, event.key, source, noExpiry, now);
-        if (existing) return String(existing.runId);
+        if (existing) {
+          this.#count('duplicate:delivery');
+          return String(existing.runId);
+        }
       }
       if (Number(this.#prepare("SELECT COUNT(*) AS n FROM runs WHERE state='queued'").get()!.n) >= capacity) {
         throw new QueueFull();
@@ -2093,7 +2111,7 @@ export class ExecutionLedger {
         // host's request is terminal, and a query finds out how), and one for a request the
         // host never had has nothing left to cancel. A cancel still on its way is kept.
         this.#prepare(
-          `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?,
+          `UPDATE approval_bindings SET runId=?,policyId=?,policyRevision=?,queryAt=?,queryFailures=0,
           createState=CASE WHEN createState IN ('rejected','conflict') THEN 'unsent' ELSE createState END,
           cancelState=CASE WHEN cancelState='confirmed' THEN NULL
             WHEN cancelState='requested' AND createState IN ('unsent','rejected','conflict') THEN NULL
@@ -2297,6 +2315,8 @@ export class ExecutionLedger {
         JSON.stringify(outcome),
         commandId,
       );
+      // The host refused it because the record moved on since the operation was read.
+      if (outcome.status === 'refused' && /^stale_/.test(outcome.reason)) this.#count('conflict:hostCommand');
       const runId = row.runId === null ? undefined : String(row.runId);
       if (runId === undefined) return false;
       const waiting = this.#prepare(
@@ -2377,6 +2397,7 @@ export class ExecutionLedger {
       const prior = this.#prepare('SELECT fingerprint,result FROM operator_audit WHERE request=?').get(request);
       if (prior) {
         if (prior.fingerprint !== fingerprint) return { status: 'ignored', reason: 'event_id_reused' };
+        this.#count('duplicate:approvalDecision');
         return { ...(JSON.parse(String(prior.result)) as ApprovalDecisionOutcome), duplicate: true };
       }
       const record = (outcome: ApprovalDecisionOutcome, runId: string | null, detail: boolean) => {
@@ -2440,11 +2461,14 @@ export class ExecutionLedger {
       if (binding.requestId !== null && binding.requestId !== decision.requestId)
         return record({ status: 'ignored', reason: 'request_mismatch' }, runId, true);
       if (binding.decision !== null) {
-        if (binding.decision === json) return record({ status: 'duplicate' }, runId, true);
+        if (binding.decision === json) {
+          this.#count('duplicate:approvalDecision');
+          return record({ status: 'duplicate' }, runId, true);
+        }
         return record({ status: 'ignored', reason: 'decision_conflict' }, runId, true);
       }
       this.#prepare(
-        `UPDATE approval_bindings SET requestId=?,decision=?,createState='confirmed'
+        `UPDATE approval_bindings SET requestId=?,decision=?,createState='confirmed',queryFailures=0
         WHERE operationId=? AND approvalStepId=? AND occurrence=?`,
       ).run(decision.requestId, json, decision.operationId, decision.approvalStepId, decision.occurrence);
       if (
@@ -2556,7 +2580,7 @@ export class ExecutionLedger {
   rescheduleApprovalQuery(key: string, runId: string, now: number, note?: string) {
     const queryAt = now + this.#approvalQueryMs!;
     this.#transaction(() => {
-      if (!this.#prepare('UPDATE approval_bindings SET queryAt=? WHERE idempotencyKey=? AND decision IS NULL').run(queryAt, key).changes)
+      if (!this.#prepare('UPDATE approval_bindings SET queryAt=?,queryFailures=0 WHERE idempotencyKey=? AND decision IS NULL').run(queryAt, key).changes)
         return;
       this.#prepare("UPDATE continuations SET dueAt=? WHERE runId=? AND token=? AND mode='host'").run(queryAt, runId, key);
       if (note) this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(runId, now, note);
@@ -2570,7 +2594,9 @@ export class ExecutionLedger {
   deferApprovalQuery(key: string, runId: string, queryAt: number) {
     this.#transaction(() => {
       if (
-        !this.#prepare('UPDATE approval_bindings SET queryAt=? WHERE idempotencyKey=? AND decision IS NULL AND queryAt<?').run(
+        !this.#prepare(
+          'UPDATE approval_bindings SET queryAt=?,queryFailures=queryFailures+1 WHERE idempotencyKey=? AND decision IS NULL AND queryAt<?',
+        ).run(
           queryAt,
           key,
           queryAt,
@@ -2701,6 +2727,8 @@ export class ExecutionLedger {
           : { status: 'conflict' as const, reason: 'the host returned another request for this key' };
       this.#prepare('UPDATE approval_bindings SET createState=? WHERE idempotencyKey=?').run(refusal.status, key);
       if (row.mode === 'host' && row.response === null && row.state === 'waiting') {
+        // Noted like every other answer to a wait, so the resume's age can be read (C1-07).
+        this.#prepare("INSERT INTO transitions VALUES(?, '', ?, ?)").run(String(row.runId), this.#now(), 'approval:create-' + refusal.status);
         this.#resume(String(row.runId), {
           reason: 'result',
           data: {},
@@ -3110,11 +3138,18 @@ export class ExecutionLedger {
       COUNT(*) FILTER(WHERE state='interrupted') AS interrupted,
       COUNT(*) FILTER(WHERE state='finished' AND outcome='error') AS failed FROM runs`,
     ).get()!;
+    const oldestQueuedMs = row.oldest === null ? 0 : this.#now() - Number(row.oldest);
     return {
       queued: Number(row.queued),
       waiting: Number(row.waiting),
       review: Number(row.review),
-      oldestWaitMs: row.oldest === null ? 0 : this.#now() - Number(row.oldest),
+      /** Since the oldest queued run was accepted. A resumed run counts from its acceptance too. */
+      oldestQueuedMs,
+      /**
+       * @deprecated The same value as `oldestQueuedMs`, under a name that says otherwise: it
+       * measures queued runs, not waits (C1 plan D-C1-5). Kept for existing callers.
+       */
+      oldestWaitMs: oldestQueuedMs,
       interrupted: Number(row.interrupted),
       failed: Number(row.failed),
     };

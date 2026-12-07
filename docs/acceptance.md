@@ -16,7 +16,7 @@
 
 ホスト担当のケースの根拠は、キットのケース（`packages/host-conformance/src`）である。キットは、Draflow のテスト用ホストに対して CI の `test` ジョブで走る（`packages/host-conformance/test/kit.test.ts`）。Prood に対しては Prood の CI で走る（80 件、SQLite と PostgreSQL）。Draflow の CI で Prood に対してキットを走らせるのは C1-P2 である。
 
-**集計：** 確認済み 37・一部 9・対象外 1（計 47）。
+**集計：** 確認済み 38・一部 8・対象外 1（計 47）。
 
 ## 承認（第7.9節）
 
@@ -31,7 +31,7 @@
 | H-A07 | 対象の版と対象の変更の検出 | 確認済み | `packages/host-conformance/src/business-cases.ts` | test、Prood の CI | |
 | H-A08 | 再送と redrive で二重に適用しない | 確認済み | `apps/server/test/approval-create.test.mjs`、`apps/server/test/approval-conformance.test.mjs`、`packages/host-conformance/src/business-cases.ts`、`apps/server/test/approval-recovery.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | test、shared-ledger、prood-integration、Prood の CI | |
 | H-A09 | 取消と最終 commit の競合 | 確認済み | `packages/host-conformance/src/business-cases.ts` | test、Prood の CI | |
-| H-A10 | 照会期限・取消の伝播・再開の配送 | 一部 | `apps/server/test/approval-query-cancel.test.mjs`、`apps/server/test/approval-conformance.test.mjs`、`packages/host-conformance/src/approval-cases.ts` | test、shared-ledger、Prood の CI | 照会の失敗と確定しない取消を、運用 API で見えるようにする（C1-07） |
+| H-A10 | 照会期限・取消の伝播・再開の配送 | 確認済み | `apps/server/test/approval-query-cancel.test.mjs`、`apps/server/test/approval-conformance.test.mjs`、`packages/host-conformance/src/approval-cases.ts`、`apps/server/test/observations.test.mjs` | test、shared-ledger、Prood の CI | |
 | H-A11 | Draflow は回答を受け取らず、決定イベントを照合する | 確認済み | `apps/server/test/approval-decision.test.mjs` | test、shared-ledger | |
 | H-A12 | Phase 4.4 の承認の例の継続を保つ | 確認済み | `apps/server/test/continuation.test.mjs` | test、shared-flows | |
 | H-A13 | 早着・重複・不一致・終端済みの決定 | 一部 | `apps/server/test/approval-decision.test.mjs`、`apps/server/test/approval-query-cancel.test.mjs`、`packages/host-conformance/src/delivery-cases.ts` | test、shared-ledger、Prood の CI | binding より先に届く決定を Prood の上で（C1-06） |

@@ -20,6 +20,7 @@ const optionalTables = new Set([
   'approval_bindings',
   'host_commands',
   'operation_effects',
+  'ledger_counters',
 ]);
 function identifier(name: string) {
   return '"' + name.replaceAll('"', '""') + '"';

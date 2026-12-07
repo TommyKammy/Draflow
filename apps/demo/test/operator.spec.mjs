@@ -82,6 +82,7 @@ test('operators reconcile the same delivery in two tabs; a viewer can inspect th
     }
     const [first, second, viewer] = pages;
     await expect(viewer.getByRole('region', { name: '稼働状況' })).toContainText('最終ハートビート');
+    await expect(viewer.getByRole('region', { name: '稼働状況' })).toContainText('承認待ち0 件');
     await expect(viewer.locator('#monitorError')).toBeHidden();
     await expect(viewer.locator('#record')).toContainText('外部操作の結果が不明');
     await expect(viewer.getByRole('button', { name: '配送結果を照合' })).toHaveCount(0);

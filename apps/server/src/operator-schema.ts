@@ -1,4 +1,10 @@
 // These tables live in the same transaction and organization schema as execution state.
+
+/**
+ * Version 11 (C1-07): running totals of what the ledger turned away, by name, for the
+ * operator metrics. Each is added to in the transaction that turns the request away.
+ */
+export const ledgerCounters = 'CREATE TABLE IF NOT EXISTS ledger_counters(name TEXT PRIMARY KEY, value BIGINT NOT NULL);';
 export const operatorSchema = `
 CREATE TABLE IF NOT EXISTS memberships(actor TEXT PRIMARY KEY, policy TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS credential_access(credential TEXT PRIMARY KEY, enabled INTEGER NOT NULL, version TEXT);
@@ -12,7 +18,8 @@ CREATE TABLE IF NOT EXISTS operator_alerts(kind TEXT PRIMARY KEY, run TEXT, acti
 CREATE TABLE IF NOT EXISTS worker_health(worker TEXT PRIMARY KEY, stamp BIGINT NOT NULL);
 CREATE INDEX IF NOT EXISTS operator_runs ON runs(acceptedAt,runId);
 CREATE INDEX IF NOT EXISTS operator_workflows ON runs(workflowId,revision,acceptedAt,runId);
-CREATE INDEX IF NOT EXISTS operator_transitions ON transitions(runId,reason,at);`;
+CREATE INDEX IF NOT EXISTS operator_transitions ON transitions(runId,reason,at);
+${ledgerCounters}`;
 
 export const sqliteReviewClock = `
 CREATE TRIGGER IF NOT EXISTS review_enter AFTER UPDATE OF state ON runs WHEN NEW.state='review' AND OLD.state<>'review'
