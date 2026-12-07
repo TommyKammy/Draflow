@@ -93,7 +93,7 @@
 | --- | --- | --- | --- | --- | --- |
 | P-01 | SQLite と PostgreSQL で同じ原子性・期限・競合・冪等性 | 確認済み | `.github/workflows/ci.yml`、`apps/server/test/continuation.test.mjs`、`apps/server/test/composition.test.mjs`、`apps/server/test/sync.test.mjs`、`apps/server/test/restore.test.mjs`、`apps/server/test/operation-effects.test.mjs` | test、shared-ledger、shared-flows、prood-integration | |
 | P-02 | 使わない機能を従来構成に混ぜない | 確認済み | `packages/rules/test/boundary.test.ts`、`packages/rule-node/test/boundary.test.ts`、`packages/rule-designer/test/boundary.test.ts`、`packages/human-task/test/boundary.test.ts`、`scripts/size-report.mjs` | test | |
-| U-01 | 最小の画面・後続の UI・テーマ・キーボード | 一部 | `apps/demo/test/rule-designer-demo.spec.mjs`、`apps/demo/test/prood-u01.spec.mjs` | browser、prood-integration | 企画書第11.2節の表示（内容版と目的、操作できない理由、取消の要求中と確定）と、承認の画面のキーボード（C1-P1、D-C1-4） |
+| U-01 | 最小の画面・後続の UI・テーマ・キーボード | 一部 | `apps/demo/test/rule-designer-demo.spec.mjs`、`apps/demo/test/prood-u01.spec.mjs` | browser、prood-integration | Prood が、承認の画面の表示（目的と内容版、操作できない理由、確定した取消）とキーボード・focus を足し、Prood の試験で確かめる（[依頼書](c1-p1-handoff.md)の第3.3節、C1-P1）。取消の要求中は Draflow の運用 API が示す（C1-07） |
 
 ## 配布物のゲート（第14.1節）
 

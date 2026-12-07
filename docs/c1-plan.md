@@ -194,7 +194,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10、完了） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
 | C1-05 | PostgreSQL の範囲（P-01・X-08・H-A12、完了） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
 | C1-06 | kit 0.6.0（D-C1-3、完了） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
-| C1-P1 | Prood への依頼 | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
+| C1-P1 | Prood への依頼（依頼書：[c1-p1-handoff.md](c1-p1-handoff.md)） | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
 | C1-P2 | Prood での確認 | `.github/workflows/ci.yml`、`apps/server/test/*` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
 | C1-07 | 観測値と手順書（D-C1-5、第12節、完了） | `apps/server/src/operator-store.ts`、`apps/server/src/sqlite.ts`・PostgreSQL の実装、`apps/server/README.md` | D-C1-5 の観測値が SQLite と PostgreSQL で同じ値になる。`oldestQueuedMs` を足す。README に更新の手順（ADR 0004 §5）と保持の方針（ADR 0004 §6）を書く |
 | C1-08 | 完了の記録 | `docs/v03-completion.md`、`README.md`、`docs/README.md` | 企画書の段階・47 件の受入ケース・第14.3節の停止条件の判定。対象外のものと見直す条件。README の非目標を v0.3 の結果に合わせる |
@@ -368,4 +368,22 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
   - H-A03 は、Prood の CI で 0.6.0 を走らせるまで一部とした。
   - S-03 と X-06 は、Prood の実装と合格を待つので一部とした（C1-P1・C1-P2）。
 - **固定コミット：** Prood の固定コミットは上げなかった。D-C1-3 の代替案の欄は、上げる作業を C1-06 に置いていた。しかし、C1-P2 で 0.6.0 に合格した Prood へ上げるので、ここで上げると2度上げることになる。
+
+### C1-P1（Prood への依頼）
+
+- **依頼書：** [c1-p1-handoff.md](c1-p1-handoff.md) を書いた。Prood に依頼するのは、C1-P1a（キット 0.6.0）と C1-P1b（承認の画面の表示）の2つである。
+- **キット：** 0.6.0 の tarball は `708bde17…`（128,702 B）である。2回作って、同じ sha256 になることを確かめた。`@draflow/rules` 0.1.0 は取り込み済みのものと同じなので、差し替えは要らない。
+- **今の Prood（main `a208387`）：** キット 0.6.0 を SQLite と PostgreSQL で走らせた。
+  - 81 件が合格した。`business.purpose` も合格した。
+  - 3 件は、`races` と `prepareEditor` がないので飛ばされた。この2つを依頼する。
+- **D-C1-4（読取専用で調べた結果）：** Prood の承認の画面（Inbox、タスクの承認欄、期限変更の申請欄、委任の設定）を調べた。
+  - **(1) 目的と内容版：** 目的のラベルと内容版の表示がない。
+  - **(2) 操作できない理由：** 押す前に理由を示さない。期限切れのほかは、固有の文言もない。
+  - **(4) キーボードと focus：** focus を戻していない。キーボードだけで回答する試験と、狭い画面の試験もない。
+  - (1)・(2)・(4) の表示と試験を依頼した。
+- **取消の要求中：** Prood の取消はその場で終わるので、Prood の中には「要求中」の状態がない。
+  - Draflow が取消を送ってから確定するまでの間は、C1-07 で足した運用 API（`approvalCancelsPending`、run の詳細の `approvals[].cancelState`）と運用画面が示す。
+  - Prood には、確定した取消の表示の試験だけを依頼した。
+- **Draflow の画面の試験：** Draflow が届ける状態（承認待ち・適用済み・外部反映待ち）は、`prood-u01.spec.mjs` がすでに確かめている。D-C1-4 のために足すものはない。
+- **対応表：** U-01 の残りを、依頼書の範囲に書き換えた。集計は変わらない（確認済み 39・一部 7・対象外 1）。
 
