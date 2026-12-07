@@ -232,5 +232,37 @@ export const rulePublicationCases: readonly ConformanceCase[] = [
       assert.equal(await resolve(TABLE_ID, 2), undefined);
     },
   }),
+  publication({
+    id: 'rule-publication.editor',
+    contract: 'rule-publication',
+    covers: ['X-06', 'R-07'],
+    needs: ['ruleEditing'],
+    title: 'a user who may edit definitions but not publish them, and a publisher whose access ended, publish nothing and change no revision',
+    async run(host) {
+      const { scene, publisher, publish, resolve, revisions } = await prepared(host);
+      const first = kitTable(1);
+      published(await publish(first), first);
+      const record = await revisions(TABLE_ID);
+
+      const { editor } = await host.rulePublication!.prepareEditor!(scene);
+      assert.ok(![publisher, scene.requester, scene.approver, scene.member].includes(editor), 'the editor is a user of its own');
+      const forbidden = { status: 'refused', reasons: ['forbidden'] };
+      // A new revision, other content under the published one, and a new definition.
+      for (const [label, candidate] of [
+        ['a new revision', kitTable(2, 10)],
+        ['other content under revision 1', kitTable(1, 7)],
+        ['a new definition', kitRule(1)],
+      ] as const) {
+        assert.deepEqual(await publish(candidate, undefined, editor), forbidden, `the editor publishing ${label}`);
+      }
+      await host.revoke(scene.tenantId, publisher);
+      assert.deepEqual(await publish(kitTable(2, 10)), forbidden, 'a publisher whose access ended');
+
+      assert.deepEqual(await revisions(TABLE_ID), record, 'no revision was stored or changed');
+      assert.deepEqual(await resolve(TABLE_ID, 1), resolved(first));
+      assert.equal(await resolve(TABLE_ID, 2), undefined);
+      assert.equal(await resolve(RULE_ID, 1), undefined);
+    },
+  }),
 ];
 

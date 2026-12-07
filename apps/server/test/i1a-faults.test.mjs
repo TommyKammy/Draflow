@@ -1,5 +1,5 @@
 // I1a-03-T: faults and recovery of the reference due-date change flow (I-02, I-03, X-04,
-// X-05, X-07, X-10). A manual change after the request is refused as stale; a lost
+// X-05, X-07, X-10, H-A13). A manual change after the request is refused as stale; a lost
 // response, a stop and a redrive each finish the same operation once; the calendar
 // reflection is sent with one key and recorded once, also when another run recovers it;
 // redelivered and late events change nothing; test runs and operators cannot reach the
@@ -10,7 +10,7 @@
 // DRAFLOW_TEST_POSTGRES is set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { TRIGGER_ID, WORKFLOW_ID } from './fixtures/i1a/due-change.mjs';
 import {
   answer,
@@ -330,6 +330,52 @@ for (const driver of DRIVERS) {
     assert.equal((await eventsOf(context, operationId)).length, 1, 'applied once');
     assert.equal(remote.to(CALENDAR).length, 1);
     assert.equal((await kit.commands.reflections(tenantId, operationId)).length, 1);
+  });
+
+  // H-A13: a decision that reaches Draflow before the wait it decides was saved.
+  test(`${driver.name}: a decision that comes before its run waits is held, and the run takes it without asking the host again`, { skip: driver.skip }, async (t) => {
+    const approvals = countedApprovals();
+    const context = await setup(t, { driver, adapter: approvals.wrap });
+    const { kit, worker, scene, tenantId } = context;
+    const before = await kit.record(tenantId);
+    const { operationId } = await kit.openOperation({ tenantId, actor: scene.requester, value: shift(before.subject, 21) });
+
+    // Another worker claimed the request and stopped before its run saved the wait: its lease holds the request back.
+    const claimed = await kit.workflowDelivery.claim({ tenantId, leaseToken: 'stopped-worker', leaseMs: 30_000 });
+    assert.equal(claimed?.eventType, 'operation.requested');
+    // That worker had made the host request, with Draflow's key, and the approver answers it.
+    const key = createHash('sha256').update(JSON.stringify([tenantId, operationId, scene.approvalStepId, 1])).digest('hex');
+    const created = await kit.approvals(tenantId).create(
+      {
+        tenantId,
+        operationId,
+        approvalStepId: scene.approvalStepId,
+        occurrence: 1,
+        policyId: scene.policy.id,
+        policyRevision: scene.policy.revision,
+        runId: 'stopped-run',
+        nodeId: 'approval',
+      },
+      key,
+      new AbortController().signal,
+    );
+    assert.equal(created.status, 'created');
+    await answer(context, created.requestId, 'approve');
+
+    // The decision comes first. No run waits on it, so the ledger holds it.
+    assert.deepEqual(await pump(worker), [{ status: 'decision', outcome: 'held:no_wait_yet', confirmed: true }]);
+
+    // Once the lease runs out, the request comes again and starts the run, whose wait takes the held decision.
+    await kit.clock.advance(60_000);
+    const [started, ...rest] = await pump(worker);
+    assert.deepEqual(rest, []);
+    assert.equal(started.status, 'started');
+    await finished(context, started.runId);
+    assert.equal(worker.host.receipt(started.runId).outcome, 'success');
+    assert.equal(String(worker.host.approvalBinding(started.runId).requestId), created.requestId);
+    assert.deepEqual(approvals.created, [], 'Draflow asked the host for no request');
+    assert.equal((await eventsOf(context, operationId)).length, 1, 'applied once');
+    assert.deepEqual(await pump(worker), []);
   });
 
   // X-07: a test webhook run of the reference workflow makes no host record.

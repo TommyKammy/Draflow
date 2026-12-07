@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ConformanceHost, ExecuteCommand, Scene } from './contract.js';
-import { approvedRequest, createRequest, keyFor, pendingRequest, signal, type ConformanceCase } from './kit.js';
+import { approvedChangeSet, approvedRequest, createRequest, keyFor, pendingRequest, raced, signal, type ConformanceCase } from './kit.js';
 
 const business = (c: Omit<ConformanceCase, 'contract'>): ConformanceCase => ({ ...c, contract: 'business-update' });
 
@@ -143,6 +143,51 @@ export const businessCases: readonly ConformanceCase[] = [
     },
   }),
   business({
+    id: 'business.purpose',
+    covers: ['H-A03', 'X-01'],
+    needs: ['changeSets'],
+    title: "an approval given for another purpose never applies as a due-date change, by its operation or by its receipt",
+    async run(host) {
+      // A change set's approval, and an approved due-date change, in one tenant.
+      const set = await approvedChangeSet(host, 2);
+      const { scene } = set;
+      const setReceipt = await host.receipt(scene.tenantId, set.requestId);
+      assert.ok(setReceipt, 'the approved change set has a receipt');
+      const { operationId } = await host.openOperation({ tenantId: scene.tenantId, actor: scene.requester, value: '2027-02-15' });
+      const request = createRequest(scene, operationId);
+      const created = await host.approvals(scene.tenantId).create(request, keyFor(request), signal());
+      if (created.status !== 'created') throw new Error(`Expected the request to be created, got ${JSON.stringify(created)}`);
+      const answered = await host.answer({
+        tenantId: scene.tenantId,
+        actor: scene.approver,
+        requestId: created.requestId,
+        answer: 'approve',
+        requestKey: 'answer-' + created.requestId,
+      });
+      assert.equal(answered.status, 'accepted');
+      const receipt = await host.receipt(scene.tenantId, created.requestId);
+      assert.ok(receipt, 'the approved due-date change has a receipt');
+      assert.notEqual(setReceipt.purpose, receipt.purpose, 'the two approvals are for different purposes');
+
+      const resources = await host.changeSets!.records(scene.tenantId);
+      await unchanged(host, scene, async () => {
+        const asDueChange = await applyAs(host, scene, set.operationId, 'set-as-due-change');
+        assert.ok(
+          asDueChange.status === 'rejected' && ['not_found', 'receipt_mismatch'].includes(asDueChange.reason),
+          `the change set applied as a due-date change: ${JSON.stringify(asDueChange)}`,
+        );
+        assert.deepEqual(
+          await applyAs(host, scene, operationId, 'with-set-receipt', { receiptRef: setReceipt.receiptId }),
+          { status: 'rejected', reason: 'receipt_mismatch' },
+          "the change set's receipt",
+        );
+      });
+      assert.deepEqual(await host.changeSets!.records(scene.tenantId), resources, 'no resource of the set changed');
+      // Its own receipt applies it: the refusals were for the purpose.
+      assert.equal((await applyAs(host, scene, operationId, 'with-own-receipt', { receiptRef: receipt.receiptId })).status, 'committed');
+    },
+  }),
+  business({
     id: 'business.stale-version',
     covers: ['8.3', 'H-A07'],
     title: 'an unrelated edit refuses a stale expected version, and the approval still applies with the current one',
@@ -170,6 +215,45 @@ export const businessCases: readonly ConformanceCase[] = [
       const outcome = await applyAs(host, scene, operationId, 'fresh');
       assert.equal(outcome.status, 'committed', 'a note does not change what was approved');
       assert.equal((await host.record(scene.tenantId)).note, 'checked with the vendor');
+    },
+  }),
+  business({
+    id: 'business.race-same-row',
+    covers: ['S-03', 'H-A07'],
+    needs: ['races'],
+    title: 'an edit made while the apply is stopped after its checks either commits first and the apply is refused, or waits and is refused',
+    async run(host) {
+      const { scene, operationId } = await approvedRequest(host, '2027-02-15');
+      const before = await host.record(scene.tenantId);
+      const { applied, written } = await raced(
+        host,
+        () => applyAs(host, scene, operationId, 'raced'),
+        () =>
+          host.edit({
+            tenantId: scene.tenantId,
+            actor: scene.member,
+            field: 'note',
+            value: 'edited while applying',
+            expectedRecordVersion: before.recordVersion,
+          }),
+      );
+      const after = await host.record(scene.tenantId);
+      const applies = (await host.businessEvents(scene.tenantId)).filter((event) => event.operationId === operationId);
+      if (written.status === 'saved') {
+        assert.deepEqual(applied, { status: 'rejected', reason: 'stale_version' }, 'the edit committed first, so the apply sees it');
+        assert.equal(after.subject, before.subject);
+        assert.equal(after.note, 'edited while applying');
+        assert.equal(after.recordVersion, before.recordVersion + 1);
+        assert.deepEqual(applies, [], 'nothing applied');
+        // Nothing was lost: the approval still applies against the record as it is now.
+        assert.equal((await applyAs(host, scene, operationId, 'after-race')).status, 'committed');
+      } else {
+        assert.deepEqual(written, { status: 'rejected', reason: 'stale_version' }, 'the apply committed first, so the edit sees it');
+        assert.deepEqual(applied, { status: 'committed', recordVersion: before.recordVersion + 1, replayed: false });
+        assert.equal(after.subject, '2027-02-15');
+        assert.equal(after.note, before.note);
+        assert.equal(applies.length, 1);
+      }
     },
   }),
   business({
