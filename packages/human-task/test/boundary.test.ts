@@ -127,9 +127,12 @@ describe('@draflow/host-conformance boundaries', () => {
 
   it('is packed by package:check on its own, outside the published packages', () => {
     const script = readFileSync(join(root, 'scripts/package-check.mjs'), 'utf8');
-    const packages = script.match(/const packages = \[([^\]]*)\]/)?.[1] ?? '';
-    expect(packages).toContain("'human-task'");
-    expect(packages).not.toContain('host-conformance');
+    // The published packages are the legacy ones and the proposal's new ones (C1-03).
+    const list = (name: string) => script.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))?.[1] ?? '';
+    expect(list('packages')).toBe('...legacyPackages, ...newPackages');
+    expect(list('newPackages')).toContain("'human-task'");
+    expect(list('legacyPackages')).not.toContain('human-task');
+    for (const name of ['legacyPackages', 'newPackages']) expect(list(name)).not.toContain('host-conformance');
     expect(script).toContain("join(root, 'packages', 'host-conformance')");
   });
 

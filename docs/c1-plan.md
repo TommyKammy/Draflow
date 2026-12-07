@@ -190,7 +190,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-00 | 本書の決定の記録（完了） | `docs/c1-plan.md` | D-C1-1〜D-C1-5 の PO の決定が記録される |
 | C1-01 | 受入ケースの対応表と検査（完了） | `docs/acceptance.md`、`scripts/acceptance-check.mjs`（または vitest の試験） | 47 件のそれぞれが、試験の場所と CI のジョブ、または「対象外」と理由を持つ。表の試験の場所に、そのケースの ID が書かれていることを CI で検査する |
 | C1-02 | 旧 If・Filter の回帰の固定データ（R-06、完了） | `packages/nodes/test/fixtures/legacy-conditions.json`、`packages/nodes/test/*` | 旧来の演算子 17 のすべてと、空の条件・型の変換・null を、固定データで確かめる。If・Filter の結果が変わらない |
-| C1-03 | 配布物のゲート（第14.1節） | `scripts/package-check.mjs` | 従来構成だけのホストと State だけのホストを tarball から作る。従来構成の bundle に rules・rule-node・human-task・rule-designer が入らないことを、bundle の中身（metafile）で確かめる。core・runtime・storage・human-task が DOM と Node 専用の部品なしにブラウザ向けに bundle できる |
+| C1-03 | 配布物のゲート（第14.1節、完了） | `scripts/package-check.mjs` | 従来構成だけのホストと State だけのホストを tarball から作る。従来構成の bundle に rules・rule-node・human-task・rule-designer が入らないことを、bundle の中身（metafile）で確かめる。core・runtime・storage・human-task が DOM と Node 専用の部品なしにブラウザ向けに bundle できる |
 | C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
 | C1-05 | PostgreSQL の範囲（P-01） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
 | C1-06 | kit 0.6.0（D-C1-3） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
@@ -265,3 +265,17 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
   - 固定データの1件の期待値を変えたとき、また緩い等価を `==` に変えたときに落ちることを確かめた。
 - **Rules と分ける：** 第6.4節のとおり、この固定データは Rules（`strict/1`）の固定データと別に置き、共通化はしない。
 - **対応表：** R-06 を確認済みにした（確認済み 33・一部 13・対象外 1）。
+
+### C1-03（配布物のゲート）
+
+- **従来構成だけのホスト：** `core`・`nodes`・`element`・`runtime`・`storage` の tarball だけを空のプロジェクトに入れる。入ったのがこの5つだけであること、型検査、Node での実行（Manual → Set → If を runtime で公開・有効化・発火し、ストアを往復する）を確かめる。案内の Custom Element と関数 API の例を bundle し、全部を入れたホストでの bundle と同じバイト列になることも確かめる。
+- **State だけのホスト：** rules だけを入れたホストに、`@draflow/rules/state` だけを import する例を足した。ES2022 の型だけで型検査し、Node で遷移を計画する（計画・ガードでの拒否・終端）。ブラウザ向けの bundle（7.9 KB gzip）に、table と manage の部品が入らないことを metafile で確かめる。
+- **混入の検査：** 全部を入れたホストで、従来の例（Custom Element と関数 API）の bundle の metafile に、拡張のパッケージ（`rules`・`rule-node`・`rule-designer`・`human-task`・`host-command`）の部品がないことを確かめる。
+- **DOM と Node 専用の部品：** `core`・`nodes`・`runtime`・`storage`・`human-task` を使う例をブラウザ向けに bundle する。`node:` の import があれば bundle が落ちる。それを、ECMAScript の組み込みと Web の標準のグローバル（`fetch`・`crypto`・`TextEncoder`・`setTimeout` など）だけを残した Node のプロセスで動かす。`document`・`window`・`localStorage`・`process`・`Buffer`・`require` は消す。公開したワークフローの実行と、承認ノードが durable host なしでは動かないことを確かめる。
+  - 別の realm（`node:vm`）で動かす案は、Node 側の `structuredClone` が作る object が plain object と判定されず、実際とは違う結果になったのでやめた。
+  - `typeof document` のような有無の判定は、ブラウザ以外でも安全なので、この検査では落とさない。
+- **落ちることの確認：** dist を一時的に書き換え、次の3つで落ちることを確かめた（確かめたあとで build し直した）。
+  - nodes に rules の import を足すと、従来の例の bundle の検査で落ちる。
+  - core の `ExecutionEngine` が `process` を読むと、headless の実行で落ちる。
+  - state の `planTransition` が table の部品を呼ぶと、State の bundle の検査で落ちる。
+- **企画書との対応：** 第14.1節の「tarball 等の実配布物から、Rules 単独、State 単独、従来構成、新機能を使う構成を確認する」と「未使用の新機能が従来 bundle へ混入しないこと、headless import に DOM や Node 専用 driver が必要にならないこと」を、[acceptance.md](acceptance.md) の配布物のゲートの表にまとめた。

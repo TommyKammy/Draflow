@@ -15,14 +15,23 @@
  *    - register @draflow/rule-node (outside the standard node set) and route an
  *      item by the proposal's due-date rule through Manual → Set → Rule Evaluate;
  *    - import @draflow/human-task, confirm the standard node set leaves out the
- *      approval node, and that the node refuses to run without a durable host.
- * 4. Install @draflow/rules alone into a second empty project, type-check a host
+ *      approval node, and that the node refuses to run without a durable host;
+ *    - bundle the element and vanilla snippets, which use only the legacy packages, and
+ *      check from the bundle's metafile that none of the new packages is in them (§14.1);
+ *    - bundle a headless host of core, nodes, runtime, storage and human-task for
+ *      browsers and run it in a Node process stripped of every global but the ECMAScript
+ *      built-ins and the web platform's: no DOM and no Node-only driver (§14.1).
+ * 4. Install only the legacy tarballs (core, nodes, element, runtime, storage) into a
+ *    second empty project: type-check and run a workflow from Node, and build the element
+ *    and vanilla snippets to the same bytes as in the first project.
+ * 5. Install @draflow/rules alone into a third empty project, type-check a host
  *    against it with only the ES2022 library (no DOM or Node types), evaluate the
  *    proposal's due-date rule from Node, and bundle that host for browsers from
- *    the installed dist files only.
- * 5. Pack @draflow/host-conformance, which is never published but which hosts vendor
+ *    the installed dist files only. A State-only host there imports only
+ *    @draflow/rules/state; its bundle holds neither the table nor the manage code.
+ * 6. Pack @draflow/host-conformance, which is never published but which hosts vendor
  *    as a tarball (I1a-05). Check it has no runtime dependency at all, install it alone
- *    into a third empty project, type-check a host against its contract types, and run
+ *    into a fourth empty project, type-check a host against its contract types, and run
  *    every conformance case against its test host from Node. `--out` keeps this
  *    tarball too and prints its sha256 for the host's provenance record.
  */
@@ -32,17 +41,128 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-// Published packages. host-conformance is never published; step 5 packs it on its own.
-const packages = ['core', 'nodes', 'element', 'runtime', 'storage', 'rules', 'rule-node', 'rule-designer', 'human-task', 'host-command'];
+// What a host without the extension proposal's features installs (the legacy configuration, §14.1).
+const legacyPackages = ['core', 'nodes', 'element', 'runtime', 'storage'];
+// The proposal's packages. A legacy bundle holds none of them, even where they are installed.
+const newPackages = ['rules', 'rule-node', 'rule-designer', 'human-task', 'host-command'];
+// Published packages. host-conformance is never published; step 6 packs it on its own.
+const packages = [...legacyPackages, ...newPackages];
+/** `draflow-rule-node-0.1.0.tgz` → `rule-node`. */
+const packageOf = (file) => file.replace(/^draflow-/, '').replace(/-\d.*\.tgz$/, '');
+// Web platform globals a browser and a worker share. No DOM (document, window, localStorage)
+// and nothing Node-only (process, Buffer, require): headless code must run with these alone.
+const webGlobals = [
+  'console', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'structuredClone',
+  'crypto', 'TextEncoder', 'TextDecoder', 'URL', 'URLSearchParams', 'AbortController', 'AbortSignal', 'Event',
+  'EventTarget', 'DOMException', 'fetch', 'Request', 'Response', 'Headers', 'atob', 'btoa', 'performance',
+];
+
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
 const problems = [];
 const run = (command, args, cwd) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+/** Bundled inputs that are neither the host's own `files` nor the dist files of the installed `allowed` packages. */
+function strayInputs(metafile, cwd, allowed, files) {
+  return Object.keys(metafile.inputs).map((input) => resolve(cwd, input)).filter((path) =>
+    !files.some((file) => path === join(cwd, file))
+    && !allowed.some((name) => path.startsWith(join(cwd, 'node_modules', '@draflow', name, 'dist') + sep)))
+    .map((path) => relative(cwd, path));
+}
+
+/**
+ * Bundles `entry` for browsers and runs it in a Node process that first deletes every global
+ * except the ECMAScript built-ins and `webGlobals`. A `node:` import fails the bundle; a DOM or
+ * Node global fails the run. The entry sets `globalThis.__draflowHeadless` to a promise of its report.
+ */
+async function runWithoutDomOrNode(cwd, entry) {
+  const result = await build({
+    entryPoints: [join(cwd, entry)], absWorkingDir: cwd, bundle: true, write: false, format: 'esm',
+    platform: 'browser', target: 'es2022', metafile: true, logLevel: 'silent',
+  });
+  const bundled = join(cwd, entry.replace(/\.m?[jt]s$/, '') + '.bundle.mjs');
+  writeFileSync(bundled, result.outputFiles[0].text);
+  const keep = [...Object.getOwnPropertyNames(runInNewContext('globalThis')), ...webGlobals];
+  try {
+    const report = run('node', ['--input-type=module', '-e', `
+const keep = new Set(${JSON.stringify(keep)});
+for (const name of Object.getOwnPropertyNames(globalThis)) if (!keep.has(name)) delete globalThis[name];
+await import(${JSON.stringify(pathToFileURL(bundled).href)});
+console.log(await globalThis.__draflowHeadless);
+`], cwd).trim();
+    return { metafile: result.metafile, report };
+  } catch (error) {
+    const reason = String(error.stderr || error.message).split('\n').find((line) => /Error/.test(line)) ?? error.message;
+    throw new Error(`${entry} failed with only the ECMAScript built-ins and the web platform globals: ${reason.trim()}`);
+  }
+}
+
+/**
+ * A host script that publishes, activates and fires Manual → Set → If with the runtime, and
+ * round-trips the stores. With `web`, it also runs the approval node, which refuses without a
+ * durable host, checks that its realm has no DOM or Node globals, and leaves its report in
+ * `globalThis.__draflowHeadless` for `runWithoutDomOrNode`. Without, it uses only the legacy
+ * packages and prints its report from Node.
+ */
+function headlessScript({ web }) {
+  return `// @ts-check
+import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWorkflow } from '@draflow/core';
+import { ifNode, manualTriggerNode, setNode } from '@draflow/nodes';
+import { MemoryRuntime } from '@draflow/runtime';
+import { MemoryExecutionStore, MemoryWorkflowStore } from '@draflow/storage';
+${web ? "import { APPROVAL_NODE_TYPE, approvalNode } from '@draflow/human-task';\n" : ''}
+async function main() {
+${web ? `  for (const name of ['document', 'window', 'localStorage', 'process', 'Buffer', 'require'])
+    if (name in globalThis) throw new Error('This realm has ' + name);
+` : ''}  const registry = new NodeRegistry().registerAll([manualTriggerNode, setNode, ifNode${web ? ', approvalNode' : ''}]);
+  const workflow = createWorkflow({
+    id: 'headless', name: 'Headless',
+    nodes: [
+      createNode({ id: 'm', type: 'draflow.manualTrigger', name: 'Manual', position: { x: 0, y: 0 } }),
+      createNode({ id: 's', type: 'draflow.set', name: 'Set', position: { x: 240, y: 0 },
+        parameters: { mode: 'manual', includeOtherFields: false, assignments: [{ name: 'color', value: 'green' }] } }),
+      createNode({ id: 'i', type: 'draflow.if', name: 'If', position: { x: 480, y: 0 },
+        parameters: { conditions: { combinator: 'and', conditions: [{ left: '={{ $json.color }}', operator: 'equals', right: 'green' }] } } }),
+    ],
+    connections: [
+      createConnection({ node: 'm', port: 'main', index: 0 }, { node: 's', port: 'main', index: 0 }),
+      createConnection({ node: 's', port: 'main', index: 0 }, { node: 'i', port: 'main', index: 0 }),
+    ],
+  });
+  const runtime = new MemoryRuntime({ registry });
+  runtime.saveDraft(workflow);
+  const { revision } = runtime.publish('headless');
+  await runtime.activate('headless', revision);
+  const fired = await runtime.fire('headless', 'm', { items: [{ json: {} }] });
+  const branches = fired.result.runData['i']?.[0]?.output?.['main']?.map((items) => items?.length ?? 0);
+  if (fired.result.status !== 'success' || branches?.join() !== '1,0') throw new Error('Unexpected If result: ' + JSON.stringify(branches));
+  const store = new MemoryWorkflowStore();
+  await store.save(workflow);
+  if ((await store.load('headless'))?.nodes.length !== 3) throw new Error('MemoryWorkflowStore did not round-trip');
+  if ((await new MemoryExecutionStore().list('headless')).length !== 0) throw new Error('A new execution store is not empty');
+${web ? `  const approval = await new ExecutionEngine({ registry }).run(createWorkflow({
+    id: 'headless-approval', name: 'Headless approval',
+    nodes: [
+      createNode({ id: 'm', type: 'draflow.manualTrigger', name: 'Manual', position: { x: 0, y: 0 } }),
+      createNode({ id: 'a', type: APPROVAL_NODE_TYPE, name: 'Approve', position: { x: 240, y: 0 },
+        parameters: { operationId: 'op-1', approvalStepId: 'manager', policyId: 'due-change', policyRevision: 1 } }),
+    ],
+    connections: [createConnection({ node: 'm', port: 'main', index: 0 }, { node: 'a', port: 'main', index: 0 })],
+  })).done;
+  if (approval.status !== 'error' || !/durable host/.test(approval.error?.message ?? '')) throw new Error('The approval node ran without a durable host');
+  return 'headless: core, nodes, runtime, storage and human-task run a published workflow without the DOM or Node (web platform globals only)';
+` : `  if (typeof ExecutionEngine !== 'function') throw new Error('Missing ExecutionEngine');
+  return 'legacy: an empty host with only ${legacyPackages.map((name) => '@draflow/' + name).join(', ')} publishes and runs a workflow from Node';
+`}}
+${web ? '/** @type {any} */ (globalThis).__draflowHeadless = main();' : 'console.log(await main());'}
+`;
+}
 
 try {
   const tarballs = join(work, 'tarballs');
@@ -81,7 +201,7 @@ try {
   writeFileSync(join(host, 'package.json'), JSON.stringify({
     name: 'draflow-empty-host', private: true, type: 'module',
     dependencies: Object.fromEntries(files.map((file) => [
-      '@draflow/' + file.replace(/^draflow-/, '').replace(/-\d.*\.tgz$/, ''), 'file:' + join(tarballs, file),
+      '@draflow/' + packageOf(file), 'file:' + join(tarballs, file),
     ])),
   }, null, 2));
   run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock'], host);
@@ -245,23 +365,80 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
     problems.push('type-check of the guide snippets against the installed packages failed:\n' + (error.stdout || error.message));
   }
 
-  const installed = join(host, 'node_modules', '@draflow') + sep;
   const sizes = [];
-  for (const entry of ['element.ts', 'vanilla.ts', 'rule-designer.ts']) {
+  // The element and vanilla snippets use only the legacy packages. Bundled here, beside every
+  // new package, they must hold none of them: what a host does not use stays out (§14.1).
+  const legacyEntries = ['element.ts', 'vanilla.ts'];
+  /** @type {Map<string, Uint8Array>} */
+  const legacyBundles = new Map();
+  for (const entry of [...legacyEntries, 'rule-designer.ts']) {
     const result = await build({
       entryPoints: [join(host, entry)], absWorkingDir: host, bundle: true, write: false, format: 'esm',
       platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',
     });
-    for (const input of Object.keys(result.metafile.inputs)) {
-      const path = resolve(host, input);
-      if (path === join(host, entry)) continue;
-      if (!path.startsWith(installed) || !path.includes(sep + 'dist' + sep)) {
-        problems.push(`${entry}: bundled ${relative(host, path)} instead of an installed dist file`);
-      }
+    const legacy = legacyEntries.includes(entry);
+    for (const path of strayInputs(result.metafile, host, legacy ? legacyPackages : packages, [entry])) {
+      problems.push(legacy
+        ? `${entry}: the legacy bundle holds ${path}, which is not a legacy package's dist file`
+        : `${entry}: bundled ${path} instead of an installed dist file`);
     }
+    if (legacy) legacyBundles.set(entry, result.outputFiles[0].contents);
     sizes.push(`${entry.replace('.ts', '')} ${(gzipSync(result.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
   }
   console.log(run('node', ['headless.mjs'], host).trim());
+
+  // Headless use needs neither the DOM nor a Node-only driver (§14.1): core, nodes, runtime,
+  // storage and human-task run a workflow in a realm with only the web platform globals.
+  writeFileSync(join(host, 'web.mjs'), headlessScript({ web: true }));
+  {
+    const web = ['core', 'nodes', 'runtime', 'storage', 'human-task'];
+    const { metafile, report } = await runWithoutDomOrNode(host, 'web.mjs');
+    for (const path of strayInputs(metafile, host, web, ['web.mjs'])) problems.push(`web.mjs: bundled ${path}, which is not a dist file of ${web.join(', ')}`);
+    console.log(report);
+  }
+
+  // The legacy configuration alone: an empty host installs only the legacy tarballs, runs a
+  // workflow from Node, and builds the guide's element and vanilla snippets to the same bytes
+  // as beside the new packages.
+  const legacyHost = join(work, 'legacy-host');
+  mkdirSync(legacyHost);
+  writeFileSync(join(legacyHost, 'package.json'), JSON.stringify({
+    name: 'draflow-legacy-host', private: true, type: 'module',
+    dependencies: Object.fromEntries(files.filter((file) => legacyPackages.includes(packageOf(file)))
+      .map((file) => ['@draflow/' + packageOf(file), 'file:' + join(tarballs, file)])),
+  }, null, 2));
+  run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock'], legacyHost);
+  const legacyInstalled = readdirSync(join(legacyHost, 'node_modules', '@draflow')).sort();
+  const legacyOthers = readdirSync(join(legacyHost, 'node_modules')).filter((entry) => !entry.startsWith('.') && entry !== '@draflow');
+  if (legacyInstalled.join() !== [...legacyPackages].sort().join() || legacyOthers.length > 0) {
+    problems.push(`the legacy host installed ${[...legacyOthers, ...legacyInstalled.map((name) => '@draflow/' + name)].join(', ')}, not just ${legacyPackages.map((name) => '@draflow/' + name).join(', ')}`);
+  }
+  for (const entry of legacyEntries) cpSync(join(host, entry), join(legacyHost, entry));
+  writeFileSync(join(legacyHost, 'legacy.mjs'), headlessScript({ web: false }));
+  writeFileSync(join(legacyHost, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ES2022', lib: ['ES2022', 'DOM', 'DOM.Iterable'], module: 'ESNext', moduleResolution: 'Bundler',
+      strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
+    },
+    files: [...legacyEntries, 'legacy.mjs'],
+  }, null, 2));
+  try {
+    run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], legacyHost);
+  } catch (error) {
+    problems.push('type-check of the legacy host against the legacy packages alone failed:\n' + (error.stdout || error.message));
+  }
+  console.log(run('node', ['legacy.mjs'], legacyHost).trim());
+  for (const entry of legacyEntries) {
+    const result = await build({
+      entryPoints: [join(legacyHost, entry)], absWorkingDir: legacyHost, bundle: true, write: false, format: 'esm',
+      platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',
+    });
+    for (const path of strayInputs(result.metafile, legacyHost, legacyPackages, [entry])) problems.push(`legacy host ${entry}: bundled ${path}`);
+    if (Buffer.compare(result.outputFiles[0].contents, legacyBundles.get(entry) ?? new Uint8Array()) !== 0) {
+      problems.push(`legacy host ${entry}: the bundle differs from the one built beside the new packages`);
+    }
+  }
+  console.log(`legacy: ${legacyEntries.join(' and ')} build from the legacy packages alone, byte for byte as beside the new packages`);
 
   // R-08: @draflow/rules alone, from its tarball: no UI, DB, server or workflow packages.
   // Rules alone: a host that only needs conditions must not pull in the workflow packages.
@@ -385,6 +562,45 @@ const refused = await checkPublication({ candidate: revised, previous: table, te
 if (refused.publishable || refused.reasons.join() !== 'tests_failed') throw new Error('Expected the reordered rows to fail the saved test');
 console.log('rules: @draflow/rules/manage computes digests and diffs, runs saved tests and checks publication alone in Node');
 `);
+  // A State-only host: it imports @draflow/rules/state and nothing else (§14.1), so its bundle
+  // holds neither the decision tables nor the management code.
+  writeFileSync(join(rulesHost, 'state.mjs'), `// @ts-check
+import { planTransition, validateStateDefinition } from '@draflow/rules/state';
+
+/** @type {import('@draflow/rules/state').ResolvedStateDefinition} */
+const machine = {
+  definition: {
+    schema: 'draflow.state', schemaVersion: 1, id: 'due-change.request', revision: 1, semanticsVersion: 'flat/1',
+    initial: 'Requested',
+    states: [{ id: 'Requested' }, { id: 'Approved' }, { id: 'Rejected', terminal: true }, { id: 'Applied', terminal: true }],
+    transitions: [
+      { from: 'Requested', event: 'approve', to: 'Approved' },
+      { from: 'Requested', event: 'reject', to: 'Rejected' },
+      { from: 'Approved', event: 'apply', to: 'Applied', guard: { id: 'due-change.apply-guard', revision: 1 } },
+    ],
+  },
+  contentDigest: 'sha256:package-check-state',
+  guards: [{
+    definition: {
+      schema: 'draflow.rule', schemaVersion: 1, id: 'due-change.apply-guard', revision: 1, semanticsVersion: 'strict/1',
+      inputSchema: { id: 'due-change.apply-facts', revision: 1, fields: { dueOnUnchanged: { type: 'boolean', required: true, nullable: false } } },
+      when: { all: [{ field: 'dueOnUnchanged', op: 'eq', value: true }] },
+    },
+    contentDigest: 'sha256:package-check-guard',
+    dependencies: [],
+  }],
+};
+if (!validateStateDefinition(machine).ok) throw new Error('The state definition did not validate');
+const approved = planTransition(machine, { state: 'Requested', recordVersion: 1, facts: {} }, { type: 'approve' });
+if (approved.status !== 'planned' || approved.to !== 'Approved') throw new Error('Expected approve to be planned');
+const applied = planTransition(machine, { state: 'Approved', recordVersion: 2, facts: { dueOnUnchanged: true } }, { type: 'apply' });
+if (applied.status !== 'planned' || applied.to !== 'Applied' || applied.expectedRecordVersion !== 2) throw new Error('Expected a planned transition');
+const guarded = planTransition(machine, { state: 'Approved', recordVersion: 2, facts: { dueOnUnchanged: false } }, { type: 'apply' });
+if (guarded.status !== 'notAllowed' || guarded.reason !== 'guardNotMatched') throw new Error('Expected the guard to stop the transition');
+const finished = planTransition(machine, { state: 'Rejected', recordVersion: 3, facts: {} }, { type: 'approve' });
+if (finished.status !== 'notAllowed') throw new Error('Expected no transition out of a terminal state');
+console.log('state: a host that imports only @draflow/rules/state plans transitions in Node (planned, guarded, terminal)');
+`);
   // Only what an ES2022 host without DOM or Node types has, plus console for the check itself.
   writeFileSync(join(rulesHost, 'console.d.ts'), 'declare const console: { log(...values: unknown[]): void };\n');
   writeFileSync(join(rulesHost, 'tsconfig.json'), JSON.stringify({
@@ -392,7 +608,7 @@ console.log('rules: @draflow/rules/manage computes digests and diffs, runs saved
       target: 'ES2022', lib: ['ES2022'], module: 'NodeNext', moduleResolution: 'NodeNext',
       strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
     },
-    files: ['rules.mjs', 'console.d.ts'],
+    files: ['rules.mjs', 'state.mjs', 'console.d.ts'],
   }, null, 2));
   try {
     run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], rulesHost);
@@ -400,6 +616,7 @@ console.log('rules: @draflow/rules/manage computes digests and diffs, runs saved
     problems.push('type-check of the rules host against the installed @draflow/rules failed:\n' + (error.stdout || error.message));
   }
   console.log(run('node', ['rules.mjs'], rulesHost).trim());
+  console.log(run('node', ['state.mjs'], rulesHost).trim());
   const rulesInstalled = join(rulesHost, 'node_modules', '@draflow', 'rules', 'dist') + sep;
   const rulesBundle = await build({
     entryPoints: [join(rulesHost, 'rules.mjs')], absWorkingDir: rulesHost, bundle: true, write: false, format: 'esm',
@@ -412,6 +629,17 @@ console.log('rules: @draflow/rules/manage computes digests and diffs, runs saved
     }
   }
   sizes.push(`rules ${(gzipSync(rulesBundle.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
+  const stateBundle = await build({
+    entryPoints: [join(rulesHost, 'state.mjs')], absWorkingDir: rulesHost, bundle: true, write: false, format: 'esm',
+    platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',
+  });
+  const unused = ['table', 'manage'].map((subpath) => join(rulesInstalled, subpath) + sep);
+  for (const path of strayInputs(stateBundle.metafile, rulesHost, ['rules'], ['state.mjs'])) problems.push(`state.mjs: bundled ${path}`);
+  for (const input of Object.keys(stateBundle.metafile.inputs)) {
+    const path = resolve(rulesHost, input);
+    if (unused.some((directory) => path.startsWith(directory))) problems.push(`state.mjs: the State-only bundle holds ${relative(rulesHost, path)}`);
+  }
+  sizes.push(`state ${(gzipSync(stateBundle.outputFiles[0].contents, { level: 9 }).length / 1024).toFixed(1)} KB gzip`);
 
   // The conformance kit alone: hosts vendor this tarball, with no local patches (I1a-05).
   const kitTarballs = join(work, 'kit-tarballs');
