@@ -214,6 +214,20 @@ test('publishes overlapping requests one at a time, and keeps a draft edited mea
   await page.reload();
   await expect(hostStatus(page)).toHaveText('保存した下書きを開きました。');
   expect((await shownDefinition(page)).title).toBe('Routing (edited)');
+
+  // Another definition opened while the host checks keeps its own revisions on screen.
+  await designer.evaluate((element) => {
+    const next = { ...element.definition, revision: 6 };
+    element.dispatchEvent(new CustomEvent('draflow-rule-publish', { detail: { definition: next, tests: undefined, check: {} }, bubbles: true, composed: true }));
+    const picker = document.querySelector('#definition');
+    picker.value = 'escalation';
+    picker.dispatchEvent(new Event('change'));
+  });
+  await expect(hostStatus(page)).toHaveText('routing の revision 6 を公開しました。');
+  expect((await shownDefinition(page)).id).toBe('escalation');
+  await expect(designer.locator('[part~=revisions] tbody tr')).toHaveCount(2);
+  await expect(designer.locator('[part~=revisions] tbody tr').first()).toContainText('2Latest');
+  expect((await stored(page, 'routing')).published.map((entry) => entry.revision)).toEqual([4, 5, 6]);
 });
 
 test('tries a rule as Node evaluates it, values of every kind and missing ones included (R-04)', async ({ page }) => {

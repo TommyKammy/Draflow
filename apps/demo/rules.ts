@@ -78,12 +78,15 @@ async function start() {
   designer.addEventListener('draflow-rule-publish', async ({ detail }) => {
     const id = picker.value;
     const result = await host.publish(id, detail.definition, !readonly.checked);
+    // Another definition opened while the host checked: the screen is that one's now.
+    const elsewhere = picker.value !== id;
+    const name = elsewhere ? `${id} の ` : '';
     if (!result.ok) {
-      status.textContent = `公開できませんでした（${result.reasons.join('、')}）。`;
+      status.textContent = `${name}公開できませんでした（${result.reasons.join('、')}）。`;
       return;
     }
-    designer.revisions = listed(host, id);
-    status.textContent = `revision ${result.revision} を公開しました。`;
+    if (!elsewhere) designer.revisions = listed(host, id);
+    status.textContent = `${name}revision ${result.revision} を公開しました。`;
   });
   picker.onchange = () => { remember(); open(host); };
   localePicker.onchange = themePicker.onchange = readonly.onchange = () => { remember(); applyLook(); };
