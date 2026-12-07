@@ -16,7 +16,7 @@
 
 ホスト担当のケースの根拠は、キットのケース（`packages/host-conformance/src`）である。キットは、Draflow のテスト用ホストに対して CI の `test` ジョブで走る（`packages/host-conformance/test/kit.test.ts`）。Prood に対しては Prood の CI で走る（80 件、SQLite と PostgreSQL）。Draflow の CI で Prood に対してキットを走らせるのは C1-P2 である。
 
-**集計：** 確認済み 33・一部 13・対象外 1（計 47）。
+**集計：** 確認済み 36・一部 10・対象外 1（計 47）。
 
 ## 承認（第7.9節）
 
@@ -25,11 +25,11 @@
 | H-A01 | 承認・却下・期限切れ・取消の終端と不変 | 確認済み | `packages/host-conformance/src/approval-cases.ts`、`packages/host-conformance/src/business-cases.ts` | test（テスト用ホスト）、Prood の CI | |
 | H-A02 | 申請の作成要求と、1つの申請への1つの待機 | 確認済み | `apps/server/test/approval-create.test.mjs`、`apps/server/test/approval-binding.test.mjs`、`packages/human-task/test/node.test.ts`、`packages/host-conformance/src/approval-cases.ts` | test、shared-ledger | |
 | H-A03 | 受領記録のホストでの最終検証 | 一部 | `packages/host-conformance/src/business-cases.ts`、`packages/host-conformance/src/approval-cases.ts` | test、Prood の CI | 目的（`purpose`）の違う受領記録の拒否（C1-06） |
-| H-A04 | 汎用の再開・ピン・テスト実行で承認を成立させない | 一部 | `apps/server/test/approval-binding.test.mjs`、`packages/human-task/test/node.test.ts`、`apps/server/test/i1a-faults.test.mjs` | test、shared-ledger、prood-integration | 運用者の `redrive` を承認つきの run で。承認ノードを NodeHost で部分実行（C1-04） |
-| H-A05 | 障害の境界で消失・二重作成がない | 一部 | `packages/host-conformance/src/approval-cases.ts`、`packages/host-conformance/src/business-cases.ts`、`apps/server/test/approval-conformance.test.mjs` | test、shared-ledger、Prood の CI | binding の commit 前の停止。プロセスの強制終了（C1-04） |
+| H-A04 | 汎用の再開・ピン・テスト実行で承認を成立させない | 確認済み | `apps/server/test/approval-binding.test.mjs`、`packages/human-task/test/node.test.ts`、`apps/server/test/i1a-faults.test.mjs`、`apps/server/test/approval-recovery.test.mjs` | test、shared-ledger、prood-integration | |
+| H-A05 | 障害の境界で消失・二重作成がない | 確認済み | `packages/host-conformance/src/approval-cases.ts`、`packages/host-conformance/src/business-cases.ts`、`apps/server/test/approval-conformance.test.mjs`、`apps/server/test/approval-recovery.test.mjs` | test、shared-ledger、Prood の CI | |
 | H-A06 | 同じキーの別内容・同時の回答・期限ちょうど | 確認済み | `packages/host-conformance/src/approval-cases.ts`、`packages/host-conformance/src/multi-approval-cases.ts` | test、Prood の CI | |
 | H-A07 | 対象の版と対象の変更の検出 | 確認済み | `packages/host-conformance/src/business-cases.ts` | test、Prood の CI | |
-| H-A08 | 再送と redrive で二重に適用しない | 一部 | `apps/server/test/approval-create.test.mjs`、`apps/server/test/approval-conformance.test.mjs`、`packages/host-conformance/src/business-cases.ts` | test、shared-ledger、Prood の CI | 運用者の `redrive` での復旧（C1-04） |
+| H-A08 | 再送と redrive で二重に適用しない | 確認済み | `apps/server/test/approval-create.test.mjs`、`apps/server/test/approval-conformance.test.mjs`、`packages/host-conformance/src/business-cases.ts`、`apps/server/test/approval-recovery.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | test、shared-ledger、prood-integration、Prood の CI | |
 | H-A09 | 取消と最終 commit の競合 | 確認済み | `packages/host-conformance/src/business-cases.ts` | test、Prood の CI | |
 | H-A10 | 照会期限・取消の伝播・再開の配送 | 一部 | `apps/server/test/approval-query-cancel.test.mjs`、`apps/server/test/approval-conformance.test.mjs`、`packages/host-conformance/src/approval-cases.ts` | test、shared-ledger、Prood の CI | 照会の失敗と確定しない取消を、運用 API で見えるようにする（C1-07） |
 | H-A11 | Draflow は回答を受け取らず、決定イベントを照合する | 確認済み | `apps/server/test/approval-decision.test.mjs` | test、shared-ledger | |
@@ -42,7 +42,7 @@
 | ID | 対象 | 状態 | 根拠 | CI | 残り |
 | --- | --- | --- | --- | --- | --- |
 | I-01 | 期限変更申請の正常・却下・期限切れ・取消 | 確認済み | `apps/server/test/i1a.test.mjs`、`packages/host-conformance/src/command-cases.ts` | prood-integration（SQLite と PostgreSQL） | |
-| I-02 | 手動変更後の適用の拒否、応答の消失、停止、redrive | 一部 | `apps/server/test/i1a-faults.test.mjs`、`packages/host-conformance/src/command-cases.ts` | prood-integration、test | 申請が Stale で終わること（C1-P2）。運用者の `redrive` での復旧（C1-04） |
+| I-02 | 手動変更後の適用の拒否、応答の消失、停止、redrive | 一部 | `apps/server/test/i1a-faults.test.mjs`、`packages/host-conformance/src/command-cases.ts` | prood-integration、test | 申請が Stale で終わること（C1-P2） |
 | I-03 | 外部カレンダーへの反映と再送 | 確認済み | `apps/server/test/i1a-faults.test.mjs`、`packages/host-conformance/src/command-cases.ts` | prood-integration、test | |
 
 ## Rules
@@ -85,7 +85,7 @@
 | X-07 | 履歴・simulation・部分実行・redrive のモード別の契約 | 一部 | `apps/server/test/i1a-faults.test.mjs`、`apps/demo/test/replay.spec.ts`、`packages/core/test/engine.test.ts` | test、browser、prood-integration | 承認ノードを NodeHost で部分実行、運用者の `redrive`（C1-04）。明示的な simulation は対象外（ADR 0004、D-C1-2）。見直す条件：本番に書かずに試したい需要が出たとき |
 | X-08 | 保持の期限・移行・復元・未配送の照合 | 一部 | `apps/server/test/restore.test.mjs`、`apps/server/test/i1a-worker.test.mjs`、`apps/server/test/host-command.test.mjs`、`apps/server/test/approval-binding.test.mjs` | test、shared-ledger | 復元の試験を PostgreSQL でも（C1-05）。期限切れは対象外（Draflow は削除をしない、ADR 0004 §6、D-C1-2）。見直す条件：保持の上限を決めたとき |
 | X-09 | キットを Prood に適用し、Phase 8.3 の項目が後退しない | 確認済み | `.github/workflows/ci.yml` | prood-integration、Prood の CI | |
-| X-10 | 運用者の役割による回答・業務操作を拒否する | 確認済み | `apps/server/test/i1a-faults.test.mjs`、`apps/server/test/i1b-faults.test.mjs`、`apps/server/test/approval-binding.test.mjs` | test、prood-integration | |
+| X-10 | 運用者の役割による回答・業務操作を拒否する | 確認済み | `apps/server/test/i1a-faults.test.mjs`、`apps/server/test/i1b-faults.test.mjs`、`apps/server/test/approval-binding.test.mjs`、`apps/server/test/approval-recovery.test.mjs` | test、shared-ledger、prood-integration | |
 
 ## 構成と画面
 

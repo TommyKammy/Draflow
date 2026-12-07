@@ -191,7 +191,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-01 | 受入ケースの対応表と検査（完了） | `docs/acceptance.md`、`scripts/acceptance-check.mjs`（または vitest の試験） | 47 件のそれぞれが、試験の場所と CI のジョブ、または「対象外」と理由を持つ。表の試験の場所に、そのケースの ID が書かれていることを CI で検査する |
 | C1-02 | 旧 If・Filter の回帰の固定データ（R-06、完了） | `packages/nodes/test/fixtures/legacy-conditions.json`、`packages/nodes/test/*` | 旧来の演算子 17 のすべてと、空の条件・型の変換・null を、固定データで確かめる。If・Filter の結果が変わらない |
 | C1-03 | 配布物のゲート（第14.1節、完了） | `scripts/package-check.mjs` | 従来構成だけのホストと State だけのホストを tarball から作る。従来構成の bundle に rules・rule-node・human-task・rule-designer が入らないことを、bundle の中身（metafile）で確かめる。core・runtime・storage・human-task が DOM と Node 専用の部品なしにブラウザ向けに bundle できる |
-| C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
+| C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10、完了） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
 | C1-05 | PostgreSQL の範囲（P-01） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
 | C1-06 | kit 0.6.0（D-C1-3） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
 | C1-P1 | Prood への依頼 | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
@@ -279,3 +279,19 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
   - core の `ExecutionEngine` が `process` を読むと、headless の実行で落ちる。
   - state の `planTransition` が table の部品を呼ぶと、State の bundle の検査で落ちる。
 - **企画書との対応：** 第14.1節の「tarball 等の実配布物から、Rules 単独、State 単独、従来構成、新機能を使う構成を確認する」と「未使用の新機能が従来 bundle へ混入しないこと、headless import に DOM や Node 専用 driver が必要にならないこと」を、[acceptance.md](acceptance.md) の配布物のゲートの表にまとめた。
+
+### C1-04（運用者の `redrive` と強制終了での承認の復旧）
+
+- **`redrive` できる失敗：** 台帳が redrive の地点を残すのは、記録付き HTTP（`allowRedrive`）とページ取得の失敗だけである。そのうち確定した失敗は、送らずに終わったもの（資格情報が得られないなど）に限る。送ったあとで失敗したものは結果不明として review に回り、`reconcile` で決める。このため試験では、HTTP の送信が資格情報を得られずに失敗するようにした。
+- **新しい試験 `apps/server/test/approval-recovery.test.mjs`：**
+  - **承認のあとの `redrive`（H-A04・H-A08・X-10）：** 承認の決定後に、記録付き HTTP の送信が失敗する。operator の `redrive` で、その手順だけが1回送られる。承認の作成要求は1回のままで、binding と決定は変わらない。同じ要求をもう一度送ると最初の attempt が返り、何も送られない。決定のイベントの再送も何も再開しない。
+  - **承認の前の `redrive`（H-A04・I-02）：** 承認の前の送信が失敗し、operator の `redrive` のあと、承認ノードはホストの決定を待つ。operator も admin も、再開を提示されず、再開しようとすると 409 で拒否される。決定のイベントだけが分岐を決める。
+  - **ピン（H-A04）：** ピンした承認ノードは、公開・公開前の確認・テスト URL の実行（`listenTest`）のいずれでも、`Node "approve" cannot be pinned` で拒否される。ピンがなければ同じ下書きが通るので、拒否の理由はピンだけである。NodeHost には部分実行の API がなく、下書きが入る口はこの3つである。
+  - **強制終了（H-A05、第7.8節の表）：** 別のプロセスが SQLite の台帳を持ち、次の3か所で自分を SIGKILL する。再起動したプロセスが、ホストの申請（台帳の横のファイル）と台帳を確かめる。
+    - binding の commit の直前（ノードの `wait` の中）：再起動の時点で、wait もホストの申請もない。復旧は run を interrupted で終える。新しい配送で実行し直すと、申請が1回だけ作られる。
+    - binding の commit の直後（作成要求の送信中）：wait は残り、同じ冪等キーで作成要求を送り直す。
+    - ホストが申請を作ったあと、応答を保存する前：同じキーで送り直し、ホストは同じ申請を返す。
+    - どれも binding は1つで confirmed、ホストの申請は1つで、binding のキーで作られている。強制終了の試験は SQLite の台帳を直接持つので、PostgreSQL では skip する。
+- **参照業務での `redrive`（I-02・H-A04・H-A08）：** `i1a-faults.test.mjs` に、期限変更の参照業務で、適用のあとのカレンダーの送信が資格情報を得られずに失敗する試験を足した。operator の `redrive` で、カレンダーは1回送られ、承認の作成と業務の適用は繰り返されない。テスト用ホストと Prood の両方の driver で走る。
+- **CI：** `approval-recovery.test.mjs` を `shared-ledger` の PostgreSQL の一覧に足した（強制終了の試験は skip）。
+- **対応表：** H-A04・H-A05・H-A08 を確認済みにした。I-02 の残りは、申請が Stale で終わること（C1-P2）だけである。X-10 の根拠に新しい試験を足した（確認済み 36・一部 10・対象外 1）。
