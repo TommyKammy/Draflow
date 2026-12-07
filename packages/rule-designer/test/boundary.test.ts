@@ -5,7 +5,8 @@
  *   nor @draflow/core, so hosts that do not edit rules ship none of it (P-02);
  * - the document model reads no clock, randomness, IO, DOM or host globals; the custom
  *   element (src/element, src/define.ts) uses the DOM but no clock, randomness, IO or storage;
- * - no other package depends on it: hosts opt in.
+ * - no other package depends on it: hosts opt in. The demo is such a host (its Rule Designer
+ *   page, R1c-07), and its workflow page still loads none of it.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -103,11 +104,19 @@ describe('@draflow/rule-designer boundaries', () => {
   });
 
   it('is not a dependency of any other package', () => {
-    for (const path of ['packages/core', 'packages/nodes', 'packages/runtime', 'packages/storage', 'packages/element', 'packages/rules', 'packages/rule-node', 'apps/server', 'apps/demo']) {
+    for (const path of ['packages/core', 'packages/nodes', 'packages/runtime', 'packages/storage', 'packages/element', 'packages/rules', 'packages/rule-node', 'apps/server']) {
       const own = manifest(path);
       for (const field of [own.dependencies, own.peerDependencies, own.optionalDependencies]) {
         expect(Object.keys(field ?? {}), path).not.toContain('@draflow/rule-designer');
       }
     }
+  });
+
+  it("is loaded by the demo's Rule Designer page only, not by its workflow page", () => {
+    const demo = join(root, 'apps/demo');
+    const specifiers = (file: string) => references(readFileSync(join(demo, file), 'utf8')).map(({ specifier }) => specifier);
+    expect(specifiers('rules.ts')).toContain('@draflow/rule-designer/define');
+    expect(specifiers('main.ts').filter((specifier) => specifier.startsWith('@draflow/rule') || specifier.startsWith('./rule'))).toEqual([]);
+    expect(readFileSync(join(demo, 'index.html'), 'utf8')).not.toMatch(/rules\.ts|rule-designer/);
   });
 });

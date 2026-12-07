@@ -30,7 +30,7 @@ R1c は Draflow だけで完了する。Prood への依頼はない（D-R1c-1）
 | `@draflow/element` | 唯一の UI パッケージ。`<draflow-editor>`（open Shadow DOM）、CSS 変数・`::part()`・`theme`・`locale`（`en`・`ja`）の公開契約（[embedding.md](embedding.md)）。予算 120 KB gzip | 見た目と言語の契約に合わせる。パラメーターの編集欄は型ごとに固定の switch（`details/fields.ts`）で、型やパラメーターごとに部品を差し込む口はない |
 | If・Filter の条件欄 | `filter` 型の編集欄。演算子は固定の一覧で、`exists`/`notExists` を含む | 使わない。意味が違う（`hasField` と `exists` は逆、ADR 0001）。同じ画面に並べるときの混同を避ける |
 | Rule Evaluate ノード（`draflow.ruleEvaluate`） | `ruleId`・`revision`・`contentDigest` で定義を固定する。エディターに専用の表示はない。On Error は `continue` を選べるが、検証で拒否される | 選択肢の絞り込みと Rule の選択（R1c-06） |
-| demo | `<draflow-editor>` と標準ノードだけ。rules も rule-node も載っていない。予算 250 KB gzip | Designer の画面を足す（R1c-07） |
+| demo | `<draflow-editor>` と標準ノードだけ。rules も rule-node も載っていない。予算 250 KB gzip | Designer の画面を足す（R1c-07、別のページ `rules.html`） |
 | ブラウザ試験 | Playwright（Chromium）。キーボードだけの操作、`getByRole`・`getByLabel`、IME の確定、テーマの部品の試験がある | 同じ書き方で足す |
 
 Prood は `@draflow/rules` を、サーバーの公開処理（`checkPublication`・digest）にだけ使う。公開の API（`POST .../rules/publish`、revision の一覧と取得）はあるが、Draflow の定義を編集する画面はない。Prood の Automation Studio の「もし」は Prood 独自の語彙で、`@draflow/rules` に置き換えないと R1b-04 で決めた。
@@ -126,7 +126,7 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 | R1c-04 | Simulator（完了） | 同上 | サンプル入力の欄（schema から作る）、評価の結果と trace、ヒットした行。保存テストの実行と、サンプルからの case の作成 |
 | R1c-05 | 管理の画面（完了） | 同上 | revision の一覧、2つの revision の差分（`diffDefinitions`）、公開前の検査の結果、`draflow-rule-publish` |
 | R1c-06 | エディターとの接続（完了） | `packages/element/src/details/*`、`packages/core/src/node.ts`（必要なら） | On Error の選択肢が `errorModes` に絞られる。ホストの一覧から Rule を選ぶと3項目が一度に入る。element が rules に依存しない |
-| R1c-07 | demo とブラウザ試験 | `apps/demo/*`、`apps/demo/test/rule-designer*.spec.*` | メモリー上のホストで、R-09 の往復、読めない定義の読取専用、キーボードだけの操作、テーマの部品、Node と同じ評価の結果（R-04）をブラウザで確かめる |
+| R1c-07 | demo とブラウザ試験（完了） | `apps/demo/*`、`apps/demo/test/rule-designer*.spec.*` | メモリー上のホストで、R-09 の往復、読めない定義の読取専用、キーボードだけの操作、テーマの部品、Node と同じ評価の結果（R-04）をブラウザで確かめる |
 
 **順序：**
 - R1c-00 を最初に出す（PO の決定を記録済み）。
@@ -148,12 +148,13 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
 ## 7. 計測
 
 - **サイズ：** `@draflow/rule-designer` を rules を外部にして単独でバンドルし、計測値 +20% を予算にする。R1c-02〜R1c-05 で改める。
+  - **R1c-07：** demo に Designer のページ（`rules.html`）を足して、demo の JS は 83.8 KB（85,776 B）から 120.1 KB（122,937 B）gzip になった。ワークフローのページが読むのは 83.8 KB（85,828 B。2 つのページが共有する modulepreload の polyfill 399 B を別のファイルに分けたため +52 B）で、rules も Designer も含まない。Designer のページは 36.6 KB（37,508 B。`@draflow/rules` を含む）である。予算 250 KB は変えない（2 つのページを合わせても半分に収まる）。rule-designer は 25.4 KB で、予算 30.2 KB は変えない（R1c-05 で見直すとした予算は、R1c-06・R1c-07 で Designer に足したものがないので据え置く）。element・rules の各入口・rule-node の値は変わらない。
   - **R1c-06：** element（core を外部）は 49.8 KB（51,005 B）から 51.4 KB（52,593 B）gzip になった（+1,588 B）。予算 120 KB は変えない。rule-designer・rules の各入口・rule-node の値は変わらない。demo は 83.6 KB gzip（Rule Evaluate は載せていない）。
   - **R1c-05：** 管理の画面を足して 25.2 KB（25,813 B）gzip。予算を 30.2 KB にした（Codex の指摘への対応の後は 25.3 KB、25,893 B）（Designer の画面はこれで揃うので、以後は R1c-07 で見直す）。`@draflow/rules` を含めてホストが組み込んだときは 33.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない。
   - **R1c-04：** Simulator を足して 21.0 KB（21,531 B）gzip（Codex の指摘への対応で、保存前の検査と記述子での読み取りを足した後。最初は 21,301 B）。予算を 25.2 KB にした。`@draflow/rules/manage`（保存テストの実行）を新たに外部として使う。element・rules の各入口・demo の値は変わらない。
   - **R1c-03：** 決定表と出力の編集を足して 16.3 KB（16,668 B）gzip。予算を 19.6 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 20.1 KB gzip。element・rules の各入口・demo の値は変わらない。
   - **R1c-02：** 文書のモデルと `<draflow-rule-designer>` を合わせて 12.9 KB（13,253 B）gzip（Codex の指摘への対応で、値ごとの入力欄・不完全な条件の表示・JSON の表示の上限・条件のない規則の修正・改行を含む値の入力と改行文字の保持・丸まる小数の拒否・入力中の文字の保持を足した後。最初は 11,673 B）。予算を 14.8 KB にした。`@draflow/rules` を含めてホストが組み込んだときは 16.8 KB gzip（`pnpm package:check` の文書の例）。element・rules の各入口・demo の値は変わらない（demo は Designer を載せていない）。
-  - **R1c-01：** 文書のモデルだけで 3.22 KB（3,300 B）gzip（Codex の指摘への対応で、値の厳密な検査と読める深さの上限を足した後。最初は 3,121 B）。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す。
+  - **R1c-01：** 文書のモデルだけで 3.22 KB（3,300 B）gzip（Codex の指摘への対応で、値の厳密な検査と読める深さの上限を足した後。最初は 3,121 B）。予算を 3.7 KB にした。rules の各入口・element・demo の値は変わらない。element の 120 KB は変えない（R1c-06 の増分を記録する）。demo の 250 KB は R1c-07 で見直す（変えなかった）。
 - **画面の速さ：** 上限いっぱいの定義（条件 256、行 256）で、初回の表示と、1回の編集から再検査・再表示までの時間を、headless Chromium で計測する。予算は R1c-02・R1c-03 の計測で決め、`bench` に置く。
   - **R1c-02：** 条件 256 の規則で、初回の表示が中央値 50 ms、値の1回の編集から再検査・再表示（2フレーム）までが中央値 33 ms（手元の macOS、8回）。予算は CI の余裕を見て、表示の中央値 150 ms、編集の中央値 100 ms・p95 200 ms とした（`apps/demo/bench/rule-designer.spec.mjs`、`pnpm bench:canvas` で走る）。
   - **R1c-03：** 行 256（各行に条件1つと3項目の出力）の決定表で、初回の表示が中央値 83 ms、出力の値の1回の編集から再検査・再表示までが中央値 34 ms（同じ条件、8回）。全行を描いて予算に収まるので、見えている範囲だけを描く方式は採らない（第9節）。予算は表示の中央値 250 ms、編集の中央値 100 ms・p95 200 ms とした。
@@ -333,3 +334,26 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - Node：`packages/core/test/parameters.test.ts`（登録時の検査）、`packages/element/test/parameter-sets.test.ts`（3件。数値の刻みと入れ子の式、使える項目の判定、描画の後に1回だけ呼ぶこと、古い答えを捨てること、失敗）、`packages/rule-node/test/node.test.ts`（組の宣言と登録）、`boundary.test.ts`（element の依存）。
   - ブラウザ：`apps/demo/test/editor-rule-node.spec.mjs`（4件）。出荷する Rule Evaluate ノード（`packages/rule-node/dist`）を demo のエディタに登録する。読み込み中、入力中の欄の保持、項目の並びと使えない項目の数、選んだときの3項目と文書、手で直したときの選択欄、元に戻す、開き直しでの読み直しと古い答えの破棄、読込の失敗、一覧のないホストでの手入力、On Error の選択肢（Rule Evaluate と Set）、使えないモードを持つ文書（日本語）、`readonly`。5回の繰り返しで安定。
 - **確かめたこと：** `pnpm typecheck`、vitest 807件、`pnpm size`、`pnpm package:check`、ブラウザ試験（全体 144件）。
+
+### R1c-07（demo とブラウザ試験）
+
+- **ページ：** demo に Designer のページ `apps/demo/rules.html`（`rules.ts`）を足した。ワークフローのページ（`index.html`）からリンクする。Vite の複数ページの設定（`vite.config.mjs`）で、2 つのページはそれぞれ自分のパッケージだけを読む。ワークフローのページは rules も Designer も読まない（P-02。`packages/rule-designer/test/boundary.test.ts` に試験を足した）。
+  - 定義（規則・決定表・この版で読めない規則）、言語、テーマ、編集の権限（`readonly`）を選べる。選んだ値は URL に残り、再読込でも同じ画面になる。
+  - 見本の定義は `rule-examples.ts` にある。Escalation（規則。revision 1・2 を公開済みで、保存テスト 2 件）、Routing（決定表。revision 4 を公開済み）、Score（`schemaVersion` 2、未知の演算子と項目を持つ規則）。field の表示名は locale ごとにページが渡し、定義には入れない。
+- **ホスト：** `rule-host.ts` の `DemoRuleHost` が、定義ごとに公開済みの revision・下書き・保存テストを持つ（D-R1c-5）。
+  - 状態はメモリー上に持ち、変わるたびに localStorage に写す。再読込で、保存した下書き・保存テスト・公開した revision を読み戻す（R-09 の「保存 → 再読込」）。「初期状態に戻す」で見本の状態に戻す。
+  - `draflow-rule-change` で下書きを、`draflow-rule-tests-change` で保存テストを保存する。開いただけで編集しなかった定義は保存しない。読取専用の定義は Designer が変更を知らせないので、ホストも何も書かない。
+  - `draflow-rule-publish` を受けると、ホストの側で `checkPublication` をもう一度実行する（最新の revision と、ホストが持つ保存テストで）。公開できるときだけ、ホストが計算した digest で revision を足し、下書きを消す。編集の権限がないときは公開しない（表示を隠しても認可にはならない）。
+  - 見本の公開済みの revision の digest は、ページを開くときに `computeContentDigest` で計算する。
+- **Codex の指摘への対応：**
+  - 公開の依頼が重なると、どちらも同じ最新の revision に対して検査して通り、同じ revision が2回足された。ホストは定義の公開を1件ずつ順に処理する（後の依頼は、先に足した revision に対して検査されて `already_published` になる）。
+  - 検査を待つ間に編集して保存した下書きを、公開の後に消していた。下書きは、公開した文書と同じときだけ消す。依頼の文書は受け取った時点で写す。
+  - 検査を待つ間に別の定義を開くと、公開の後に前の定義の revision の一覧で画面を上書きしていた。開いている定義が依頼のときと同じときだけ画面を更新し、違うときは状態の行に定義の ID を添えて結果を示す。
+- **ブラウザ試験：** `apps/demo/test/rule-designer-demo.spec.mjs`（6件）。demo のビルドしたページ（`pnpm build` の後の preview）で動かす。
+  - **R-09：** 規則の条件を2か所キーボードで編集し、再読込すると同じ文書が開く（キーの順序と `metadata` を含めて同じ）。`diffDefinitions` の変更は条件だけで、Designer の差分の欄にも1件だけ出る。開いただけの決定表は下書きを保存せず、再読込しても `canonicalJson` が公開済みと同じ。
+  - **読めない定義：** Score は読取専用で開き、元の JSON（未知の演算子と項目）を表示する。条件の欄に入力欄もボタンもない。残っているボタン（revision の欄）をすべて押しても、ホストは何も書かず、再読込しても文書は変わらない。
+  - **キーボードだけの操作（U-01）：** 決定表に行を足し、条件と出力を入れ、Simulator で3つのサンプルを試し、サンプルを保存テストの case にし、公開前の検査・revision の繰り上げ・公開までをキーボードで行う。再読込すると revision 5 が開き、ホストの digest は Node で計算した digest と同じ。
+  - **Node と同じ評価（R-04）：** 規則と決定表の Simulator の結果（状態・出力・trace の各条件の結果）が、同じ定義と入力を出荷する `@draflow/rules` で Node が評価した結果と同じ。値・null・与えない値を含む。ホストが渡した保存テストは下書きに対してすべて合格する。
+  - **重なった公開：** 同じ revision の公開の依頼を2つ続けて送り、その間に下書きを編集する。revision は1回だけ足され、後の依頼は `already_published` で断られ、編集した下書きは再読込でも残る。公開の依頼の直後に別の定義を開くと、その定義の revision の一覧のまま、状態の行に結果が出る。
+  - **言語・テーマ・権限：** ページの選択で、言語（field の表示名を含む）とテーマ（`data-theme` と背景色）が変わる。編集の権限を外すと、編集・case の保存・公開の操作が消え、サンプルは試せて、ホストは何も書かない。どれも再読込で保たれる。
+- **確かめたこと：** `pnpm typecheck`、vitest 808件、`pnpm size`、`pnpm package:check`、ブラウザ試験（全体 149件、7件は skip）。新しい試験は3回繰り返して安定している。

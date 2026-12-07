@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Draflow · ルール</title>
+    <style>
+      :root { color-scheme: light dark; font: 16px/1.5 "Inter", system-ui, sans-serif }
+      body { margin: 0; background: color-mix(in srgb, CanvasText 3%, Canvas); color: CanvasText }
+      main { max-width: 64rem; margin: auto; padding: clamp(20px, 6vw, 72px) 20px }
+      h1 { margin: 0 0 1rem; font-size: 1.15rem; letter-spacing: -.04em }
+      nav { margin-bottom: 1rem }
+      form { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: end; margin-bottom: 1rem }
+      label { display: grid; gap: .2rem; font-weight: 600 }
+      label.check { display: flex; gap: .4rem; align-items: center; font-weight: 400 }
+      select, button { font: inherit; padding: .35rem .6rem }
+      #host-status { min-height: 1.5em; margin: 0 0 1rem }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Draflow · ルール</h1>
+      <nav><a href="./">ワークフローの編集へ</a></nav>
+      <form id="controls">
+        <label>定義 <select id="definition"></select></label>
+        <label>言語 <select id="locale"><option value="ja">日本語</option><option value="en">English</option></select></label>
+        <label>テーマ <select id="theme"><option value="auto">自動</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label>
+        <label class="check"><input id="readonly" type="checkbox"> 編集の権限がない（閲覧のみ）</label>
+        <button id="reset" type="button">初期状態に戻す</button>
+      </form>
+      <p id="host-status" role="status"></p>
+      <draflow-rule-designer hidden theme="auto" locale="ja"></draflow-rule-designer>
+    </main>
+    <script type="module" src="./rules.ts"></script>
+  </body>
+</html>
