@@ -38,15 +38,22 @@ const child = (extra = []) =>
   ]);
 const parent = (id = 'parent', revision = 1) =>
   flow(id, [node('start', 'manualTrigger'), node('call', 'call', { workflowId: 'child', revision })]);
+// With DRAFLOW_TEST_SHARED, every host of a test shares one PostgreSQL ledger (P-01). A test
+// clock does not move that ledger: it takes its time from PostgreSQL, so the tests that check
+// a delay with one run on SQLite only.
+const shared = Boolean(process.env.DRAFLOW_TEST_SHARED);
+const testClock = { skip: shared && 'a shared ledger takes its time from PostgreSQL, which a test clock cannot move' };
 const fixture = (t, options = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'draflow-composition-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const db = join(dir, 'host.db');
-  const open = (role = 'all') => {
+  if (typeof options === 'function') options = options(db);
+  const open = (role = 'all', extra = {}) => {
     const h = new NodeHost(db, {
       registry: new NodeRegistry().registerAll(standardNodes),
       ...options,
-      ...(process.env.DRAFLOW_TEST_SHARED && { shared: {
+      ...extra,
+      ...(shared && { shared: {
         connectionString: process.env.DRAFLOW_TEST_SHARED, organization: db, role, pollMs: 75,
       } }),
     });
@@ -57,7 +64,8 @@ const fixture = (t, options = {}) => {
 };
 const start = (host, id = 'parent', items = [{ json: { n: 1 } }, { json: { n: 2 } }]) =>
   host.accept(id, 'start', { items });
-const done = (h, id) => until(() => h.receipt(id).state === 'finished');
+// A shared ledger is slower than a local file, so the runs that read pages get longer.
+const done = (h, id) => until(() => h.receipt(id).state === 'finished', shared ? 30_000 : 5000);
 
 test('published child waits without occupying the worker and returns to two pinned parents across restart', async (t) => {
   const { open } = fixture(t);
@@ -271,7 +279,7 @@ function fakeClock() {
   };
 }
 for (const cancel of [false, true])
-  test('seventh-page 429 survives restart, cancel=' + cancel, async (t) => {
+  test('seventh-page 429 survives restart, cancel=' + cancel, testClock, async (t) => {
     const clock = fakeClock(),
       reads = [];
     let once = true;
@@ -320,8 +328,8 @@ for (const [status, header, delay] of [
   [401, null, 0],
   [403, null, 0],
 ]) {
-  test('page read policy ' + status + ' ' + header, async (t) => {
-    const clock = fakeClock();
+  test('page read policy ' + status + ' ' + header, delay ? testClock : {}, async (t) => {
+    const clock = delay ? fakeClock() : undefined;
     let calls = 0;
     const h = fixture(t, {
       scheduleClock: clock,
@@ -345,13 +353,14 @@ for (const [status, header, delay] of [
 }
 test('retry beyond the total deadline ends the import without a second GET', async (t) => {
   let reads = 0;
-  const clock = fakeClock();
-  const h = fixture(t, { scheduleClock: clock, fetch: async () => {
+  const h = fixture(t, { fetch: async () => {
     reads++;
     return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
   } }).open();
   h.publish(child());
-  h.activate('parent', h.publish(pages({ deadlineMs: 1000 })));
+  // Its own origin: on a shared ledger the 429 holds the anonymous origin for every host, and
+  // the other tests read source.test.
+  h.activate('parent', h.publish(pages({ deadlineMs: 1000, url: 'https://deadline.test/records' })));
   const id = start(h);
   await done(h, id);
   assert.match(h.progress(id)[0].error, /budget exhausted/);
@@ -500,14 +509,14 @@ test('child uses its own grant and a draft test URL cannot acquire its parent id
   const grants = [
     { id: 'service', kind: 'bearer', workflowId: 'parent', nodeId: 'read', origin: 'https://api.test' },
   ];
-  const h = fixture(t, {
-    httpAuth: { grants, resolve: () => 'test-secret' },
+  const h = fixture(t, (organization) => ({
+    httpAuth: { ...(shared && { organization }), grants, resolve: () => 'test-secret' },
     fetch: async (_url, init) => {
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer test-secret');
       reads++;
       return Response.json({});
     },
-  }).open();
+  })).open();
   const read = node('read', 'httpRequest', { url: 'https://api.test/data', authentication: 'credential' });
   read.typeVersion = 2;
   read.credentials = { httpAuth: 'service' };
@@ -527,7 +536,9 @@ test('child uses its own grant and a draft test URL cannot acquire its parent id
   assert.throws(() => h.listenTest(doc, 'start'), /permission/);
 });
 
-test('pre-Phase-5 queued, waiting, interrupted and review receipts survive schema upgrade', async (t) => {
+// The upgrade rewrites a SQLite file; a shared ledger starts at the current schema, or from a
+// SQLite file through `migrate` (shared.test.mjs).
+test('pre-Phase-5 queued, waiting, interrupted and review receipts survive schema upgrade', { skip: shared && 'the upgrade is of a SQLite ledger file' }, async (t) => {
   let sends = 0;
   const fx = fixture(t, {
     fetch: async () => {
@@ -624,7 +635,7 @@ test('cancel at a successful batch commit counts it without dispatching another 
   assert.equal(reads, 1);
 });
 
-test('throttled page uses Retry-After even when its error body exceeds the data limit', async (t) => {
+test('throttled page uses Retry-After even when its error body exceeds the data limit', testClock, async (t) => {
   const clock = fakeClock();
   let reads = 0;
   const h = fixture(t, { scheduleClock: clock, maxHttpResponseBytes: 100, fetch: async () => {
@@ -651,7 +662,7 @@ test('reopening validates node versions in pinned children before accepting work
   const registry = new NodeRegistry().registerAll(standardNodes.filter(n => n.type !== 'draflow.noOp'));
   let incompatible;
   try {
-    assert.throws(() => { incompatible = new NodeHost(db, { registry }); }, /child-only.*draflow.noOp/);
+    assert.throws(() => { incompatible = open('all', { registry }); }, /child-only.*draflow.noOp/);
   } finally {
     await incompatible?.close();
   }

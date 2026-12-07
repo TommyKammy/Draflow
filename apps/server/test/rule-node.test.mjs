@@ -118,12 +118,16 @@ function database(t) {
   return join(dir, 'host.db');
 }
 
+/** With DRAFLOW_TEST_POSTGRES, the hosts of one ledger path share a PostgreSQL ledger (P-01). */
+const shared = (path) =>
+  process.env.DRAFLOW_TEST_POSTGRES && { shared: { organization: path, connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 } };
+
 /** The one-line opt-in: the standard nodes plus the Rule Evaluate node. */
 function open(t, path, rules) {
   const registry = fixtureRegistry()
     .registerAll(standardNodes)
     .register(createRuleEvaluateNode({ resolve: rules.resolve }));
-  const host = new NodeHost(path, { registry });
+  const host = new NodeHost(path, { registry, ...shared(path) });
   t.after(() => host.close());
   return host;
 }
@@ -188,7 +192,7 @@ test('a run resumed after a restart evaluates the same pinned revision', async (
   await first.close();
 
   // A host that no longer registers the node cannot open a ledger that needs it.
-  assert.throws(() => new NodeHost(path, { registry: fixtureRegistry().registerAll(standardNodes) }), /requires draflow\.ruleEvaluate@1/);
+  assert.throws(() => new NodeHost(path, { registry: fixtureRegistry().registerAll(standardNodes), ...shared(path) }), /requires draflow\.ruleEvaluate@1/);
 
   const rules = publishedRules(3, 4);
   const restarted = open(t, path, rules);

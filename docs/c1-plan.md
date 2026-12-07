@@ -192,7 +192,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-02 | 旧 If・Filter の回帰の固定データ（R-06、完了） | `packages/nodes/test/fixtures/legacy-conditions.json`、`packages/nodes/test/*` | 旧来の演算子 17 のすべてと、空の条件・型の変換・null を、固定データで確かめる。If・Filter の結果が変わらない |
 | C1-03 | 配布物のゲート（第14.1節、完了） | `scripts/package-check.mjs` | 従来構成だけのホストと State だけのホストを tarball から作る。従来構成の bundle に rules・rule-node・human-task・rule-designer が入らないことを、bundle の中身（metafile）で確かめる。core・runtime・storage・human-task が DOM と Node 専用の部品なしにブラウザ向けに bundle できる |
 | C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10、完了） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
-| C1-05 | PostgreSQL の範囲（P-01） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
+| C1-05 | PostgreSQL の範囲（P-01・X-08・H-A12、完了） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
 | C1-06 | kit 0.6.0（D-C1-3） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
 | C1-P1 | Prood への依頼 | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
 | C1-P2 | Prood での確認 | `.github/workflows/ci.yml`、`apps/server/test/*` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
@@ -295,3 +295,24 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 - **参照業務での `redrive`（I-02・H-A04・H-A08）：** `i1a-faults.test.mjs` に、期限変更の参照業務で、適用のあとのカレンダーの送信が資格情報を得られずに失敗する試験を足した。operator の `redrive` で、カレンダーは1回送られ、承認の作成と業務の適用は繰り返されない。テスト用ホストと Prood の両方の driver で走る。
 - **CI：** `approval-recovery.test.mjs` を `shared-ledger` の PostgreSQL の一覧に足した（強制終了の試験は skip）。
 - **対応表：** H-A04・H-A05・H-A08 を確認済みにした。I-02 の残りは、申請が Stale で終わること（C1-P2）だけである。X-10 の根拠に新しい試験を足した（確認済み 36・一部 10・対象外 1）。
+
+### C1-05（PostgreSQL の範囲）
+
+- **新しいジョブ `shared-flows`：** `test` が SQLite で走らせるワークフローの試験を、PostgreSQL の共有台帳で、名前で絞らずに走らせる。
+  - `continuation`・`rule-node`・`i1a-worker`
+  - `composition`・`sync`
+  - `composition-crash`
+  - `shared-ledger` から、名前で絞った `composition`・`sync`・`composition-crash` の手順を外した。
+  - 所要時間はローカルで約 4.6 分、`shared-ledger` は約 4 分。合わせると 12 分の上限に近いので、第6節のとおり別のジョブに分け、並行して走らせる。
+  - ファイルは1つずつ走らせる。共有台帳の上では、名前のない送り先の待ち時間（429 の Retry-After）をすべてのホストが分け合うためである。
+- **PostgreSQL で skip する試験：** skip は試験の中で、理由を書いて行う。CI の名前の絞り込みは使わない。
+  - **SQLite ファイルの更新（4 件）：** 古い版の SQLite ファイルを開く試験である。`continuation` の 4.1、`composition` の pre-Phase-5、`sync` の Phase 5・6.2 が当たる。共有台帳は、今の版の schema で始まるか、`migrate` で SQLite から移る（`shared.test.mjs`）。
+  - **試験の時計（5 件）：** `composition` で、遅延の長さを偽の時計で確かめる試験である。共有台帳は、待機と再試行を PostgreSQL の時計（`clock_timestamp()`）で起こすので、試験の時計では動かない。偽の時計が要らない試験（401・403、期限を超える再試行）は、時計を外して両方で走らせる。
+  - **作業量の測定（2 件）：** `composition-crash` で、チェックポイントの大きさを子プロセスの SQLite ファイルのトリガーで測る試験である。
+- **PostgreSQL で走らせるための試験の手直し：**
+  - **`continuation`：** PostgreSQL では、期限を3秒先に置き、`advance` は期限が過ぎるまで実際に待つ。4.2（止まっている間の期限切れ）と 4.4（H-A12）が、PostgreSQL でも通る。4.4 では、期限を過ぎた待ちを共有台帳が自分の時計で先に閉じるので、トークンを期限の前に控える。claim の試験では、閉じた台帳の借用（15 秒）が切れるのを待つ。
+  - **`composition`：** 期限を超える再試行の試験は、送り先を分けた。この試験の 429 が `source.test` を 60 秒止め、後の試験を待たせていたためである。権限の試験では、資格情報の組織を共有台帳の組織に合わせた。版の検証の試験では、互換のないホストも同じ共有台帳で開く。
+  - **`restore`：** 台帳を直接操作する 8 件は、これまで PostgreSQL で skip していた。今は、組織の共有台帳を開いて操作する。API で作れない状態は、共有台帳の SQL の口（SQLite の SQL を PostgreSQL に訳す）で書く。9 件すべてが PostgreSQL でも通る（X-08）。
+  - **`operation-effects`：** 所有の規則の 4 件も同じように共有台帳で走らせる。「組織がないと操作単位の送信ができない」1 件は、共有台帳には必ず組織があるので SQLite だけで走らせる。
+- **見つかった不具合：** なし。PostgreSQL で落ちた試験は、どれも試験の作り（時計・組織・送り先・待ち時間）によるものだった。
+- **対応表：** P-01 を確認済みにした。H-A12 と R-07 のジョブに `shared-flows` を足した。X-08 の残りは期限切れ（対象外、C1-08 で記録する）だけになった（確認済み 37・一部 9・対象外 1）。

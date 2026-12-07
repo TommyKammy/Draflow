@@ -1,8 +1,8 @@
 // I1a-01b (ADR 0004 §3): a recorded HTTP node may key its send by an operation and a
 // step instead of by its run. Every run of the same operation shares one effect: the
 // receiver sees one Idempotency-Key, a later run takes a stored success without sending,
-// and an uncertain send puts every run that reaches it in review. Runs on SQLite, and the
-// host-level tests also on PostgreSQL when DRAFLOW_TEST_POSTGRES is set.
+// and an uncertain send puts every run that reaches it in review. Runs on SQLite, and on
+// PostgreSQL when DRAFLOW_TEST_POSTGRES is set (P-01, C1-05).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -253,7 +253,8 @@ test('a request to another credential account is a different request, not a shar
   assert.equal(remote.sent.length, 1);
 });
 
-test('operation-scoped sends require an organization, so binding a ledger later cannot change their keys', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+// A shared ledger always has an organization, so this holds on SQLite only.
+test('operation-scoped sends require an organization, so binding a ledger later cannot change their keys', { skip: Boolean(process.env.DRAFLOW_TEST_POSTGRES) && 'a shared ledger always has an organization' }, async (t) => {
   const remote = receiver();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-operation-effect-'));
   const host = new NodeHost(join(dir, 'host.db'), { registry, fetch: remote.fetch });
@@ -276,13 +277,15 @@ test('an operation-keyed node cannot have compensation', async (t) => {
 });
 
 /**
- * The owner rules, driven on the ledger directly: a host's worker resumes a reconciled
+ * The owner rules, driven on the ledger directly (SQLite, or the organization's shared
+ * ledger with DRAFLOW_TEST_POSTGRES): a host's worker resumes a reconciled
  * run at once, so it cannot hold an unsent reservation still for another run to meet.
  */
 function ledgerSetup(t) {
   const organization = randomUUID();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-operation-ledger-'));
-  const ledger = new SqliteLedger(join(dir, 'ledger.db'), 4_000_000, 8, undefined, organization);
+  const shared = process.env.DRAFLOW_TEST_POSTGRES && { organization, connectionString: process.env.DRAFLOW_TEST_POSTGRES };
+  const ledger = new SqliteLedger(join(dir, 'ledger.db'), 4_000_000, 8, shared || undefined, organization);
   t.after(() => {
     ledger.close();
     rmSync(dir, { recursive: true, force: true });
@@ -301,7 +304,7 @@ const lost = async () => {
   throw new Error('response lost');
 };
 
-test('an unsent reservation belongs to its run: an unfinished owner blocks other runs and sends itself', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('an unsent reservation belongs to its run: an unfinished owner blocks other runs and sends itself', async (t) => {
   const { ledger, accept, journal, scope, key } = ledgerSetup(t);
   const a = accept();
   const b = accept();
@@ -326,7 +329,7 @@ test('an unsent reservation belongs to its run: an unfinished owner blocks other
   assert.equal(ledger.endJournal(a), 'complete');
 });
 
-test('an unsent reservation of a run that has ended is taken over and sent with the same key', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('an unsent reservation of a run that has ended is taken over and sent with the same key', async (t) => {
   const { ledger, workflow, accept, journal, scope, key } = ledgerSetup(t);
   const a = accept();
   ledger.claim();
@@ -352,7 +355,7 @@ test('an unsent reservation of a run that has ended is taken over and sent with 
   assert.deepEqual(keys, [key, key]);
 });
 
-test('a run that reaches an effect still being sent goes to review instead of sending', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('a run that reaches an effect still being sent goes to review instead of sending', async (t) => {
   const { ledger, accept, journal, scope } = ledgerSetup(t);
   const a = accept();
   const b = accept();
@@ -381,7 +384,7 @@ test('a run that reaches an effect still being sent goes to review instead of se
   assert.equal(sends.length, 1);
 });
 
-test('reconciling a run that asked for a different request never hands it another request\'s result', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('reconciling a run that asked for a different request never hands it another request\'s result', async (t) => {
   const { ledger, accept, journal, scope } = ledgerSetup(t);
   const a = accept();
   const b = accept();
