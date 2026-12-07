@@ -76,6 +76,7 @@ jobs:
       - run: pnpm bench:canvas
 
   # P-01: the approval, business and restore suites on PostgreSQL (SQLite runs in `test`).
+  # The workflow suites are in `shared-flows`.
   shared-ledger:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -104,19 +105,42 @@ jobs:
       - run: node --test apps/server/test/compensation.test.mjs
         env:
           DRAFLOW_TEST_SHARED: postgres://postgres:local-ci-only@localhost:5432/postgres
-      - run: node --test --test-name-pattern="before-admit|after-admit|before-return|after-return|after-token|after redrive acceptance" apps/server/test/composition-crash.test.mjs
-        env:
-          DRAFLOW_TEST_SHARED: postgres://postgres:local-ci-only@localhost:5432/postgres
-      - run: node --test --test-name-pattern="parent cancellation immediately|uncertain manual delivery|delayed credential lookup|late duplicate redrive|parallel cancellation|failed page GET" apps/server/test/composition.test.mjs apps/server/test/sync.test.mjs
-        env:
-          DRAFLOW_TEST_SHARED: postgres://postgres:local-ci-only@localhost:5432/postgres
-      - run: node --test --test-name-pattern="incremental tokens|parallel pages retain|two parallel imports|parallel receiver cooldown|occupied host|first GET attempt|during rate-limit wait|expired receiver keys" apps/server/test/sync.test.mjs
-        env:
-          DRAFLOW_TEST_SHARED: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: node --test apps/server/test/operator.test.mjs apps/server/test/business.test.mjs apps/server/test/preview.test.mjs apps/server/test/approval-binding.test.mjs apps/server/test/approval-create.test.mjs apps/server/test/approval-decision.test.mjs apps/server/test/approval-query-cancel.test.mjs apps/server/test/approval-conformance.test.mjs apps/server/test/approval-recovery.test.mjs apps/server/test/host-command.test.mjs apps/server/test/operation-effects.test.mjs apps/server/test/restore.test.mjs && node apps/server/test/operator-bench.mjs
         env:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: node apps/server/test/postgres-ha.mjs
+
+  # P-01 (C1-05): the workflow suites that `test` runs on SQLite, whole, on PostgreSQL. A test
+  # that holds on a SQLite file or on a test clock skips itself here and says why. The files
+  # run one at a time: hosts on one ledger share each anonymous origin's cooldown.
+  shared-flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
+      DRAFLOW_TEST_SHARED: postgres://postgres:local-ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -b apps/server packages/host-conformance packages/rule-node
+      - run: node --test --test-concurrency=1 apps/server/test/continuation.test.mjs apps/server/test/rule-node.test.mjs apps/server/test/i1a-worker.test.mjs
+      - run: node --test --test-concurrency=1 apps/server/test/composition.test.mjs apps/server/test/sync.test.mjs
+      - run: node --test apps/server/test/composition-crash.test.mjs
 
   # X-09: Draflow end to end on Prood at a pinned commit; Prood runs the kit in its own CI.
   prood-integration:

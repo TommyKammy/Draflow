@@ -15,6 +15,10 @@ const example = (name) =>
 const change = (id, version = 1, op = 'upsert') => ({ id: String(id), version, op, amount: 1 });
 const initial = Array.from({ length: 100 }, (_, i) => change(i + 1));
 
+// With DRAFLOW_TEST_SHARED, the hosts of a test share one PostgreSQL ledger (P-01). The
+// upgrades of an older SQLite file have nothing to upgrade there: a shared ledger starts at the
+// current schema, or from a SQLite file through `migrate` (shared.test.mjs).
+const sqliteFile = { skip: Boolean(process.env.DRAFLOW_TEST_SHARED) && 'the upgrade is of a SQLite ledger file' };
 function fixture(t, fetch, configure = () => {}, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'draflow-sync-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -340,7 +344,7 @@ test('expired receiver keys and canceled unknown sends require reconciliation be
   assert.equal(sends, 1);
 });
 
-test('upgrading a Phase 5 database retains a queued ordinary page import and delivery receipt', async (t) => {
+test('upgrading a Phase 5 database retains a queued ordinary page import and delivery receipt', sqliteFile, async (t) => {
   const writes = [];
   const { h, open, db } = fixture(
     t,
@@ -820,7 +824,7 @@ test('a sequential import respects occupied host batch slots', async (t) => {
   assert.equal(peak, 2);
 });
 
-test('upgrading a 6.2 recovery point preserves its failed child and accepted event key', async (t) => {
+test('upgrading a 6.2 recovery point preserves its failed child and accepted event key', sqliteFile, async (t) => {
   const writes = [];
   let enabled = false;
   const { h, open, db } = fixture(

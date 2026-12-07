@@ -2,8 +2,8 @@
 // effect not known to have succeeded in review, and marks the runs that have not finished
 // so the effects they reserve from then on go to review too. Nothing is sent until an
 // operator reconciles it, except a keyed operation-scoped send, whose key the receiver
-// already knows. The host-level test also runs on PostgreSQL when DRAFLOW_TEST_POSTGRES is
-// set; the ledger-level tests drive one SQLite ledger directly.
+// already knows. Every test also runs on PostgreSQL when DRAFLOW_TEST_POSTGRES is set (P-01,
+// C1-05): the ledger-level tests then drive the organization's shared ledger directly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -68,6 +68,20 @@ function receiver() {
     return Response.json(stored.get(key));
   };
   return { fetch, sent };
+}
+
+/** The shared ledger of an organization, with DRAFLOW_TEST_POSTGRES. */
+const shared = (organization) =>
+  process.env.DRAFLOW_TEST_POSTGRES ? { organization, connectionString: process.env.DRAFLOW_TEST_POSTGRES } : undefined;
+const ledgerAt = (path, organization) => new SqliteLedger(path, 4_000_000, 8, shared(organization), organization);
+/**
+ * The stopped ledger, to set up states no API reaches: the SQLite file, or the shared ledger,
+ * which takes the same SQL (it translates the ledger's SQLite dialect).
+ */
+function database(path, organization) {
+  if (!shared(organization)) return new DatabaseSync(path);
+  const ledger = ledgerAt(path, organization);
+  return { prepare: (sql) => ledger.shared.prepare(sql), close: () => ledger.close() };
 }
 
 /** Runs the offline command as an operator would, against the stopped ledger. */
@@ -155,14 +169,14 @@ test('a restored run that resumes sends nothing until reconciled, and neither do
 });
 
 /**
- * One SQLite ledger driven directly, so a run can be stopped between reserving an effect
+ * One ledger driven directly, so a run can be stopped between reserving an effect
  * and sending it. `reopen` closes it, runs markRestored and opens it again.
  */
 function ledgerSetup(t, { scoped = false } = {}) {
   const organization = randomUUID();
   const dir = mkdtempSync(join(tmpdir(), 'draflow-restore-ledger-'));
   const path = join(dir, 'ledger.db');
-  const state = { ledger: new SqliteLedger(path, 4_000_000, 8, undefined, organization) };
+  const state = { ledger: ledgerAt(path, organization) };
   t.after(() => {
     state.ledger.close();
     rmSync(dir, { recursive: true, force: true });
@@ -182,7 +196,7 @@ function ledgerSetup(t, { scoped = false } = {}) {
   const reopen = () => {
     state.ledger.close();
     const counts = markRestored(path, organization);
-    state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, organization);
+    state.ledger = ledgerAt(path, organization);
     return counts;
   };
   state.organization = organization;
@@ -193,7 +207,7 @@ const lost = async () => {
   throw new Error('response lost');
 };
 
-test('markRestored puts effects not known to have succeeded in review; a reconciled run sends with its old key', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('markRestored puts effects not known to have succeeded in review; a reconciled run sends with its old key', async (t) => {
   const { state, accept, journal, reopen } = ledgerSetup(t);
   const keys = [];
   const send = async (k) => (keys.push(k), { sent: true });
@@ -242,7 +256,7 @@ test('markRestored puts effects not known to have succeeded in review; a reconci
   assert.deepEqual(keys, [lostSend.key, reserved.key, lostSend.key]);
 });
 
-test('a restored run sends a keyed operation-scoped effect with its key; a manual one goes to review for every run', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('a restored run sends a keyed operation-scoped effect with its key; a manual one goes to review for every run', async (t) => {
   const { state, accept, journal, reopen, key } = ledgerSetup(t, { scoped: true });
   const keys = [];
   const send = (result) => async (k) => (keys.push(k), result);
@@ -290,7 +304,7 @@ test('a restored run sends a keyed operation-scoped effect with its key; a manua
   assert.deepEqual(keys, [key('op-3'), key('op-1'), key('op-2')]);
 });
 
-test('a manual operation-scoped reservation the run never claimed holds the shared effect before any decision', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('a manual operation-scoped reservation the run never claimed holds the shared effect before any decision', async (t) => {
   const { state, accept, journal, reopen } = ledgerSetup(t, { scoped: true });
   const keys = [];
   const send = (result) => async (k) => (keys.push(k), result);
@@ -324,7 +338,7 @@ test('a manual operation-scoped reservation the run never claimed holds the shar
   assert.deepEqual(keys, []);
 });
 
-test('finished runs that can be reopened are marked, so the runs they start inherit the mark', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('finished runs that can be reopened are marked, so the runs they start inherit the mark', async (t) => {
   const { state, accept, reopen, path } = ledgerSetup(t);
   const names = ['compensating', 'manual', 'compensated', 'pending', 'redrive', 'child', 'wave', 'retry', 'parallel', 'expired', 'plain'];
   const runs = {};
@@ -339,7 +353,7 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
     );
   }
   state.ledger.close();
-  const db = new DatabaseSync(path);
+  const db = database(path, state.organization);
   const effect = db.prepare(`INSERT INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,'notify',0,0,?,'','manual','unsent')`);
   const step = db.prepare(`INSERT INTO compensationSteps(source,root,priority,workflow,revision,auto,input,result) VALUES(?,?,0,'notify',1,0,'{}','{}')`);
   for (const name of ['compensating', 'manual', 'compensated'])
@@ -368,7 +382,7 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
   const keys = { redrive: randomUUID(), retry: randomUUID(), parallel: randomUUID(), plain: randomUUID() };
   for (const [name, key] of Object.entries(keys)) effect.run(runs[name], key);
   db.close();
-  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  state.ledger = ledgerAt(path, state.organization);
 
   assert.deepEqual(reopen(), { runs: 8, effects: 3, operationEffects: 0, review: 0 });
   const { ledger } = state;
@@ -385,14 +399,14 @@ test('finished runs that can be reopened are marked, so the runs they start inhe
   assert.deepEqual(ledger.inspect(runs.redrive).uncertain, []);
   ledger.close();
 
-  const check = new DatabaseSync(path);
+  const check = database(path, state.organization);
   const marked = (name) => check.prepare('SELECT restoredAt FROM runs WHERE runId=?').get(runs[name]).restoredAt !== null;
   assert.deepEqual(names.filter(marked), ['compensating', 'manual', 'pending', 'redrive', 'child', 'wave', 'retry', 'parallel']);
   check.close();
-  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  state.ledger = ledgerAt(path, state.organization);
 });
 
-test('the operator console offers applied and notApplied for a finished run\'s restored effect', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('the operator console offers applied and notApplied for a finished run\'s restored effect', async (t) => {
   const { state, accept, reopen, path } = ledgerSetup(t);
   const id = accept();
   const job = state.ledger.claim();
@@ -404,18 +418,18 @@ test('the operator console offers applied and notApplied for a finished run\'s r
   state.ledger.close();
   // A failed run that redrive can reopen, with a keyed send it never confirmed.
   const key = randomUUID();
-  const db = new DatabaseSync(path);
+  const db = database(path, state.organization);
   db.prepare(`INSERT INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state) VALUES(?,'notify',0,0,?,'x','keyed','unsent')`).run(id, key);
   db.prepare(
     `INSERT INTO recoveryPoints(failure,runId,node,visit,child,reason,expires,data) VALUES(?,?,'notify',0,NULL,'failed',?,'{}')`,
   ).run(randomUUID(), id, Date.now() + 60_000);
   db.close();
-  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  state.ledger = ledgerAt(path, state.organization);
   assert.equal(reopen().effects, 1);
   state.ledger.close();
   state.ledger = { close() {} };
 
-  const host = new NodeHost(path, { organization: state.organization, registry });
+  const host = new NodeHost(path, { organization: state.organization, registry, ...(shared(state.organization) && { shared: shared(state.organization) }) });
   t.after(() => host.close());
   const admin = { organization: host.organization, actor: 'admin', role: 'admin' };
   const detail = host.operate(admin, { op: 'detail', id });
@@ -437,7 +451,7 @@ test('the operator console offers applied and notApplied for a finished run\'s r
   assert.deepEqual(host.operate(admin, { op: 'detail', id }).guidance.actions.filter((action) => action.op === 'reconcile'), []);
 });
 
-test('a restored manual send also holds a shared effect another run left unsent after the restore', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('a restored manual send also holds a shared effect another run left unsent after the restore', async (t) => {
   const { state, accept, journal, reopen, path, key } = ledgerSetup(t, { scoped: true });
   const keys = [];
   const send = (result) => async (k) => (keys.push(k), result);
@@ -455,10 +469,10 @@ test('a restored manual send also holds a shared effect another run left unsent 
     { workflow: state.ledger.publication('notify', 1).workflow, tasks: [] },
   );
   state.ledger.close();
-  const db = new DatabaseSync(path);
+  const db = database(path, state.organization);
   db.prepare(`INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item) VALUES(?,'other','manual','unsent',?,'notify',0,0)`).run(key('op-4'), f);
   db.close();
-  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  state.ledger = ledgerAt(path, state.organization);
   const { ledger } = state;
 
   // Run a goes to review and holds the effect, so run g cannot take it over and send.
@@ -482,7 +496,7 @@ test('a restored manual send also holds a shared effect another run left unsent 
   assert.deepEqual(keys, [key('op-4')]);
 });
 
-test('a shared effect held on restore stays reachable through its owner\'s row', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('a shared effect held on restore stays reachable through its owner\'s row', async (t) => {
   const { state, accept, journal, reopen, path, key } = ledgerSetup(t, { scoped: true });
   const keys = [];
   // Run f reserved the step and finished without sending; run w reserved another step and
@@ -507,7 +521,7 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   );
   assert.equal(state.ledger.get(i).state, 'interrupted');
   state.ledger.close();
-  const db = new DatabaseSync(path);
+  const db = database(path, state.organization);
   const view = db.prepare(
     `INSERT INTO effects(runId,nodeId,visit,item,key,fingerprint,mode,state,operationKey) VALUES(?,'notify',0,0,?,'fp','manual','unsent',?)`,
   );
@@ -520,7 +534,7 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   view.run(i, owned.i, key('op-8'));
   shared.run(key('op-8'), i);
   db.close();
-  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  state.ledger = ledgerAt(path, state.organization);
 
   // Both effects are held. The finished owner's row is held with its effect; the running
   // owner's row stays unsent so the run can end.
@@ -573,7 +587,7 @@ test('a shared effect held on restore stays reachable through its owner\'s row',
   assert.deepEqual(keys, [key('op-5'), key('op-6'), key('op-8')]);
 });
 
-test('a restored manual send does not take an unsent reservation from an owner that has not ended', { skip: !!process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+test('a restored manual send does not take an unsent reservation from an owner that has not ended', async (t) => {
   const { state, accept, journal, reopen, path, key } = ledgerSetup(t, { scoped: true });
   const keys = [];
   const a = accept();
@@ -584,10 +598,10 @@ test('a restored manual send does not take an unsent reservation from an owner t
   const h = accept();
   assert.equal(state.ledger.claim().receipt.runId, h);
   state.ledger.close();
-  const db = new DatabaseSync(path);
+  const db = database(path, state.organization);
   db.prepare(`INSERT INTO operation_effects(key,fingerprint,mode,state,runId,nodeId,visit,item) VALUES(?,'other','manual','unsent',?,'notify',0,0)`).run(key('op-7'), h);
   db.close();
-  state.ledger = new SqliteLedger(path, 4_000_000, 8, undefined, state.organization);
+  state.ledger = ledgerAt(path, state.organization);
   const { ledger } = state;
 
   await assert.rejects(journal(a, 'manual', true)(0, 'request', async (k) => (keys.push(k), {}), { operationKey: 'op-7' }), /requires reconciliation/);

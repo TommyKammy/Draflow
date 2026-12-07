@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('./composition-process.mjs', import.meta.url));
+// The working-set samples come from triggers on the child's SQLite file, so they measure the
+// local ledger only; with DRAFLOW_TEST_SHARED the checkpoints are in PostgreSQL (P-01).
+const sqliteSizes = { skip: Boolean(process.env.DRAFLOW_TEST_SHARED) && 'the sizes are measured in a SQLite ledger file' };
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'draflow-child-crash-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -101,7 +104,7 @@ test('SIGKILL immediately after redrive acceptance preserves one attempt and its
     );
   }
 });
-test('10x pages retain one page and bounded per-run checkpoints', (t) => {
+test('10x pages retain one page and bounded per-run checkpoints', sqliteSizes, (t) => {
   const samples = [1003, 10030].map((count) => {
     const r = run(setup(t), 'measure', 'pages', String(count));
     assert.equal(r.status, 0, r.stderr);
@@ -140,7 +143,7 @@ test('parallel SIGKILL after acceptance reuses the original key', (t) => {
   for (const a of records('.attempts')) assert.equal(a.key, keys.get(a.id));
 });
 
-test('parallel recovery working set stays within the current page at tenfold volume', (t) => {
+test('parallel recovery working set stays within the current page at tenfold volume', sqliteSizes, (t) => {
   const samples = [1003, 10030].map((count) => {
     const r = run(setup(t), 'measure', 'parallel', String(count));
     assert.equal(r.status, 0, r.stderr);

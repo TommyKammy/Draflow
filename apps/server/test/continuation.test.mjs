@@ -13,33 +13,51 @@ import { SqliteLedger } from '../dist/sqlite.js';
 import { NodeHost } from '../dist/host.js';
 import { event, registry, until, workflow } from './fixture.mjs';
 
+// With DRAFLOW_TEST_POSTGRES, the hosts of a test share one PostgreSQL ledger (P-01). That
+// ledger wakes waits by PostgreSQL's time, which a test clock cannot move, so there the
+// deadlines are a few seconds away and `advance` waits for them to pass.
+const postgres = process.env.DRAFLOW_TEST_POSTGRES;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'draflow-wait-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'host.db');
+  const shared = postgres && { organization: dir, connectionString: postgres, pollMs: 50 };
   let now = Date.now();
   const open = (options = {}) => {
     const host = new NodeHost(path, {
       registry: registry().registerAll(standardNodes),
       ...options,
-      clock: { now: () => now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
-      scheduleClock: {
-        now: () => now,
-        arm: (fn, delay) => {
-          const timer = setTimeout(fn, delay);
-          return () => clearTimeout(timer);
-        },
-      },
+      ...(shared
+        ? { shared }
+        : {
+            clock: { now: () => now, sleep },
+            scheduleClock: {
+              now: () => now,
+              arm: (fn, delay) => {
+                const timer = setTimeout(fn, delay);
+                return () => clearTimeout(timer);
+              },
+            },
+          }),
     });
     t.after(() => host.close());
     return host;
   };
+  /** How far ahead a deadline that the test lets pass is. */
+  const span = shared ? 3000 : 60000;
   return {
     open,
     path,
-    now,
-    advance: (ms) => {
-      now += ms;
+    shared,
+    span,
+    get now() {
+      return shared ? Date.now() : now;
+    },
+    /** Moves past every deadline set `span` or less ago. */
+    advance: async (ms) => {
+      if (shared) await sleep(Math.min(ms, span + 100));
+      else now += ms;
     },
   };
 }
@@ -105,7 +123,7 @@ test('4.1 retains a pending join, expressions and item sources across replacemen
   assert.equal(actual.tasks.find((t) => t.nodeId === 'join').task.output.main[0].length, 2);
 });
 
-test('4.1 opens the pre-checkpoint schema with queued and interrupted receipts', async (t) => {
+test('4.1 opens the pre-checkpoint schema with queued and interrupted receipts', { skip: Boolean(postgres) && 'the upgrade is of a SQLite ledger file' }, async (t) => {
   const db = setup(t);
   let host = db.open();
   const id = submit(host, workflow(), 'queued');
@@ -123,10 +141,10 @@ test('4.1 opens the pre-checkpoint schema with queued and interrupted receipts',
 test('4.2 binds each event to a single wait, serializes cancellation and enforces offline deadlines', async (t) => {
   const db = setup(t);
   let host = db.open();
-  const doc = branch(db.now + 60000);
+  const doc = branch(db.now + db.span);
   const id = submit(host, doc, 'event');
   const other = host.accept('flow', 'a', { ...event, key: 'cancel' });
-  const timed = submit(host, branch(String(db.now + 60000), 'time'), 'timer');
+  const timed = submit(host, branch(String(db.now + db.span), 'time'), 'timer');
   await state(host, timed, 'waiting');
   const token = host.waitInfo(id).token;
   const otherToken = host.waitInfo(other).token;
@@ -136,7 +154,7 @@ test('4.2 binds each event to a single wait, serializes cancellation and enforce
   await state(host, other, 'finished');
   assert.equal(host.receipt(other).outcome, 'canceled');
   await host.close();
-  db.advance(86400000);
+  await db.advance(86400000);
   host = db.open();
   assert.equal(host.resolveWait(id, token, 'event'), false);
   await state(host, timed, 'finished');
@@ -173,8 +191,10 @@ test('4.4 old approval registers once, new rejection, expiry and cancellation re
     return 'http://127.0.0.1:' + server.address().port;
   }
   let origin = await listen();
+  const deadlines = {};
   const submitApplication = async (key) => {
-    const body = JSON.stringify({ applicationId: key, deadline: db.now + 60000 });
+    deadlines[key] = db.now + db.span;
+    const body = JSON.stringify({ applicationId: key, deadline: deadlines[key] });
     const signature = createHmac('sha256', 'test')
       .update('/webhook/application\n' + key + '\n' + body)
       .digest('hex');
@@ -192,7 +212,7 @@ test('4.4 old approval registers once, new rejection, expiry and cancellation re
   const token = host.waitInfo(old).token;
   const [pending] = await host.history.list(doc.id);
   assert.equal(pending.waitingFor, 'event');
-  assert.equal(pending.dueAt, db.now + 60000);
+  assert.equal(pending.dueAt, deadlines.old);
   await host.close();
   host = db.open(options);
   origin = await listen();
@@ -217,11 +237,10 @@ test('4.4 old approval registers once, new rejection, expiry and cancellation re
   assert.ok([404, 409].includes(statuses[1]));
   host.resolveWait(newer, host.waitInfo(newer).token, 'event', { decision: 'rejected' });
   host.resolveWait(canceled, host.waitInfo(canceled).token, 'canceled');
-  db.advance(60001);
-  assert.equal(
-    host.resolveWait(expired, host.waitInfo(expired).token, 'event', { decision: 'approved' }),
-    false,
-  );
+  // Taken first: a shared ledger closes the wait by its own clock once the deadline passes.
+  const expiredToken = host.waitInfo(expired).token;
+  await db.advance(60001);
+  assert.equal(host.resolveWait(expired, expiredToken, 'event', { decision: 'approved' }), false);
   for (const id of [old, newer, expired, canceled]) await state(host, id, 'finished');
   assert.deepEqual(posts, [[originalUrl, { applicationId: 'old' }]]);
   const detail = (id) => host.history.get(doc.id, id);
@@ -240,11 +259,12 @@ test('a committed decision survives a restart between claiming the run and dispa
   const token = host.waitInfo(id).token;
   assert.ok(host.resolveWait(id, token, 'event', { decision: 'approved' }));
   await host.close();
-  const ledger = new SqliteLedger(db.path, 1024 * 1024);
+  const ledger = new SqliteLedger(db.path, 1024 * 1024, 8, db.shared || undefined);
   assert.equal(ledger.claim().receipt.runId, id);
   ledger.close(); // Process exits with exactly the on-disk state following claim.
   host = db.open();
-  await until(() => ['finished', 'interrupted'].includes(host.receipt(id).state));
+  // On a shared ledger the claim holds a lease, which the restarted host waits out (15 s).
+  await until(() => ['finished', 'interrupted'].includes(host.receipt(id).state), postgres ? 30_000 : 5000);
   assert.equal(host.receipt(id).outcome, 'success');
   assert.equal(host.resolveWait(id, token, 'event'), false);
   assert.deepEqual(
