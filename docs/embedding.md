@@ -128,6 +128,38 @@ editor.addEventListener('draflow-toast', event => {
 - ノードの追加は画面右端のパネルで開く。出力ポートや接続から開いたときは「接続元」にノード名とポート（例：`False · main[1]`）が出る。名前・種類・説明で検索し、カテゴリのボタンで絞り込める。各ノードはアイコンと説明付きで、検索欄で Enter を押すと先頭の候補（強調表示）を追加する。幅が狭い画面ではパネルが画面いっぱいに広がる。
 - 実行履歴は画面いっぱいのダイアログで、左に実行の一覧（状態・開始時刻・所要時間・範囲・タスク数・ID）、右に選んだ実行のリプレイが並ぶ。リプレイは記録を読むだけでノードは実行しない。上部に「エディタへコピー」、その下に記録時のワークフロー、タスクの前後移動、入力と出力が並ぶ。削除は各行のゴミ箱のボタンで行う。幅が760px以下の画面では一覧の下にリプレイが続く。
 
+## Rule Evaluate ノードをつなぐ
+
+Rule Evaluate ノード（`@draflow/rule-node`）は、公開済みのルールを `ruleId`・`revision`・`contentDigest` の3項目で固定する。ホストが公開済みのルールの一覧を `loadParameterSets` で渡すと、ノード詳細に「公開済みのルール」の選択欄が出る。1つを選ぶと3項目が一度に入る。
+
+```ts
+// rules.ts
+import '@draflow/element/define';
+import type { ParameterSetEntry } from '@draflow/element';
+import { standardNodes } from '@draflow/nodes';
+import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
+
+// ホストの公開 API（例：Prood の revision の一覧）。
+declare function listPublishedRules(): Promise<{ id: string; title: string; revision: number; contentDigest: string }[]>;
+
+const editor = document.querySelector('draflow-editor')!;
+// エディタの中ではルールを評価しないので、resolve は実行するときにだけ使われる。
+editor.nodeTypes = [...standardNodes, createRuleEvaluateNode({ resolve: () => undefined })];
+editor.loadParameterSets = async ({ nodeType, set }): Promise<ParameterSetEntry[]> => {
+  if (nodeType !== RULE_EVALUATE_NODE_TYPE || set !== 'rule') return [];
+  return (await listPublishedRules()).map((rule) => ({
+    label: `${rule.title}（revision ${rule.revision}）`,
+    values: { ruleId: rule.id, revision: rule.revision, contentDigest: rule.contentDigest },
+  }));
+};
+```
+
+- **パラメーターの組。** ノード型は、まとめて入れるパラメーターを `parameterSets` で宣言する（Rule Evaluate は `rule` に3項目）。組に入れられるのは、値が1つの欄（string・text・code・number・boolean・select・json・hidden）だけである。collection などの入れ子の欄は、登録の時点で拒否する。エディタは組ごとに `loadParameterSets({ nodeType, typeVersion, set })` を呼び、返った項目（`{ label, description?, values }`）を選択欄に並べる。rules のことは知らない一般の口で、element は `@draflow/rules` にも `@draflow/rule-node` にも依存しない。
+- **読む時期。** ノード詳細を開くたびに1回呼ぶ。Promise を返してよく、答えを待つ間は「読み込み中…」と出る。答えが来ると選択欄だけを描き直すので、入力中の欄の文字とフォーカスはそのまま残る。`loadParameterSets` を差し替えると読み直す。古い一覧の答えは捨てる。
+- **使える項目。** 組のすべてのパラメーターに値があり、ほかのパラメーターを含まず、値が欄の型に合う項目だけを並べる。数値は `min`・`max`・`precision` を守ること。必須の欄に空の文字列は入れない。文字列は、json の中のものも含めて `=` で始めない（ホストの値を式として評価しない）。合わない項目は並べず、「使えない項目が N 件ありました。」と出る。
+- **手入力との関係。** 3項目は普通の欄のままなので、一覧を渡さないホストでも手で入力できる。読込に失敗したときも同じである。ノードの値が一覧のどれとも一致しないときは「一覧にない値」と出る。選ぶ操作は1回の編集で、元に戻すと3項目がまとめて戻る。`readonly` では選択欄も変更できない。
+- **On Error。** ノード型が `errorModes` を宣言しているときは、設定の「エラー時の動作」に、宣言されたモードと「停止」だけが出る。Rule Evaluate では「続行」が出ない。失敗した item が出力 0（Matched）に流れるためである。読み込んだ文書がすでに使えないモードを持っているときは、そのモードを選べない形で表示し、ほかを選ぶまで値を変えない。検証はそのモードを引き続き拒否する（ADR 0002）。
+
 ## 通常の HTML 要素に埋め込む
 
 カスタム要素を登録せずに使う場合は、空のホスト要素を渡す。ホストを取り除く際に `destroy()` を呼ぶ。

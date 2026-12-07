@@ -22,6 +22,9 @@ import { Autosave } from './store/autosave.js';
 import { History, applyEdit, type Edit } from './store/edit.js';
 import type { ExecutionStore, WorkflowStore } from '@draflow/storage';
 import { styles } from './styles.js';
+import type { ParameterSetLoader } from './details/sets.js';
+
+export type { ParameterSetEntry, ParameterSetLoader, ParameterSetRequest } from './details/sets.js';
 
 export interface EditorOptions {
   workflow?: Workflow;
@@ -29,6 +32,8 @@ export interface EditorOptions {
   theme?: 'auto' | 'light' | 'dark';
   locale?: 'en' | 'ja';
   readonly?: boolean;
+  /** Lists the entries of a node type's parameter sets (`NodeType.parameterSets`), such as published rules. */
+  loadParameterSets?: ParameterSetLoader;
   ports?: Pick<ExecutionEngineOptions, 'clock' | 'fetch'> & { storage?: WorkflowStore; executions?: ExecutionStore };
   onChange?: (workflow: Workflow, meta: ChangeMeta) => void;
   onRun?: (event: EditorRunEvent) => void;
@@ -62,6 +67,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   let subscriptions: (() => void)[] = [];
   let labels = messages[options.locale ?? 'en'];
   let readonly = options.readonly ?? false;
+  let loadParameterSets = options.loadParameterSets;
   // `ports` breaks a multi-output node's result down by branch, e.g. If → True 0 · False 1.
   let summary: { node?: string; count: number; ports?: { key: string; index: number; label?: string; repeated?: boolean; count: number }[] } | undefined;
   let failure: string | undefined;
@@ -145,6 +151,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     },
     execute: runNode, previous: runPreviousNodes, stop, running: () => !!active, failure: () => failure,
     duplicate: id => commit({ type: 'paste', fragment: fragment(workflow, new Set([id])) }),
+    parameterSets: () => loadParameterSets,
   }, translator(locale()));
   let details = makeDetails();
   const sticky = noteDialog((id, value) => {
@@ -669,6 +676,10 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
         if (readonly) { canvas.cancelEdit(); active?.cancel(); }
       }
       refresh();
+    },
+    setParameterSetLoader(loader: ParameterSetLoader | undefined) {
+      loadParameterSets = loader;
+      details.parameterSetsChanged();
     },
     getWorkflow: () => structuredClone(workflow),
     setWorkflow: (next: Workflow) => openDocument(next),

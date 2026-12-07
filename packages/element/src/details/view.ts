@@ -1,5 +1,5 @@
 import type { Translate } from '../locale.js';
-import { getVisibleParameters, isParameterVisible, resolveNodeSettings, type ExecutionEngine, type NodeRegistry, type NodeSettings,
+import { getVisibleParameters, isErrorModeSupported, isParameterVisible, resolveNodeSettings, type ExecutionEngine, type NodeRegistry, type NodeSettings,
   type ParamSchema, type ParamValue, type Item, type TaskData, type WorkflowNode } from '@draflow/core';
 import { choice, dataPanel, entries } from './data.js';
 import { portLabels } from '../ports.js';
@@ -7,6 +7,7 @@ import { renderHints } from './hints.js';
 import { fieldPath, type Mapping } from './mapping.js';
 import { button, renderFields } from './fields.js';
 import { labelButton, nodeIcon } from '../icons.js';
+import { parameterSetLists, renderParameterSet, type ParameterSetLoader } from './sets.js';
 
 interface Actions {
   registry: NodeRegistry;
@@ -27,6 +28,7 @@ interface Actions {
   running(): boolean;
   failure(): string | undefined;
   stop(): void;
+  parameterSets(): ParameterSetLoader | undefined;
 }
 
 const settings: ParamSchema[] = [
@@ -166,6 +168,9 @@ export function nodeDetails(actions: Actions, t: Translate) {
   dialog.append(header, tabs, panes, renameDialog);
   let draft: WorkflowNode | undefined;
   const previews: (() => void)[] = [];
+  // Redraws the parameter set choosers alone when the host answers, keeping text being typed.
+  const setSlots: (() => void)[] = [];
+  const lists = parameterSetLists(actions.parameterSets, () => { for (const draw of setSlots) draw(); });
   let runIndex = -1;
   const runChoice = document.createElement('span');
   header.append(identity, mode, spacer, runChoice, previous, step, stop, duplicate, rename, discard, dismiss);
@@ -280,6 +285,8 @@ export function nodeDetails(actions: Actions, t: Translate) {
     editingControl = control;
     pending = true;
     if (redraw || (draft && fieldNames !== signature(draft) && canRedraw())) renderForm();
+    // A value typed by hand may no longer be the chosen entry: redraw the choosers alone.
+    else for (const draw of setSlots) draw();
     flush();
   }
   function close() {
@@ -288,7 +295,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
     pending = false;
     draft = undefined;
     clearMapping(); mappingTask = undefined; mappingControls.replaceChildren();
-    previews.length = 0;
+    previews.length = setSlots.length = 0;
     runIndex = -1; ancestor = ''; append = false;
     inputPanel.reset(); outputPanel.reset();
     modes.clear();
@@ -303,7 +310,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
     fieldNames = signature(node);
     const type = actions.registry.get(node.type, node.typeVersion);
     form.replaceChildren();
-    previews.length = 0;
+    previews.length = setSlots.length = 0;
     const fields = document.createElement('fieldset');
     fields.disabled = !actions.canEdit();
     form.append(fields);
@@ -343,7 +350,8 @@ export function nodeDetails(actions: Actions, t: Translate) {
     if (settingsMode) {
       const defaults = resolveNodeSettings(node);
       const values = { ...defaults, disabled: node.disabled ?? false, notes: node.notes ?? '', notesInFlow: node.notesInFlow ?? false };
-      const visible = settings.filter(s => values.retryOnFail || !['maxTries', 'waitBetweenTries'].includes(s.name));
+      const visible = settings.filter(s => values.retryOnFail || !['maxTries', 'waitBetweenTries'].includes(s.name))
+        .map(field => field.name === 'onError' ? errorModes(field, values.onError) : field);
       renderFields(fields, visible.map(field => ({ ...field, noExpression: true })), values, { ...context, changed(redraw, control) {
         if (values.disabled !== (node.disabled ?? false)) node.disabled = values.disabled;
         if (values.notes !== (node.notes ?? '')) node.notes = values.notes;
@@ -359,6 +367,18 @@ export function nodeDetails(actions: Actions, t: Translate) {
     } else {
       const schemas = getVisibleParameters(type, node);
       if (!schemas.length) fields.textContent = 'No parameters';
+      for (const set of type.parameterSets ?? []) {
+        const slot = document.createElement('div');
+        slot.className = 'parameter-set-slot';
+        fields.append(slot);
+        const draw = () => {
+          const list = lists.get(type, set);
+          slot.replaceChildren();
+          if (list) renderParameterSet(slot, set, list, node.parameters, { t, canRedraw, changed });
+        };
+        setSlots.push(draw);
+        draw();
+      }
       renderFields(fields, schemas, node.parameters, { ...context, mapping: () => mapping,
         insertAtCursor: () => append, dragging: () => dragging });
     }
@@ -406,7 +426,21 @@ export function nodeDetails(actions: Actions, t: Translate) {
     renderHints(reasons, actions.hasOutput(id) ? currentTask?.hints : undefined, draft, t);
   }
   function refresh() { refreshData(); renderForm(); }
+  // Only the modes the node type supports are offered; a held one it does not is shown, unselectable.
+  function errorModes(field: ParamSchema, held: ParamValue): ParamSchema {
+    if (field.type !== 'select' || !Array.isArray(field.options) || !draft) return field;
+    const type = actions.registry.get(draft.type, draft.typeVersion);
+    const options = field.options.flatMap(option => {
+      if (isErrorModeSupported(type, option.value as NonNullable<NodeSettings['onError']>)) return [option];
+      return option.value === held ? [{ ...option, label: t(option.label) + ' — ' + t('not supported by this node'), disabled: true }] : [];
+    });
+    return { ...field, options };
+  }
   return { dialog, close, refresh, refreshData, flush,
+    parameterSetsChanged() {
+      lists.reset();
+      for (const draw of setSlots) draw();
+    },
     open(id: string) {
       const node = actions.get(id);
       if (!node) return;
@@ -418,6 +452,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
       dialog.dataset.category = meta?.category ?? 'unknown';
       tile.replaceChildren(nodeIcon(meta?.icon, meta?.category ?? ''));
       settingsMode = false;
+      lists.reset();
       showPane(1);
       refresh();
       dialog.showModal();

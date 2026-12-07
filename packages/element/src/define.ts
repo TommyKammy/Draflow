@@ -1,10 +1,12 @@
 import type { EngineEvents, NodeType, RunOptions, Workflow } from '@draflow/core';
-import { createWorkflowEditor, type ChangeMeta, type EditorOptions, type WorkflowEditor } from './index.js';
+import { createWorkflowEditor, type ChangeMeta, type EditorOptions, type ParameterSetLoader, type WorkflowEditor } from './index.js';
 
 export interface DraflowEditorElement extends HTMLElement {
   workflow: Workflow | undefined;
   nodeTypes: readonly NodeType[];
   ports: NonNullable<EditorOptions['ports']>;
+  /** Lists the entries of a node type's parameter sets, such as the host's published rules. */
+  loadParameterSets: ParameterSetLoader | undefined;
   undo(): void;
   redo(): void;
   run: WorkflowEditor['run'];
@@ -51,6 +53,12 @@ export function defineDraflowEditor(): void {
       this.#mount();
     }
     #editor: WorkflowEditor | undefined;
+    #loadParameterSets: ParameterSetLoader | undefined;
+    get loadParameterSets() { return this.#loadParameterSets; }
+    set loadParameterSets(value: ParameterSetLoader | undefined) {
+      this.#loadParameterSets = typeof value === 'function' ? value : undefined;
+      this.#editor?.setParameterSetLoader(this.#loadParameterSets);
+    }
 
     get workflow() { return this.#editor?.getWorkflow() ?? structuredClone(this.#workflow); }
     set workflow(value: Workflow | undefined) {
@@ -67,7 +75,7 @@ export function defineDraflowEditor(): void {
 
     connectedCallback() {
       // Replay properties assigned while the element was awaiting registration.
-      for (const key of ['workflow', 'nodeTypes', 'ports'] as const) {
+      for (const key of ['workflow', 'nodeTypes', 'ports', 'loadParameterSets'] as const) {
         if (Object.hasOwn(this, key)) {
           const value = Reflect.get(this, key);
           Reflect.deleteProperty(this, key);
@@ -96,6 +104,7 @@ export function defineDraflowEditor(): void {
     #mount() {
       this.#editor?.destroy();
       const options: EditorOptions = { ...this.#presentation(), nodeTypes: this.#types, ports: this.#ports };
+      if (this.#loadParameterSets) options.loadParameterSets = this.#loadParameterSets;
       if (this.#workflow) options.workflow = this.#workflow;
       this.#editor = createWorkflowEditor(this, options);
     }

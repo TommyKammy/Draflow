@@ -22,6 +22,10 @@ export class NodeRegistry {
           'only top-level parameters can be literal',
       );
     }
+    const unusable = unusableParameterSet(nodeType);
+    if (unusable !== undefined) {
+      throw new Error(`Node type "${nodeType.type}" version ${nodeType.version} ${unusable}`);
+    }
     const existing = this.#versions.get(nodeType.type) ?? [];
     if (existing.some((entry) => entry.version === nodeType.version)) {
       throw new Error(
@@ -95,6 +99,33 @@ export function resolveNodeSettings(node: WorkflowNode, nodeType?: NodeType): Re
     ),
     onError: isErrorModeSupported(nodeType, onError) ? onError : 'stop',
   };
+}
+
+/** Field types a parameter set may fill: one value each, which the editor can check whole. */
+const SETTABLE = new Set(['string', 'text', 'code', 'number', 'boolean', 'select', 'json', 'hidden']);
+
+/** Why a node type's parameter sets cannot be used, if they cannot. */
+function unusableParameterSet(nodeType: NodeType): string | undefined {
+  const names = new Set<string>();
+  const taken = new Set<string>();
+  const fields = new Map(nodeType.parameters.map((parameter) => [parameter.name, parameter]));
+  for (const set of nodeType.parameterSets ?? []) {
+    if (names.has(set.name)) return `declares parameter set "${set.name}" twice`;
+    names.add(set.name);
+    if (set.parameters.length === 0) return `declares parameter set "${set.name}" without parameters`;
+    for (const name of set.parameters) {
+      const field = fields.get(name);
+      if (field === undefined || field.type === 'notice' || field.type === 'callout') {
+        return `names "${name}" in parameter set "${set.name}", which is not a top-level parameter`;
+      }
+      if (!SETTABLE.has(field.type)) {
+        return `names "${name}" (${field.type}) in parameter set "${set.name}"; a set fills only ${[...SETTABLE].join(', ')} parameters`;
+      }
+      if (taken.has(name)) return `names "${name}" in more than one parameter set`;
+      taken.add(name);
+    }
+  }
+  return undefined;
 }
 
 /** The path of the first field inside a collection that sets `literal`, if any. */

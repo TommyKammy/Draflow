@@ -65,6 +65,8 @@ R1c の時点で、次のことが決まっていなかった。
 
 - element は、ノード型の `errorModes` を読んで On Error の選択肢を絞る。rule-node に限らない一般の処理である。
 - element に、パラメーターの選択肢をホストから受け取る一般の口を足す。Rule Evaluate では、ホストが自分の定義の一覧から `ruleId`・`revision`・`contentDigest` の組を返し、選んだ組が一度に入る。口の形は R1c-06 で、既存の `resourceLocator` 型との関係を確かめてから決める。
+  - **R1c-06 で決めた形：** ノード型が `parameterSets`（`{ name, label, description?, parameters }` の配列）で、まとめて入れる最上位のパラメーターを宣言する（core の `NodeType`）。組に入れられるのは値が1つの欄（string・text・code・number・boolean・select・json・hidden）だけで、入れ子の欄は登録の時点で拒否する。ホストは element の `loadParameterSets`（`({ nodeType, typeVersion, set }) => { label, description?, values }[]`、Promise でもよい）で項目を返す。element は項目を宣言した欄の型で確かめ、組のパラメーターをすべて一度に書く。Rule Evaluate は組 `rule` に3項目を宣言する。
+  - **`resourceLocator` を使わない理由：** `resourceLocator` は1つの値を `{ __rl, mode, value }` に包んで保存し、一覧はノード型の `methods.listSearch` が返す形である。Rule の固定は、実行時にそのまま読む3つの普通のパラメーターで、包むと保存の形と実行時の読み取りが変わる。一覧もノード型ではなくホストが持つ（ブラウザでノード型のコードを実行しない）。element の `resourceLocator` は今も値を表示するだけで、変えていない。
 - element は `@draflow/rules` に依存しない。
 
 ## 検討した代替案
@@ -82,4 +84,4 @@ R1c の時点で、次のことが決まっていなかった。
 
 - **得られること。** Draflow の定義を、ホストが自分の画面に埋め込める部品で編集・試験・比較できる。検査と評価は headless と同じなので、画面と公開処理で結果が食い違わない。
 - **ホストの作業。** 定義の保存・下書き・公開・権限の判定と、schema と表示名の提供はホストに残る。Designer を使わないホストへの影響はない。
-- **残ること。** パラメーターの選択肢の口の形は、R1c-06 で決める。大きな決定表は全行を描くと R1c-03 で決めた（上限の 256 行で表示が中央値 83 ms）。`::part()` の部品名は R1c-02 で決め、[rule-designer.md](../rule-designer.md#テーマと部品) に記録した。
+- **残ること。** パラメーターの選択肢の口の形は、R1c-06 で決めた（第6節）。大きな決定表は全行を描くと R1c-03 で決めた（上限の 256 行で表示が中央値 83 ms）。`::part()` の部品名は R1c-02 で決め、[rule-designer.md](../rule-designer.md#テーマと部品) に記録した。

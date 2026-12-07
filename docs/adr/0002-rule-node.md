@@ -103,5 +103,5 @@ registry.register(createRuleEvaluateNode({
 
 - **得られること。** ホストは `standardNodes` に1行足すだけで Rule Evaluate を使える。Prood のワーカーも同じ形で登録できる。公開した Workflow は、決まった revision と内容の Rule だけで判定し、再起動しても再開しても変わらない。revision が欠けた実行は停止する。
 - **core の拡張。** core に任意のプロパティが2つ増えた。どちらも宣言しないノードの動作は変わらない。
-- **エディターは未対応。** On Error の選択肢をノード型の宣言で絞ることと、Rule を選ぶ UI は、R1c 以降で加える。今のエディターは `continue` を選べるが、検証で拒否される。R1c で、On Error の選択肢を `errorModes` で絞ることと、ホストの一覧から Rule を選ぶ一般の口を element に加えると決めた（[ADR 0006](0006-rule-designer.md)、R1c-06）。
+- **エディターは未対応。** On Error の選択肢をノード型の宣言で絞ることと、Rule を選ぶ UI は、R1c 以降で加える。今のエディターは `continue` を選べるが、検証で拒否される。R1c で、On Error の選択肢を `errorModes` で絞ることと、ホストの一覧から Rule を選ぶ一般の口を element に加えると決めた（[ADR 0006](0006-rule-designer.md)、R1c-06）。R1c-06 で加えた。エディターは宣言されたモードだけを出し、Rule Evaluate はパラメーターの組 `rule`（`ruleId`・`revision`・`contentDigest`）を宣言して、ホストの一覧から3項目を一度に入れる（[embedding.md](../embedding.md#rule-evaluate-ノードをつなぐ)）。
 - **評価ごとの検証。** item ごとの評価で定義を検証し直す。計測では問題にならない規模であり、`compileRule` は引き続き必要になってから追加する。

@@ -114,6 +114,17 @@ describe('@draflow/rule-node boundaries', () => {
     }
   });
 
+  it('leaves the editor general: it pins rules through parameter sets, depending on no rules package (ADR 0006 §6)', () => {
+    const own = manifest('packages/element');
+    for (const field of [own.dependencies, own.peerDependencies, own.optionalDependencies]) {
+      expect(Object.keys(field ?? {}).filter((name) => /^@draflow\/rule/.test(name))).toEqual([]);
+    }
+    for (const file of sources(join(root, 'packages/element/src'))) {
+      const imported = references(readFileSync(file, 'utf8')).filter(({ specifier }) => specifier.startsWith('@draflow/rule'));
+      expect(imported, relative(root, file)).toEqual([]);
+    }
+  });
+
   it('is registered only by the entry points allowed to, which do register it', () => {
     for (const path of registering) {
       const imported = references(readFileSync(join(root, path), 'utf8')).map(({ specifier }) => specifier);
