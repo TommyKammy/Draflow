@@ -189,7 +189,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | --- | --- | --- | --- |
 | C1-00 | 本書の決定の記録（完了） | `docs/c1-plan.md` | D-C1-1〜D-C1-5 の PO の決定が記録される |
 | C1-01 | 受入ケースの対応表と検査（完了） | `docs/acceptance.md`、`scripts/acceptance-check.mjs`（または vitest の試験） | 47 件のそれぞれが、試験の場所と CI のジョブ、または「対象外」と理由を持つ。表の試験の場所に、そのケースの ID が書かれていることを CI で検査する |
-| C1-02 | 旧 If・Filter の回帰の固定データ（R-06） | `packages/nodes/test/fixtures/legacy-conditions.json`、`packages/nodes/test/*` | 旧来の演算子 17 のすべてと、空の条件・型の変換・null を、固定データで確かめる。If・Filter の結果が変わらない |
+| C1-02 | 旧 If・Filter の回帰の固定データ（R-06、完了） | `packages/nodes/test/fixtures/legacy-conditions.json`、`packages/nodes/test/*` | 旧来の演算子 17 のすべてと、空の条件・型の変換・null を、固定データで確かめる。If・Filter の結果が変わらない |
 | C1-03 | 配布物のゲート（第14.1節） | `scripts/package-check.mjs` | 従来構成だけのホストと State だけのホストを tarball から作る。従来構成の bundle に rules・rule-node・human-task・rule-designer が入らないことを、bundle の中身（metafile）で確かめる。core・runtime・storage・human-task が DOM と Node 専用の部品なしにブラウザ向けに bundle できる |
 | C1-04 | 運用者の `redrive` と強制終了での承認の復旧（H-A04・H-A05・H-A08・I-02・X-10） | `apps/server/test/approval-*.test.mjs`、`apps/server/test/i1a-faults.test.mjs` | 承認つきの run を運用者の `redrive` で再開しても、承認を作り直さず、二重に適用しない。operator・admin の `redrive` で承認は成立しない。binding の commit 前・後でプロセスを強制終了し、再起動後に1つの binding と1つの申請になる。承認ノードを NodeHost で部分実行しても、ピンは承認にならない |
 | C1-05 | PostgreSQL の範囲（P-01） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
@@ -253,3 +253,15 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
   - **S-02：** D-C1-3 のとおり、Draflow は候補の一覧を出さず、commit 時の権限の再検査で足りるので、確認済みにした。
   - **X-06：** 編集だけを許された役割の公開の拒否を確かめていないので、一部にした（C1-06）。
 - **S-05：** 対象外として、見直す条件とともに置いた（D-C1-2）。X-07 の simulation と X-08 の期限切れは、それぞれの行の残りに対象外と見直す条件を書いた。行の状態は、ほかの残りがあるので一部のままである。
+
+### C1-02（旧 If・Filter の回帰の固定データ）
+
+- **固定データ：** `packages/nodes/test/fixtures/legacy-conditions.json` に、旧来の演算子 17 のそれぞれの判定（92 件）と、条件の組み合わせ（9 件）を置いた。期待値は今の動作を記録したもので、癖も含む。
+  - 緩い型の検査の有無、null と欠けた項目（undefined）、空の文字列・配列・object、数値と数字の文字列の比較、真偽値の文字列（yes・on・1）、不正な正規表現を含む。
+  - 癖の例：緩い型の検査では null と文字列の "null" が等しい。厳密な比較で数値と数字の文字列は文字として比べる（10 > "9" は偽）。startsWith は null を "null" として読む。
+  - 組み合わせは、条件なし（and・or・パラメータなし）が通ること、and・or、組み合わせ子の欠落と未知の値が and になること、最初の偽のあとも全条件を評価することである。
+- **試験：** `packages/nodes/test/legacy-conditions.test.ts` が、各件を If と Filter の両方に通し、同じ判定になることと、If の条件の hint が各条件の結果を持つことを確かめる。固定データが 17 の演算子をちょうど1回ずつ挙げ、そのすべてを試すことも確かめる。演算子の一覧は `isFilterOperator` と照らす。
+  - 値は item に置いて式（`={{ $json.l0 }}`）で読む。保存されたワークフローと同じく、JSON の型を保ったまま比べる。
+  - 固定データの1件の期待値を変えたとき、また緩い等価を `==` に変えたときに落ちることを確かめた。
+- **Rules と分ける：** 第6.4節のとおり、この固定データは Rules（`strict/1`）の固定データと別に置き、共通化はしない。
+- **対応表：** R-06 を確認済みにした（確認済み 33・一部 13・対象外 1）。

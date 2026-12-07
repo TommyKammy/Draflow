@@ -16,7 +16,7 @@
 
 ホスト担当のケースの根拠は、キットのケース（`packages/host-conformance/src`）である。キットは、Draflow のテスト用ホストに対して CI の `test` ジョブで走る（`packages/host-conformance/test/kit.test.ts`）。Prood に対しては Prood の CI で走る（80 件、SQLite と PostgreSQL）。Draflow の CI で Prood に対してキットを走らせるのは C1-P2 である。
 
-**集計：** 確認済み 32・一部 14・対象外 1（計 47）。
+**集計：** 確認済み 33・一部 13・対象外 1（計 47）。
 
 ## 承認（第7.9節）
 
@@ -54,7 +54,7 @@
 | R-03 | 入力・定義・入れ子・条件数・出力・trace の上限 | 確認済み | `packages/rules/test/limits.test.ts` | test | |
 | R-04 | Node とブラウザで同じ定義・入力の結果が同じ | 確認済み | `apps/demo/test/rules-equivalence.spec.mjs`、`apps/demo/test/rule-designer-demo.spec.mjs`、`packages/rules/test/boundary.test.ts` | browser、test | |
 | R-05 | 定数出力、false/0/空文字/null、出力 schema、trace | 確認済み | `packages/rules/test/definition.test.ts`、`packages/rules/test/evaluate.test.ts` | test | |
-| R-06 | 旧 If・Filter の意味を保つ | 一部 | `packages/nodes/test/nodes.test.ts` | test | 旧来の演算子 17 すべての回帰の固定データ（C1-02） |
+| R-06 | 旧 If・Filter の意味を保つ | 確認済み | `packages/nodes/test/nodes.test.ts`、`packages/nodes/test/legacy-conditions.test.ts` | test | |
 | R-07 | 新しい版の公開・依存の欠落で旧参照を保ち、別の版に移らない | 確認済み | `apps/server/test/rule-node.test.mjs`、`packages/host-conformance/src/rule-publication-cases.ts`、`apps/server/test/r2.test.mjs` | test、prood-integration | |
 | R-08 | Rules だけを使う外部の利用者 | 確認済み | `scripts/package-check.mjs` | test（`pnpm package:check`） | |
 | R-09 | Designer での JSON 往復と未知の AST | 確認済み | `packages/rule-designer/test/model.test.ts`、`apps/demo/test/rule-designer-demo.spec.mjs` | test、browser | |

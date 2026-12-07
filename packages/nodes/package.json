@@ -30,6 +30,7 @@
     "@draflow/core": "workspace:*"
   },
   "devDependencies": {
+    "@types/node": "22",
     "vitest": "^3.2.4"
   }
 }
