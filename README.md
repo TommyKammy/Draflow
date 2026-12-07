@@ -32,6 +32,9 @@ pnpm package:check
 
 Run `pnpm dev` to open the demo at the URL printed by Vite. Select **実行** in the
 Manual → Set example to display one item containing `{"message":"Hello Draflow"}`.
+The second page, `rules.html` (linked from the first), puts the
+[Rule Designer](docs/rule-designer.md) on a host that keeps drafts, saved tests
+and published revisions in localStorage.
 To test the production embed in Chromium, run `pnpm build`,
 `pnpm exec playwright install chromium`, then `pnpm test:browser`.
 

@@ -34,6 +34,12 @@ importers:
       '@draflow/nodes':
         specifier: workspace:*
         version: link:../../packages/nodes
+      '@draflow/rule-designer':
+        specifier: workspace:*
+        version: link:../../packages/rule-designer
+      '@draflow/rules':
+        specifier: workspace:*
+        version: link:../../packages/rules
       '@draflow/storage':
         specifier: workspace:*
         version: link:../../packages/storage

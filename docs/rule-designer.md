@@ -47,6 +47,8 @@ designer.addEventListener('draflow-rule-publish', (event) => {
 document.body.append(designer);
 ```
 
+demo の Designer のページ（`apps/demo/rules.html`、`pnpm dev` で開くページからリンクしている）は、ホストの例である。`apps/demo/rule-host.ts` が下書き・保存テスト・公開した revision を持ち、公開の依頼を受けるとホストの側で `checkPublication` をもう一度実行してから revision を足す。
+
 ## プロパティと属性
 
 | 名前 | 種類 | 内容 |
