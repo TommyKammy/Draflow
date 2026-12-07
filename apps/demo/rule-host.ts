@@ -32,6 +32,7 @@ export class DemoRuleHost {
   readonly #key: string;
   readonly #seed: State;
   #state: State;
+  #publishing: Promise<unknown> = Promise.resolve();
 
   private constructor(key: string, seed: State) {
     this.#key = key;
@@ -80,23 +81,33 @@ export class DemoRuleHost {
 
   /**
    * Publishes a definition, checking it again here: the designer's own check is advice,
-   * and the host decides (D-R2-5). Its digest is the one this check computed.
+   * and the host decides (D-R2-5). Its digest is the one this check computed. Requests run
+   * one at a time, so two that overlap cannot both publish against the same latest revision.
    */
-  async publish(id: string, definition: unknown, allowed: boolean): Promise<PublishResult> {
+  publish(id: string, definition: unknown, allowed: boolean): Promise<PublishResult> {
+    // The request is what was asked at this moment, whatever the caller changes later.
+    const candidate = structuredClone(definition);
+    const run = this.#publishing.then(() => this.#publish(id, candidate, allowed));
+    this.#publishing = run.catch(() => undefined);
+    return run;
+  }
+
+  async #publish(id: string, candidate: unknown, allowed: boolean): Promise<PublishResult> {
     const stored = this.#state[id];
     if (!stored || !allowed) return { ok: false, reasons: ['not_allowed'] };
     const latest = this.latest(id);
     const previous = latest && { definition: latest.definition, contentDigest: latest.contentDigest, dependencies: [] } as ResolvedRuleDefinition | ResolvedDecisionTable;
     const check = await checkPublication({
-      candidate: definition,
+      candidate,
       ...(previous && { previous }),
       ...(stored.tests !== undefined && { tests: stored.tests as SavedTests }),
     });
     if (!check.publishable || check.contentDigest === undefined) return { ok: false, reasons: check.reasons };
-    const { revision } = definition as { revision: number };
-    stored.published.push({ revision, contentDigest: check.contentDigest, publishedBy: 'demo', publishedAt: Date.now(), definition: structuredClone(definition) });
-    // The published revision is now the starting point; the draft it came from is done.
-    delete stored.draft;
+    const { revision } = candidate as { revision: number };
+    stored.published.push({ revision, contentDigest: check.contentDigest, publishedBy: 'demo', publishedAt: Date.now(), definition: candidate });
+    // The published revision is now the starting point. A draft edited while the check ran
+    // is newer than it, and stays.
+    if (JSON.stringify(stored.draft) === JSON.stringify(candidate)) delete stored.draft;
     this.#write();
     return { ok: true, revision };
   }

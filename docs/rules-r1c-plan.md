@@ -345,10 +345,14 @@ PO は D-R1c-1〜D-R1c-5 を、すべて推奨案どおりに決定した。以�
   - `draflow-rule-change` で下書きを、`draflow-rule-tests-change` で保存テストを保存する。開いただけで編集しなかった定義は保存しない。読取専用の定義は Designer が変更を知らせないので、ホストも何も書かない。
   - `draflow-rule-publish` を受けると、ホストの側で `checkPublication` をもう一度実行する（最新の revision と、ホストが持つ保存テストで）。公開できるときだけ、ホストが計算した digest で revision を足し、下書きを消す。編集の権限がないときは公開しない（表示を隠しても認可にはならない）。
   - 見本の公開済みの revision の digest は、ページを開くときに `computeContentDigest` で計算する。
-- **ブラウザ試験：** `apps/demo/test/rule-designer-demo.spec.mjs`（5件）。demo のビルドしたページ（`pnpm build` の後の preview）で動かす。
+- **Codex の指摘への対応：**
+  - 公開の依頼が重なると、どちらも同じ最新の revision に対して検査して通り、同じ revision が2回足された。ホストは定義の公開を1件ずつ順に処理する（後の依頼は、先に足した revision に対して検査されて `already_published` になる）。
+  - 検査を待つ間に編集して保存した下書きを、公開の後に消していた。下書きは、公開した文書と同じときだけ消す。依頼の文書は受け取った時点で写す。
+- **ブラウザ試験：** `apps/demo/test/rule-designer-demo.spec.mjs`（6件）。demo のビルドしたページ（`pnpm build` の後の preview）で動かす。
   - **R-09：** 規則の条件を2か所キーボードで編集し、再読込すると同じ文書が開く（キーの順序と `metadata` を含めて同じ）。`diffDefinitions` の変更は条件だけで、Designer の差分の欄にも1件だけ出る。開いただけの決定表は下書きを保存せず、再読込しても `canonicalJson` が公開済みと同じ。
   - **読めない定義：** Score は読取専用で開き、元の JSON（未知の演算子と項目）を表示する。条件の欄に入力欄もボタンもない。残っているボタン（revision の欄）をすべて押しても、ホストは何も書かず、再読込しても文書は変わらない。
   - **キーボードだけの操作（U-01）：** 決定表に行を足し、条件と出力を入れ、Simulator で3つのサンプルを試し、サンプルを保存テストの case にし、公開前の検査・revision の繰り上げ・公開までをキーボードで行う。再読込すると revision 5 が開き、ホストの digest は Node で計算した digest と同じ。
   - **Node と同じ評価（R-04）：** 規則と決定表の Simulator の結果（状態・出力・trace の各条件の結果）が、同じ定義と入力を出荷する `@draflow/rules` で Node が評価した結果と同じ。値・null・与えない値を含む。ホストが渡した保存テストは下書きに対してすべて合格する。
+  - **重なった公開：** 同じ revision の公開の依頼を2つ続けて送り、その間に下書きを編集する。revision は1回だけ足され、後の依頼は `already_published` で断られ、編集した下書きは再読込でも残る。
   - **言語・テーマ・権限：** ページの選択で、言語（field の表示名を含む）とテーマ（`data-theme` と背景色）が変わる。編集の権限を外すと、編集・case の保存・公開の操作が消え、サンプルは試せて、ホストは何も書かない。どれも再読込で保たれる。
 - **確かめたこと：** `pnpm typecheck`、vitest 808件、`pnpm size`、`pnpm package:check`、ブラウザ試験（全体 149件、7件は skip）。新しい試験は3回繰り返して安定している。

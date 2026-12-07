@@ -193,6 +193,29 @@ test('edits, tries, saves a case for and publishes a table with the keyboard alo
   await expect(designer.locator('[data-revision="5"] code')).toHaveAttribute('title', host.published[1].contentDigest);
 });
 
+test('publishes overlapping requests one at a time, and keeps a draft edited meanwhile', async ({ page }) => {
+  await open(page, 'rule=routing&locale=en');
+  const designer = designerOf(page);
+  await expect(hostStatus(page)).toHaveText('revision 4 を開きました。');
+  // Two requests for revision 5, sent before the first check ends, and an edit in between:
+  // the host publishes revision 5 once and keeps the newer draft.
+  await designer.evaluate((element) => {
+    const next = { ...element.definition, revision: 5 };
+    const send = (type, detail) => element.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
+    send('draflow-rule-change', { definition: next, kind: 'decisionTable', status: 'valid', issues: [] });
+    send('draflow-rule-publish', { definition: next, tests: undefined, check: {} });
+    send('draflow-rule-publish', { definition: next, tests: undefined, check: {} });
+    send('draflow-rule-change', { definition: { ...next, title: 'Routing (edited)' }, kind: 'decisionTable', status: 'valid', issues: [] });
+  });
+  await expect(hostStatus(page)).toHaveText('公開できませんでした（already_published）。');
+  const host = await stored(page, 'routing');
+  expect(host.published.map((entry) => entry.revision)).toEqual([4, 5]);
+  expect(host.draft.title).toBe('Routing (edited)');
+  await page.reload();
+  await expect(hostStatus(page)).toHaveText('保存した下書きを開きました。');
+  expect((await shownDefinition(page)).title).toBe('Routing (edited)');
+});
+
 test('tries a rule as Node evaluates it, values of every kind and missing ones included (R-04)', async ({ page }) => {
   await open(page, 'rule=escalation&locale=en');
   const designer = designerOf(page);
