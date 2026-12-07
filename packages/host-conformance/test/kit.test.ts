@@ -1057,6 +1057,14 @@ describe('kit 0.6.0 (C1-06)', () => {
     expect(Date.now() - started).toBeLessThan(RACE_STOP_MS + 2_000);
   }, RACE_STOP_MS + 5_000);
 
+  it('passes a host whose editor is a user of the scene', async () => {
+    const memberEdits = flawed((inner) => ({
+      rulePublication: { ...inner.rulePublication!, prepareEditor: async (scene) => ({ editor: scene.member }) },
+    }));
+    const [result] = await runConformance(memberEdits, conformanceCases.filter((check) => check.id === 'rule-publication.editor'));
+    expect(result!.status).toBe('passed');
+  });
+
   it('fails a host that lets an editor publish', async () => {
     const failures = await failed(
       flawed((inner) => ({

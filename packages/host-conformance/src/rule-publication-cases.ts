@@ -245,7 +245,8 @@ export const rulePublicationCases: readonly ConformanceCase[] = [
       const record = await revisions(TABLE_ID);
 
       const { editor } = await host.rulePublication!.prepareEditor!(scene);
-      assert.ok(![publisher, scene.requester, scene.approver, scene.member].includes(editor), 'the editor is a user of its own');
+      // Any user of the tenant may hold the editor role, the scene's own included, but not the publisher.
+      assert.notEqual(editor, publisher, 'the editor is not the publisher');
       const forbidden = { status: 'refused', reasons: ['forbidden'] };
       // A new revision, other content under the published one, and a new definition.
       for (const [label, candidate] of [
