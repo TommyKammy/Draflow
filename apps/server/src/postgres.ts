@@ -1,8 +1,8 @@
-import { approvalSchema } from './approval.js';
+import { approvalObservationIndex, approvalSchema } from './approval.js';
 import { hostCommandSchema } from './host-command.js';
 import { operationEffectSchema } from './operation-effects.js';
 import { businessAttemptsSchema, businessSchema } from './business.js';
-import { operatorSchema, postgresReviewClock, seedReviewClock } from './operator-schema.js';
+import { ledgerCounters, operatorSchema, postgresReviewClock, seedReviewClock } from './operator-schema.js';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -201,7 +201,7 @@ export class PostgresDatabase {
         // The default also supplies identities when importing Phase 6 active rows.
         this.raw(`ALTER TABLE active ADD COLUMN registration text NOT NULL DEFAULT gen_random_uuid()::text;
           UPDATE ledger_version SET version=2`);
-      } else if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10)
+      } else if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11)
         throw Error('Unsupported shared ledger version');
       if (Number(version) < 3) {
         this.raw(identifiers(operatorSchema + postgresReviewClock + seedReviewClock));
@@ -242,6 +242,18 @@ export class PostgresDatabase {
         this.raw(
           identifiers(
             'ALTER TABLE runs ADD COLUMN IF NOT EXISTS restoredAt BIGINT; UPDATE ledger_version SET version=10;',
+          ),
+        );
+      }
+      if (Number(version) < 11) {
+        // C1-07: what the operator metrics count (failed approval queries, cancels on their
+        // way to the host, and the running totals of what the ledger turned away).
+        this.raw(
+          identifiers(
+            'ALTER TABLE approval_bindings ADD COLUMN IF NOT EXISTS queryFailures BIGINT NOT NULL DEFAULT 0;' +
+              approvalObservationIndex +
+              ledgerCounters +
+              'UPDATE ledger_version SET version=11;',
           ),
         );
       }

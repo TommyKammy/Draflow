@@ -105,7 +105,7 @@ jobs:
       - run: node --test apps/server/test/compensation.test.mjs
         env:
           DRAFLOW_TEST_SHARED: postgres://postgres:local-ci-only@localhost:5432/postgres
-      - run: node --test apps/server/test/operator.test.mjs apps/server/test/business.test.mjs apps/server/test/preview.test.mjs apps/server/test/approval-binding.test.mjs apps/server/test/approval-create.test.mjs apps/server/test/approval-decision.test.mjs apps/server/test/approval-query-cancel.test.mjs apps/server/test/approval-conformance.test.mjs apps/server/test/approval-recovery.test.mjs apps/server/test/host-command.test.mjs apps/server/test/operation-effects.test.mjs apps/server/test/restore.test.mjs && node apps/server/test/operator-bench.mjs
+      - run: node --test apps/server/test/operator.test.mjs apps/server/test/business.test.mjs apps/server/test/preview.test.mjs apps/server/test/approval-binding.test.mjs apps/server/test/approval-create.test.mjs apps/server/test/approval-decision.test.mjs apps/server/test/approval-query-cancel.test.mjs apps/server/test/approval-conformance.test.mjs apps/server/test/approval-recovery.test.mjs apps/server/test/host-command.test.mjs apps/server/test/operation-effects.test.mjs apps/server/test/restore.test.mjs apps/server/test/observations.test.mjs && node apps/server/test/operator-bench.mjs
         env:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: node apps/server/test/postgres-ha.mjs

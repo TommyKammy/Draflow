@@ -334,7 +334,7 @@ database identified by `DRAFLOW_TEST_POSTGRES`.
 
 ## Operator API and console
 
-Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table and version 10 the restore mark `runs.restoredAt`; SQLite records its version in `PRAGMA user_version` from version 8 on). Before upgrading, stop every host on the ledger and take a backup; then start one new binary, check that it starts cleanly, and start the rest (ADR 0004 §5). The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
+Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table, version 10 the restore mark `runs.restoredAt` and version 11 what the operator metrics count; SQLite records its version in `PRAGMA user_version` from version 8 on). Follow [Upgrading the ledger](#upgrading-the-ledger) for every version. The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
 
 The account file is a JSON array. For each person and organization, provision a separate high-entropy bearer token (e.g. 32 random bytes encoded as base64url). Store its lowercase SHA-256 hex digest in the file and deliver the token to the operator privately. Each request authenticates against the current file and then checks the organization's ledger policy inside the same transaction as the operation. Removing the token revokes access on the next request. Browser tokens are held in memory until logout or reload.
 
@@ -501,7 +501,11 @@ in `op`. A redrive carries its `node` and `failure`, a compensation retry its
 `failure`, and reconciliation its `node`, `key`, and available `decisions`.
 For example, a viewer and an operator can both see `reason: "awaitingEvent"`;
 only the operator can receive resume and cancel actions. A successful detail read
-performs no recovery. Use the returned run ID and version when submitting a
+performs no recovery. Detail also lists `approvals`: each approval request the run
+waits or waited on, with its operation, step and occurrence, the host's `requestId`,
+`createState`, `cancelState` (`requested` while the cancel is on its way to the host),
+`queryAt`, `queryFailures` (queries that failed since the host last answered one) and the
+decision's `result`. Answers and reasons stay in the host. Use the returned run ID and version when submitting a
 decision. Authorization, retention and receiver retry windows are checked again
 at submission. Reload detail after a conflict.
 
@@ -521,7 +525,66 @@ Use POST with `Content-Type: application/json` for mutations. Supply a unique `r
 
 The console shows the oldest queued and review ages, the last worker heartbeat, and failed compensation steps. `DRAFLOW_MONITOR_MS` sets the age threshold (default 30 seconds, minimum 1 second). The CLI samples at one quarter of the threshold, capped at one second, emits JSON monitor transitions on stderr, and records the latest active/cleared event per alert kind in the organization ledger. The screen links active and recently cleared alerts to their runs. A missing first heartbeat indicates that worker availability has yet to be observed. An existing review migrated from an older ledger uses its start/admission time until the next review transition. A separate intake process should host monitoring when it must remain available during a worker outage. Service-level monitoring of that intake and the database belongs to the deployment.
 
+The `metrics` read also returns the ledger's observations (C1 plan D-C1-5), computed
+when it is asked for, never by the monitor's sampling. Ages are milliseconds on the ledger's
+clock, and each comes with the run it was measured on: open that run's detail for its
+operation and tenant, which are not labels of the values.
+
+| Field | What it measures |
+| --- | --- |
+| `approvalWaits` | Runs waiting on an approval request |
+| `oldestApprovalWaitMs`, `oldestApprovalRun` | The approval wait that began longest ago |
+| `approvalQueriesFailing` | Approval waits whose last query to the host failed |
+| `approvalCancelsPending` | Approval cancels the host has not confirmed yet |
+| `overdueWaits`, `overdueWaitMs`, `overdueWaitRun` | Event and timer waits past their due time that no scheduler has answered, and the oldest of them |
+| `resumeLagMs`, `resumeLagRun` | The answered wait that has waited longest for a worker to take its run up again |
+| `duplicates` | Running totals of what was turned away as a repeat: `deliveries` (an event key the ledger has), `businessDeliveries` (a Prood delivery it has) and `approvalDecisions` (a redelivered decision event, or the same decision again) |
+| `versionConflicts` | Running totals of `hostCommands` the host refused as stale (`stale_version`, `stale_subject`) and `operator` decisions refused with HTTP 409 |
+
+The totals count from the ledger's upgrade to version 11. What the business host owns is
+observed there: its undelivered outbox, authorization refusals and refused stale evidence.
+`host.stats()` names the age of the oldest queued run `oldestQueuedMs`, from its acceptance;
+`oldestWaitMs` is the same value under its earlier name and is deprecated.
+
 Run `node --test apps/server/test/operator.test.mjs` for the SQLite contract; set `DRAFLOW_TEST_POSTGRES` to a disposable PostgreSQL database for the shared contract and worker-loss drill. Run `node apps/server/test/operator-bench.mjs` with the same optional environment variable for the 100,000-history authenticated first-page benchmark. The browser regression is `pnpm exec playwright test operator.spec.mjs`.
+
+## Upgrading the ledger
+
+A ledger records its schema version: PostgreSQL in the organization schema's
+`ledger_version`, SQLite in `PRAGMA user_version`. The first new binary to open a ledger
+upgrades it in place, and a binary refuses a ledger newer than it knows. Hosts of different
+versions on one ledger are not supported, and a host already running does not check again
+(ADR 0004 §5). For every upgrade:
+
+1. Stop every host on the ledger with `close`: intake, workers and schedulers.
+2. Back the ledger up (see [Failover and restore](#failover-and-restore)).
+3. Start one host on the new binary, and let it upgrade the ledger.
+4. Check that it started cleanly: its startup checks pass, and a version newer than it knows
+   or a pinned revision it cannot run would have stopped it.
+5. Start the remaining hosts.
+
+Runs that wait, approval waits included, do not have to finish first: their checkpoints,
+approval bindings and host commands are read across versions. There is no downgrade. To go
+back, restore the backup taken in step 2 and follow the restore steps, `markRestored`
+included.
+
+## Retention
+
+Draflow deletes nothing from the ledger (ADR 0004 §6). These rows stay after their run ends:
+
+| Table | Why it stays |
+| --- | --- |
+| `publications` | Waiting runs, redrives and redeliveries resolve their pinned revision |
+| `approval_bindings` | Another run of the same operation attaches to the same approval request |
+| `host_commands` | Another run of the same step receives the same command's outcome |
+| `operation_effects` | Another run does not send the same effect twice |
+| `business_receipts`, `deliveries` | Deliveries are deduplicated |
+
+The operator audit outlives execution history. Plan the database's size for this. If
+deletion is added, it applies only to rows whose run has ended, whose operation the host has
+ended (committed or canceled), and whose host redelivery window has passed. An operation's
+key and final state are kept even then, so that a request arriving after the deletion is not
+run as a new operation (proposal §12.1).
 
 ## Prood business automation (Phase 8.1–8.2)
 

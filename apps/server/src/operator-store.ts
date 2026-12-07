@@ -158,6 +158,7 @@ export class OperatorStore {
       String(run.workflowId),
     );
     const wait = host.waitInfo(id);
+    const approvals = this.approvals(id);
     const eventExpired = wait?.mode === 'event' && host.isWaitDue(Number(wait.dueAt));
     const mayRestore = run.state === 'finished' && !compensation.id &&
       (compensation.steps.length > 0 || recovery.some((point) => point.retained && !point.attempt));
@@ -174,6 +175,7 @@ export class OperatorStore {
       transitions,
       history,
       version,
+      approvals,
       waitingForEvent: wait?.mode === 'event',
       waitMode: wait?.mode,
       eventExpired,
@@ -291,6 +293,87 @@ export class OperatorStore {
       compensationRun: sample?.root ?? null,
     };
   }
+  /**
+   * The approval requests a run waits or waited on, with what Draflow knows of each
+   * (H-A10): whether the create reached the host, a cancel still on its way, when the next
+   * query goes out and how many failed since the host last answered one. The operation ID
+   * and the host's request ID let an operator find the request in the host. Answers and
+   * reasons stay in the host.
+   */
+  private approvals(runId: string) {
+    return this.sql(
+      `SELECT operationId,approvalStepId,occurrence,requestId,createState,cancelState,queryAt,queryFailures,decision
+      FROM approval_bindings WHERE runId=? ORDER BY operationId,approvalStepId,occurrence`,
+    )
+      .all(runId)
+      .map(({ decision, ...binding }) => ({
+        ...binding,
+        result: decision === null ? null : ((JSON.parse(String(decision)) as { result?: string }).result ?? null),
+      }));
+  }
+  /**
+   * The ledger's observations for operators (D-C1-5, the proposal's §12.3), read only when
+   * the operator API asks: the monitor's sampling reads `metrics()` alone. Ages are in
+   * milliseconds from the ledger's clock; each comes with the run it was measured on, so an
+   * operator opens that run's detail for its operation and tenant instead of reading them
+   * off a label. Totals count from the ledger's upgrade to version 11.
+   */
+  observations() {
+    const now = this.now();
+    const age = (stamp: Value | undefined) => (stamp == null ? 0 : Math.max(0, now - Number(stamp)));
+    // A run waits on an approval while its host wait holds the binding's key unanswered.
+    const approvalWaits = `FROM continuations c JOIN approval_bindings b ON b.idempotencyKey=c.token
+      JOIN runs r ON r.runId=c.runId WHERE c.mode='host' AND c.response IS NULL AND r.state='waiting'`;
+    const approvals = this.sql(
+      `SELECT count(*) AS n, count(*) FILTER (WHERE b.queryFailures>0) AS failing ${approvalWaits}`,
+    ).get()!;
+    // Since its latest wait began: the run's newest waiting transition, read by index per run.
+    // A run with none sorts last on both databases. The alias is ordered on outside its
+    // query, as PostgreSQL requires.
+    const oldestApproval = this.sql(
+      `SELECT runId,since FROM (SELECT c.runId,(SELECT max(t.at) FROM transitions t
+      WHERE t.runId=c.runId AND t.reason='waiting:host:approval') AS since ${approvalWaits}) w
+      ORDER BY since IS NULL,since,runId LIMIT 1`,
+    ).get();
+    const cancels = this.sql("SELECT count(*) AS n FROM approval_bindings WHERE cancelState='requested'").get()!;
+    // Event and timer waits past their due time that the scheduler has not answered yet.
+    const due = "FROM continuations WHERE mode IN ('event','time') AND response IS NULL AND dueAt<=?";
+    const overdue = this.sql(`SELECT count(*) AS n ${due}`).get(now)!;
+    const oldestDue = this.sql(`SELECT runId,dueAt ${due} ORDER BY dueAt,runId LIMIT 1`).get(now);
+    // A wait that has its answer, in a run no worker has taken up again yet. Child and page
+    // continuations have no token: they are not waits.
+    const resumed = this.sql(
+      `SELECT runId,since FROM (SELECT r.runId,(SELECT max(t.at) FROM transitions t WHERE t.runId=r.runId) AS since
+      FROM runs r JOIN continuations c ON c.runId=r.runId
+      WHERE r.state='queued' AND c.response IS NOT NULL AND c.token<>'') w
+      ORDER BY since IS NULL,since,runId LIMIT 1`,
+    ).get();
+    const totals = Object.fromEntries(
+      this.sql('SELECT name,value FROM ledger_counters').all().map(({ name, value }) => [String(name), Number(value)]),
+    );
+    const total = (name: string) => totals[name] ?? 0;
+    return {
+      approvalWaits: Number(approvals.n),
+      oldestApprovalWaitMs: age(oldestApproval?.since),
+      oldestApprovalRun: oldestApproval?.runId ?? null,
+      approvalQueriesFailing: Number(approvals.failing),
+      approvalCancelsPending: Number(cancels.n),
+      overdueWaits: Number(overdue.n),
+      overdueWaitMs: age(oldestDue?.dueAt),
+      overdueWaitRun: oldestDue?.runId ?? null,
+      resumeLagMs: age(resumed?.since),
+      resumeLagRun: resumed?.runId ?? null,
+      duplicates: {
+        deliveries: total('duplicate:delivery'),
+        businessDeliveries: total('duplicate:businessDelivery'),
+        approvalDecisions: total('duplicate:approvalDecision'),
+      },
+      versionConflicts: {
+        hostCommands: total('conflict:hostCommand'),
+        operator: total('conflict:operator'),
+      },
+    };
+  }
   execute(host: NodeHost, principal: Identity, q: Record<string, unknown>): unknown {
     if (!host.organization || principal.organization !== host.organization || !validPolicy(principal))
       return deny(403);
@@ -323,6 +406,11 @@ export class OperatorStore {
               'SELECT 1 FROM runs WHERE runId=? UNION ALL SELECT 1 FROM publications WHERE workflowId=? LIMIT 1',
             ).get(target, target);
             const status = error instanceof OperatorError ? error.status : 400;
+            // A decision taken on a detail that has changed since, or a request ID reused.
+            if (status === 409)
+              this.sql(
+                'INSERT INTO ledger_counters VALUES(?,1) ON CONFLICT(name) DO UPDATE SET value=ledger_counters.value+1',
+              ).run('conflict:operator');
             this.sql('INSERT INTO operator_audit VALUES(?,?,?,?,?,?,?,?,?,?)').run(
               'rejected:' + randomUUID(),
               field(principal.actor),
@@ -364,7 +452,7 @@ export class OperatorStore {
           const detail = this.detail(host, field(q.id));
           return { ...detail, guidance: this.guidance(host, detail, allowed) };
         }
-        if (op === 'metrics') return this.metrics();
+        if (op === 'metrics') return { ...this.metrics(), ...this.observations() };
         if (op === 'history')
           return this.sql(
             'SELECT id,workflowId,startedAt,status FROM history WHERE workflowId=? ORDER BY startedAt DESC,rowid DESC LIMIT 50',

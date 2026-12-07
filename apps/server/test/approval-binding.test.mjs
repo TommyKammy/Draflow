@@ -108,7 +108,13 @@ test('an approval wait saves its binding with a key fixed by organization and re
   const queryAt = Number(binding.queryAt);
   assert.ok(queryAt >= before + 3_600_000 && queryAt <= after + 3_600_000, 'the host setting decides the query time');
   assert.deepEqual(
-    { ...binding, occurrence: Number(binding.occurrence), policyRevision: Number(binding.policyRevision), queryAt },
+    {
+      ...binding,
+      occurrence: Number(binding.occurrence),
+      policyRevision: Number(binding.policyRevision),
+      queryAt,
+      queryFailures: Number(binding.queryFailures),
+    },
     {
       ...req,
       runId: id,
@@ -120,6 +126,7 @@ test('an approval wait saves its binding with a key fixed by organization and re
       decision: null,
       cancelState: null,
       queryAt,
+      queryFailures: 0,
     },
   );
   assert.deepEqual(host.transitions(id).map((row) => row.reason), ['waiting:host:approval']);

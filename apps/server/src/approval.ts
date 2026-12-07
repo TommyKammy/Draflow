@@ -4,6 +4,13 @@ import { createHash } from 'node:crypto';
 import type { ApprovalWaitRequest } from '@draflow/human-task';
 
 /**
+ * Version 11 (C1-07): the cancels still on their way to the host, which operators count.
+ * `queryFailures` is the number of queries that failed since the host last answered one.
+ */
+export const approvalObservationIndex =
+  "CREATE INDEX IF NOT EXISTS approvalCancelRequested ON approval_bindings(runId) WHERE cancelState='requested';";
+
+/**
  * One row per approval request, keyed by the operation, step and occurrence. A run
  * attaches to it when it waits. A decision that arrives first is held in a row with
  * no run yet. Organization is not a column: the ledger is bound to one.
@@ -22,8 +29,10 @@ CREATE TABLE IF NOT EXISTS approval_bindings(
   decision TEXT,
   cancelState TEXT,
   queryAt INTEGER,
+  queryFailures INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(operationId, approvalStepId, occurrence));
-CREATE INDEX IF NOT EXISTS approvalBindingRun ON approval_bindings(runId);`;
+CREATE INDEX IF NOT EXISTS approvalBindingRun ON approval_bindings(runId);
+${approvalObservationIndex}`;
 
 /** Most due approval queries one sweep reads and sends. */
 export const APPROVAL_QUERY_BATCH = 100;
