@@ -14,6 +14,7 @@ import {
   canonicalDigest,
   kitRule,
   kitTable,
+  RACE_STOP_MS,
   type ConformanceHost,
   type DecisionEvent,
   type PolicyRef,
@@ -1043,6 +1044,18 @@ describe('kit 0.6.0 (C1-06)', () => {
     const failures = await failed(flawed(() => ({ races: { pauseApply: () => ({ reached: new Promise<void>(() => undefined), release: () => undefined }) } })));
     expect(failures).toEqual(expect.arrayContaining(['business.race-same-row', 'change-set.race']));
   });
+
+  it('fails a case whose apply hangs before the stop, without waiting for that apply', async () => {
+    const hanging = flawed(() => ({
+      races: { pauseApply: () => ({ reached: new Promise<void>(() => undefined), release: () => undefined }) },
+      execute: () => new Promise<never>(() => undefined),
+    }));
+    const started = Date.now();
+    const [result] = await runConformance(hanging, conformanceCases.filter((check) => check.id === 'business.race-same-row'));
+    expect(result!.status).toBe('failed');
+    expect((result!.error as Error).message).toBe(`The apply did not stop within ${RACE_STOP_MS} ms`);
+    expect(Date.now() - started).toBeLessThan(RACE_STOP_MS + 2_000);
+  }, RACE_STOP_MS + 5_000);
 
   it('fails a host that lets an editor publish', async () => {
     const failures = await failed(

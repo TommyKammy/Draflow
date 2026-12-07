@@ -200,7 +200,8 @@ export const RACE_WRITE_MS = 50;
  * Starts `apply` with the host's next apply stopped after its checks (`races.pauseApply`),
  * makes `write` there, and lets the apply go on once the write has settled, or after
  * `RACE_WRITE_MS` when the host makes the write wait for the apply (S-03). Returns both
- * outcomes. Fails when the apply settles or hangs without stopping.
+ * outcomes. Fails when the apply settles without stopping, or has not stopped within
+ * `RACE_STOP_MS`; then it does not wait for that apply to end.
  */
 export async function raced<A, W>(
   host: ConformanceHost,
@@ -221,7 +222,8 @@ export async function raced<A, W>(
   clearTimeout(timer);
   if (where !== 'stopped') {
     stop.release();
-    await applying.catch(() => undefined);
+    // An apply that hangs is left behind, so that the case fails now and the next case runs.
+    applying.catch(() => undefined);
     throw new Error(
       where === 'settled' ? 'The apply finished without stopping where races.pauseApply put it' : `The apply did not stop within ${RACE_STOP_MS} ms`,
     );
