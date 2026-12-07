@@ -164,6 +164,60 @@ for (const driver of DRIVERS) {
     assert.equal((await kit.record(tenantId)).subject, requested.value);
   });
 
+  // I-02, H-A04, H-A08 (C1-04): an operator's redrive recovers the run after the apply. The
+  // calendar send waits for a credential the host withholds, so the run fails with nothing
+  // sent; the redrive sends it once, and neither the approval nor the apply runs again.
+  test(`${driver.name}: an operator redrive after the apply sends the calendar once and applies nothing again`, { skip: driver.skip }, async (t) => {
+    const credential = { available: false };
+    let organization;
+    const created = countedApprovals();
+    // Read when a worker opens: the first worker opens before the tenant exists, without it.
+    const host = {
+      get httpAuth() {
+        return organization && {
+          organization,
+          grants: [{ id: 'calendar', workflowId: WORKFLOW_ID, nodeId: 'calendar', origin: new URL(CALENDAR).origin, kind: 'bearer' }],
+          resolve: async () => (credential.available ? 'calendar-secret' : undefined),
+        };
+      },
+    };
+    const context = await setup(t, { driver, adapter: created.wrap, host });
+    const { kit, remote, tenantId } = context;
+    organization = tenantId;
+    await context.stop();
+    context.start();
+    const workflow = structuredClone(context.workflow);
+    const calendar = workflow.nodes.find((node) => node.id === 'calendar');
+    Object.assign(calendar.parameters, { allowRedrive: true, authentication: 'credential' });
+    calendar.credentials = { httpAuth: 'calendar' };
+    context.worker.host.activate(WORKFLOW_ID, context.worker.host.publish(workflow));
+
+    const requested = await request(context, 21);
+    await answer(context, requested.requestId, 'approve');
+    await pump(context.worker);
+    await until(() => context.worker.host.receipt(requested.runId).outcome === 'error');
+    assert.equal(remote.to(CALENDAR).length, 0, 'the calendar send never left the host');
+    assert.equal((await eventsOf(context, requested.operationId)).length, 1, 'applied before the failure');
+
+    credential.available = true;
+    const operator = { organization: tenantId, actor: 'operator', role: 'operator' };
+    const detail = context.worker.host.operate(operator, { op: 'detail', id: requested.runId });
+    const action = detail.guidance.actions.find((entry) => entry.op === 'redrive');
+    assert.equal(action?.node, 'calendar');
+    const redrive = { op: 'redrive', target: requested.runId, failure: action.failure, reason: 'incident-recovery', request: randomUUID(), version: detail.version };
+    const attempt = context.worker.host.operate(operator, redrive);
+    await finished(context, requested.runId);
+    assert.equal(context.worker.host.receipt(requested.runId).outcome, 'success');
+    assert.equal(context.worker.host.operate(operator, redrive), attempt, 'the same request answers with its attempt');
+
+    assert.deepEqual(created.created, [requested.operationId], 'one approval request');
+    assert.equal((await eventsOf(context, requested.operationId)).length, 1, 'not applied again');
+    assert.equal(remote.keys(CALENDAR).length, 1, 'one calendar send');
+    const reflections = await kit.commands.reflections(tenantId, requested.operationId);
+    assert.deepEqual(reflections.map((entry) => entry.reference), ['cal-1']);
+    assert.equal((await kit.record(tenantId)).subject, requested.value);
+  });
+
   // I-03: a send the calendar refused, settled by the operator.
   test(`${driver.name}: a calendar send that failed waits for the operator; notApplied resends it with the same key`, { skip: driver.skip }, async (t) => {
     const context = await setup(t, { driver });
