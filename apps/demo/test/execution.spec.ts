@@ -37,6 +37,7 @@ test('previous nodes exclude the target and subsequent steps reuse HTTP until cl
   await expect(page.getByRole('status')).toHaveText('Fetch · 1 item');
   await expect(log.locator('summary')).toHaveCount(2);
   const fetch = log.locator('details').filter({ hasText: 'Fetch · Run 0' });
+  await log.getByRole('button', { name: 'Execution log' }).click();
   await fetch.locator('summary').click();
   await expect(fetch.locator('code')).toContainText('"call": 1');
   for (let i = 0; i < 2; i++) {
@@ -66,6 +67,7 @@ for (const action of ['stop', 'switch'] as const) {
     const log = page.getByRole('region', { name: 'Execution log' });
     const fetch = log.locator('details').filter({ hasText: 'Fetch · Run 0' });
     await expect(fetch.locator('summary')).toContainText('running · In 1');
+    await log.getByRole('button', { name: 'Execution log' }).click();
     await fetch.locator('summary').click();
     await expect(fetch.locator('code')).toContainText('"input"');
     await expect.poll(() => state.evaluate(s => s.calls)).toBe(1);

@@ -1,0 +1,42 @@
+:root {
+  color-scheme: light dark;
+  font: 15px/1.5 system-ui, sans-serif;
+  background: light-dark(#f5f7f3, #18201c);
+  color: CanvasText;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+.workspace-bar {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(18px, 4vw, 54px);
+  padding-inline: max(16px, calc((100% - 84rem) / 2));
+  background: #193c33;
+  color: white;
+}
+h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 21px; letter-spacing: -.04em }
+h1::before { content: ""; width: 16px; height: 16px; background: conic-gradient(#a7dfb8 75%, transparent 0); border-radius: 3px }
+nav { display: flex; gap: 18px }
+nav a { color: #d4e4da; padding: 15px 2px; text-decoration: none }
+nav a[aria-current] { color: white; box-shadow: inset 0 -3px #a7dfb8 }
+main { max-width: 88rem; margin: auto; padding: clamp(12px, 2vw, 28px) clamp(12px, 3vw, 36px) }
+form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px }
+label { font-weight: 600 }
+select, button { font: inherit; padding: 6px 10px; border: 1px solid color-mix(in srgb, CanvasText 25%, Canvas); border-radius: 6px; background: Canvas; color: CanvasText }
+button { cursor: pointer }
+#host-status { font-size: 13px; margin: 0 0 10px }
+#return-original { margin-bottom: 10px }
+
+/* Keep the first output in sight in the demo. Embedded hosts size their own canvas. */
+draflow-editor::part(canvas) { flex-basis:clamp(260px, 38dvh, 440px) }
+@media (max-width: 600px) {
+  draflow-editor::part(canvas) { flex-basis:clamp(250px, 35dvh, 310px) }
+  draflow-editor::part(view-controls) {
+    position:static;
+    align-self:flex-start;
+    margin:2px 8px;
+    padding:0;
+    border:0;
+    box-shadow:none;
+  }
+}

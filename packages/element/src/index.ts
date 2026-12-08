@@ -2,6 +2,7 @@ import { executionHistory } from './execution-history.js';
 import { recordExecution } from './record-execution.js';
 import { commandPalette } from './command-palette.js';
 import { groupDialog } from './group-dialog.js';
+import { notesOf } from './store/notes.js';
 import { noteDialog } from './sticky.js';
 import {
   createId, ExecutionEngine, NodeRegistry, buildGraph, createWorkflow, downstreamOf, upstreamOf,
@@ -71,6 +72,8 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   // `ports` breaks a multi-output node's result down by branch, e.g. If → True 0 · False 1.
   let summary: { node?: string; count: number; ports?: { key: string; index: number; label?: string; repeated?: boolean; count: number }[] } | undefined;
   let failure: string | undefined;
+  let failedNode: Workflow['nodes'][number] | undefined;
+  let staleOutput = false;
 
   const style = document.createElement('style');
   style.textContent = styles;
@@ -86,6 +89,11 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   outputTitle.textContent = labels.output;
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
+  const badge = document.createElement('span');
+  badge.className = 'result-badge';
+  const resultHeading = document.createElement('div');
+  resultHeading.className = 'result-heading';
+  resultHeading.append(outputTitle, badge);
   const output = document.createElement('pre');
   const stopButton = tool(stop);
   header.append(title, button, stopButton);
@@ -260,13 +268,21 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   // The canvas fills the space between the header and the results; tools float over it.
   const stage = document.createElement('div');
   stage.className = 'canvas-stage';
-  stage.append(canvas.panel, tools, add);
+  const manual = catalog.find(type => type.type === 'draflow.manualTrigger' && !type.meta.hidden);
+  const start = tool(() => {
+    if (manual && !workflow.nodes.length) commit({ type: 'add', nodeType: manual, position: canvas.centerPoint() });
+  });
+  start.className = 'empty-start primary';
+  stage.append(canvas.panel, tools, add, start);
   const results = document.createElement('section');
   results.className = 'results';
   const outputArea = document.createElement('div');
   outputArea.className = 'results-output';
-  outputArea.append(outputTitle, status, output);
-  results.append(log.panel, outputArea);
+  const inspectFailure = tool(() => {
+    if (failedNode) details.open(failedNode.id);
+  });
+  outputArea.append(resultHeading, status, output, inspectFailure);
+  results.append(outputArea, log.panel);
   shell.append(palette.dialog, header, stage, results, groupForm.dialog, sticky.dialog, wiring.dialog, creator.dialog, details.dialog);
   // Public `::part()` names. Keep these stable: hosts style the editor through them.
   const parts: [Element, string][] = [[shell, 'editor'], [header, 'header'], [title, 'title'], [button, 'run-button'],
@@ -296,6 +312,8 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     const ja = shell.lang === 'ja';
     const t = translator(locale());
     labelButton(commands, 'search', t('Command palette'));
+    start.hidden = !manual || !canEdit() || workflow.nodes.length > 0 || notesOf(workflow)?.length !== 0;
+    start.textContent = ja ? '＋ 手動実行から始める' : '+ Start with a manual trigger';
     tools.hidden = readonly;
     add.hidden = backward.hidden = forward.hidden = readonly;
     labelButton(add, 'plus', selectedEdge ? (ja ? '接続にノードを挿入' : 'Insert node') : (ja ? 'ノードを追加' : 'Add node'));
@@ -374,12 +392,13 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
         }
         for (const id of newlyDirty) dirty.add(id);
       }
-      log.reset(!!cached || previewInputs.size > 0);
+      staleOutput = staleOutput || !!summary;
+      log.reset(staleOutput || !!cached || previewInputs.size > 0);
       displayed.clear();
       details.refreshData();
       canvas.scene.resetRun();
-      output.textContent = '';
       summary = undefined;
+      failedNode = undefined;
       failure = undefined;
     }
     if (source === 'undo' || source === 'redo') details.close();
@@ -416,9 +435,15 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
 
   function refresh() {
     outputTitle.textContent = labels.output;
+    badge.hidden = !summary;
+    badge.textContent = translator(locale())('success');
+    inspectFailure.hidden = !failure || !failedNode;
+    if (failedNode) inspectFailure.textContent = locale() === 'ja' ? failedNode.name + ' を開く' : 'Open ' + failedNode.name;
     status.textContent = active ? labels.running : failure ?? (summary
       ? [summary.node, ...(summary.ports?.map(p => portName(p) + ' ' + labels.count(p.count)) ?? [labels.count(summary.count)])]
         .filter(Boolean).join(' · ')
+      : staleOutput ? (locale() === 'ja' ? '編集前の出力です。再実行すると更新します。' : 'Output before edits. Run again to update.')
+      : manual && !readonly && !workflow.nodes.length ? (locale() === 'ja' ? '開始ノードを追加すると実行できます。' : 'Add a trigger to run the workflow.')
       : labels.empty);
     updateButton();
     archive?.updateCopy();
@@ -442,8 +467,10 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     creator.dialog.close();
     canvas.setWorkflow(workflow);
     canvas.scene.resetRun();
+    failedNode = undefined;
     failure = undefined;
     summary = undefined;
+    staleOutput = false;
     output.textContent = '';
     refresh();
   }
@@ -470,6 +497,10 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   }
 
   function showResult(result: RunResult) {
+    if (result.status === 'error') {
+      const failed = [...displayed.values()].find(task => task.status === 'error');
+      failedNode = failed && workflow.nodes.find(node => node.id === failed.nodeId);
+    }
     if (result.status !== 'success') {
       failure = result.error?.message ?? result.status;
       return;
@@ -507,8 +538,10 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     previewInputs.clear();
     log.reset();
     canvas.scene.resetRun();
+    staleOutput = false;
     output.textContent = '';
     summary = undefined;
+    failedNode = undefined;
     failure = undefined;
     details.refreshData();
     refresh();
@@ -554,7 +587,9 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
     displayed.clear();
     previewInputs.clear();
     canvas.scene.resetRun();
+    staleOutput = false;
     output.textContent = '';
+    failedNode = undefined;
     failure = undefined;
     summary = undefined;
     details.refresh();
@@ -634,6 +669,9 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
 
   button.onclick = () => {
     try { run(); } catch (error) {
+      summary = undefined;
+      failedNode = undefined;
+      staleOutput = false;
       output.textContent = '';
       failure = String(error);
       refresh();

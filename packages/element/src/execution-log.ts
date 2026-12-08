@@ -15,6 +15,15 @@ export function executionLog(clearExecution: () => void, t: Translate) {
   clear.type = 'button';
   clear.onclick = clearExecution;
   const list = document.createElement('div');
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  list.hidden = info.hidden = true;
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.onclick = () => {
+    list.hidden = info.hidden = !list.hidden;
+    toggle.setAttribute('aria-expanded', String(!list.hidden));
+  };
+  title.append(toggle);
   panel.append(title, info, list, clear);
   const rows = new Map<string, (task?: TaskData, terminal?: string) => void>();
 
@@ -22,7 +31,7 @@ export function executionLog(clearExecution: () => void, t: Translate) {
   let summary: { name: string; id: string | undefined; state: string; detail?: string } | undefined;
   function setLocale(next: typeof t) {
     t = next;
-    title.textContent = t('Execution log');
+    toggle.textContent = t('Execution log');
     panel.setAttribute('aria-label', title.textContent);
     clear.textContent = t('Clear execution');
     renderInfo();
