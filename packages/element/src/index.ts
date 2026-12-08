@@ -498,8 +498,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
 
   function showResult(result: RunResult) {
     if (result.status === 'error') {
-      const failed = [...displayed.values()].find(task => task.status === 'error');
-      failedNode = failed && workflow.nodes.find(node => node.id === failed.nodeId);
+      failedNode = workflow.nodes.find(node => node.id === result.failedNodeId);
     }
     if (result.status !== 'success') {
       failure = result.error?.message ?? result.status;

@@ -176,6 +176,8 @@ export interface RunResult {
   startedAt: number;
   stoppedAt: number;
   runData: RunData;
+  /** The node whose failure stopped this run, when the error came from a task. */
+  failedNodeId?: string;
   error?: SerializedError;
 }
 
