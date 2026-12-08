@@ -321,6 +321,7 @@ test('a version 10 ledger is upgraded to 11 when it is opened', async (t) => {
   const older = [
     'ALTER TABLE approval_bindings DROP COLUMN queryFailures',
     'DROP INDEX approvalCancelRequested',
+    'DROP INDEX approvalQueryDue',
     'DROP TABLE ledger_counters',
   ];
   const before = ledger();
@@ -336,11 +337,15 @@ test('a version 10 ledger is upgraded to 11 when it is opened', async (t) => {
   const upgraded = ledger();
   assert.equal(upgraded.operators.observations().approvalQueriesFailing, 0);
   assert.deepEqual(upgraded.operators.observations().versionConflicts, { hostCommands: 0, operator: 0 });
-  if (postgres) assert.equal(Number(upgraded.shared.prepare('SELECT version FROM ledger_version').get().version), 11);
+  if (postgres) {
+    assert.equal(Number(upgraded.shared.prepare('SELECT version FROM ledger_version').get().version), 11);
+    assert.ok(upgraded.shared.raw(`SELECT to_regclass('"approvalQueryDue"') AS idx`).rows[0].idx);
+  }
   upgraded.close();
   if (!postgres) {
     const file = new DatabaseSync(path);
     assert.equal(file.prepare('PRAGMA user_version').get().user_version, 11);
+    assert.ok(file.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='approvalQueryDue'").get());
     assert.ok(file.prepare("SELECT 1 FROM pragma_table_info('approval_bindings') WHERE name='queryFailures'").get());
     file.close();
   }

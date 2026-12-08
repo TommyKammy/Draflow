@@ -1,4 +1,4 @@
-import { approvalObservationIndex, approvalSchema } from './approval.js';
+import { approvalObservationIndex, approvalQueryIndex, approvalSchema } from './approval.js';
 import { hostCommandSchema } from './host-command.js';
 import { operationEffectSchema } from './operation-effects.js';
 import { businessAttemptsSchema, businessSchema } from './business.js';
@@ -257,7 +257,7 @@ export class PostgresDatabase {
           ),
         );
       }
-      this.raw(identifiers(temporaryWebhookTable.replaceAll('INTEGER', 'BIGINT')));
+      this.raw(identifiers(temporaryWebhookTable.replaceAll('INTEGER', 'BIGINT') + approvalQueryIndex));
       this.commit();
     } catch (error) {
       this.close();
@@ -268,10 +268,15 @@ export class PostgresDatabase {
     if (this.#closed) throw Error('Closed PostgreSQL session');
     Atomics.store(this.#signal, 0, 0);
     this.#port.postMessage({ sql, values });
-    if (Atomics.wait(this.#signal, 0, 0, 20000) === 'timed-out') {
-      this.close();
-      queueMicrotask(() => this.onDisconnect?.());
-      throw Error('PostgreSQL unavailable; transaction outcome requires verification');
+    // A previous notify may wake this request after its flag was reset. Only
+    // the worker's store (after posting this reply) means the reply is ready.
+    const deadline = performance.now() + 20000;
+    while (Atomics.load(this.#signal, 0) === 0) {
+      if (Atomics.wait(this.#signal, 0, 0, deadline - performance.now()) === 'timed-out') {
+        this.close();
+        queueMicrotask(() => this.onDisconnect?.());
+        throw Error('PostgreSQL unavailable; transaction outcome requires verification');
+      }
     }
     const reply = receiveMessageOnPort(this.#port)?.message as Result | undefined;
     if (!reply || reply.error) throw Error(reply?.error ?? 'PostgreSQL session failed');

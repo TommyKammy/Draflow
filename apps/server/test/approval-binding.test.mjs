@@ -98,15 +98,15 @@ test('an approval wait saves its binding with a key fixed by organization and re
   const host = open({ approvalQueryMs: 3_600_000 });
   host.activate('approval', host.publish(flow));
   const req = request();
-  const before = Date.now();
   const id = start(host, req);
   // The host sends the create request right after saving; this port never answers it.
   await until(() => host.approvalBinding(id)?.createState === 'sent');
-  const after = Date.now();
 
   const binding = host.approvalBinding(id);
   const queryAt = Number(binding.queryAt);
-  assert.ok(queryAt >= before + 3_600_000 && queryAt <= after + 3_600_000, 'the host setting decides the query time');
+  const transitions = host.transitions(id);
+  assert.deepEqual(transitions.map((row) => row.reason), ['waiting:host:approval']);
+  assert.equal(queryAt - Number(transitions[0].at), 3_600_000, 'the host setting decides the query time');
   assert.deepEqual(
     {
       ...binding,
@@ -129,7 +129,6 @@ test('an approval wait saves its binding with a key fixed by organization and re
       queryFailures: 0,
     },
   );
-  assert.deepEqual(host.transitions(id).map((row) => row.reason), ['waiting:host:approval']);
 });
 
 // H-A04, X-10: no generic resume (token, timer, operator) reaches an approval wait.
