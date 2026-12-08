@@ -25,6 +25,14 @@ test('logical organization owns its SQLite file', async (t) => {
   assert.throws(() => new NodeHost(path, { registry, organization: 'b' }), /organization/);
   assert.throws(() => new NodeHost(path, { registry }), /organization/);
 });
+test('an earlier wake does not consume the next PostgreSQL reply', { skip: !url }, (t) => {
+  const db = new PostgresDatabase({ organization: dir(t), connectionString: url });
+  t.after(() => db.close());
+  // The preceding request's notify can arrive after the caller resets the flag.
+  t.mock.method(Atomics, 'wait', () => 'ok', { times: 1 });
+  assert.equal(db.raw('SELECT 42 AS answer FROM pg_sleep(0.05)').rows[0].answer, 42);
+  assert.equal(db.raw('SELECT 43 AS answer').rows[0].answer, 43);
+});
 test('shared ledger separates identical workflow, event and credential names', { skip: !url }, async (t) => {
   const base = dir(t);
   const hosts = [];

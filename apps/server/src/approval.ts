@@ -10,6 +10,10 @@ import type { ApprovalWaitRequest } from '@draflow/human-task';
 export const approvalObservationIndex =
   "CREATE INDEX IF NOT EXISTS approvalCancelRequested ON approval_bindings(runId) WHERE cancelState='requested';";
 
+// The scheduler reads the earliest confirmed requests that still lack a decision.
+export const approvalQueryIndex =
+  "CREATE INDEX IF NOT EXISTS approvalQueryDue ON approval_bindings(queryAt) WHERE createState='confirmed' AND decision IS NULL AND requestId IS NOT NULL;";
+
 /**
  * One row per approval request, keyed by the operation, step and occurrence. A run
  * attaches to it when it waits. A decision that arrives first is held in a row with
@@ -32,7 +36,8 @@ CREATE TABLE IF NOT EXISTS approval_bindings(
   queryFailures INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(operationId, approvalStepId, occurrence));
 CREATE INDEX IF NOT EXISTS approvalBindingRun ON approval_bindings(runId);
-${approvalObservationIndex}`;
+${approvalObservationIndex}
+${approvalQueryIndex}`;
 
 /** Most due approval queries one sweep reads and sends. */
 export const APPROVAL_QUERY_BATCH = 100;
