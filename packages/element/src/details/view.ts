@@ -391,7 +391,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
     const tasks = actions.tasks(id).filter(Boolean);
     if (!tasks.some(t => t.runIndex === runIndex)) runIndex = tasks.at(-1)?.runIndex ?? -1;
     runChoice.replaceChildren();
-    if (tasks.length) runChoice.append(choice(t('Run index'), tasks.map(task => [String(task.runIndex), t('Run') + ' ' + task.runIndex]),
+    if (tasks.length > 1) runChoice.append(choice(t('Run index'), tasks.map(task => [String(task.runIndex), t('Run') + ' ' + task.runIndex]),
       String(runIndex), v => {
         runIndex = Number(v); inputPanel.reset(); outputPanel.reset(); clearMapping();
         refreshData();

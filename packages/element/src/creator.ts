@@ -13,6 +13,26 @@ const words = {
     trigger: 'トリガー', core: '基本', transform: '変換', flow: 'フロー', network: 'ネットワーク', human: '手動操作' },
 };
 
+// Keep the registry label available to users who know the canonical node name.
+const japaneseDescriptions: Record<string, string> = {
+  'draflow.manualTrigger': '手動で開始',
+  'draflow.if': '条件で分岐',
+  'draflow.filter': '条件に合う項目に絞り込み',
+  'draflow.set': 'フィールドの値を設定・編集',
+  'draflow.merge': '入力を結合',
+  'draflow.httpRequest': 'HTTP リクエストを送信',
+  'draflow.schedule': '日時や間隔を指定して開始',
+  'draflow.webhook': 'Webhook を受信して開始',
+  'draflow.aggregate': '項目を集計',
+  'draflow.splitOut': '配列を項目に分割',
+  'draflow.wait': '時間やイベントを待機',
+  'draflow.call': '公開済みワークフローを呼び出す',
+  'draflow.childInput': '子ワークフローの入力',
+  'draflow.return': '項目を返す',
+  'draflow.pages': 'ページ単位で取得',
+  'draflow.noOp': '入力をそのまま渡す',
+};
+
 /** Where a node added from a port will connect, shown as `node › port`. */
 export interface CreatorSource { node: string; port: string }
 
@@ -85,7 +105,7 @@ export function createNodeCreator(types: NodeType[], choose: (type: NodeType, pl
     results.replaceChildren();
     const query = search.value.trim().toLowerCase();
     const matches = candidates.filter(t => (!category || category === t.meta.category) &&
-      [t.meta.label, t.type, t.meta.description, ...(t.meta.tags ?? [])].some(s => s?.toLowerCase().includes(query)));
+      [t.meta.label, t.type, t.meta.description, labels === words.ja ? japaneseDescriptions[t.type] : undefined, ...(t.meta.tags ?? [])].some(s => s?.toLowerCase().includes(query)));
     function group(name: string, nodes: NodeType[]) {
       if (!nodes.length) return;
       const title = document.createElement('h3');
@@ -105,10 +125,11 @@ export function createNodeCreator(types: NodeType[], choose: (type: NodeType, pl
         const name = document.createElement('strong');
         name.textContent = type.meta.label;
         text.append(name);
-        if (type.meta.description) {
+        const help = (labels === words.ja && japaneseDescriptions[type.type]) || type.meta.description;
+        if (help) {
           const description = document.createElement('small');
           description.id = 'creator-' + type.type.replace(/[^\w-]/g, '-');
-          description.textContent = type.meta.description;
+          description.textContent = help;
           item.setAttribute('aria-describedby', description.id);
           text.append(description);
         }

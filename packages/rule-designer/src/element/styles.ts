@@ -4,7 +4,7 @@
  * (docs/rule-designer.md); everything below reads the private tokens set on `.designer`.
  */
 export const styles = `
-  :host { display:block }
+  :host { display:block; container-type:inline-size }
   :host([hidden]) { display:none }
   .designer { --surface:var(--draflow-background, Canvas); --text:var(--draflow-text, CanvasText);
     --accent:var(--draflow-accent, #1f6f50); --on-accent:var(--draflow-on-accent, #fff);
@@ -71,6 +71,8 @@ export const styles = `
     overflow-wrap:anywhere; background:color-mix(in srgb, var(--text) 5%, var(--surface)); border-radius:6px }
   .empty { color:var(--muted); font-size:13px }
   .rows { gap:12px }
+  /* Keep native focus and find-in-page for every row; defer layout of offscreen controls. */
+  .rows > li { content-visibility:auto; contain-intrinsic-block-size:auto 24rem }
   [part~=row] { padding:12px; border:1px solid var(--line); border-radius:8px }
   [part~=row] h4 { margin:0; font-size:14px; font-weight:600 }
   [part~=row] h5 { margin:12px 0 6px; font-size:12px; font-weight:600; color:var(--muted) }
@@ -132,4 +134,18 @@ export const styles = `
   .facts { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:8px 0; font-size:13px }
   .facts dt { color:var(--muted) }
   .facts dd { margin:0; overflow-wrap:anywhere }
+  .rule-workspace { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:20px; align-items:start }
+  .rule-workspace > [part~=simulator] { margin-top:12px; border:1px solid var(--line); border-radius:8px; padding:12px }
+  .rule-workspace > [part~=simulator] > h3 { margin-top:0 }
+  .view-switch { display:none }
+  .designer :is(fieldset, label, li) { min-inline-size:0 }
+  [part~=manage] { overflow-x:auto }
+  @container (max-width: 700px) {
+    .rule-workspace { display:block }
+    .view-switch { display:flex; gap:6px; margin-top:12px }
+    .view-switch [aria-pressed=true] { background:var(--accent); color:var(--on-accent) }
+    [data-view=edit] > [part~=simulator], [data-view=test] > .definition-pane { display:none }
+    [part~=condition] > .actions { flex:1 1 100% }
+    .designer select { max-inline-size:100% }
+  }
 `;

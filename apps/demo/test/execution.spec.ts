@@ -37,6 +37,7 @@ test('previous nodes exclude the target and subsequent steps reuse HTTP until cl
   await expect(page.getByRole('status')).toHaveText('Fetch · 1 item');
   await expect(log.locator('summary')).toHaveCount(2);
   const fetch = log.locator('details').filter({ hasText: 'Fetch · Run 0' });
+  await log.getByRole('button', { name: 'Execution log' }).click();
   await fetch.locator('summary').click();
   await expect(fetch.locator('code')).toContainText('"call": 1');
   for (let i = 0; i < 2; i++) {
@@ -66,6 +67,7 @@ for (const action of ['stop', 'switch'] as const) {
     const log = page.getByRole('region', { name: 'Execution log' });
     const fetch = log.locator('details').filter({ hasText: 'Fetch · Run 0' });
     await expect(fetch.locator('summary')).toContainText('running · In 1');
+    await log.getByRole('button', { name: 'Execution log' }).click();
     await fetch.locator('summary').click();
     await expect(fetch.locator('code')).toContainText('"input"');
     await expect.poll(() => state.evaluate(s => s.calls)).toBe(1);
@@ -105,6 +107,24 @@ test('upstream HTTP failure is visible inside the destination dialog and in its 
   await expect(page.getByRole('status')).toContainText('503');
   const row = page.locator('summary').filter({ hasText: 'Fetch · Run 0' });
   await expect(row).toContainText(/error · In 1 · Out 0 · [\d.]+ ms.*mock error/);
+});
+
+test('opens the node that stopped the run after an earlier HTTP failure was handled', async ({ page }) => {
+  await mockHttp(page, 'error');
+  await page.evaluate(() => {
+    const editor = document.querySelector('draflow-editor')!;
+    const workflow = editor.workflow!;
+    const first = workflow.nodes.find(node => node.id === 'http')!;
+    const fatal = { ...first, id: 'fatal', name: 'Final request' };
+    first.settings = { onError: 'continue' };
+    workflow.nodes.push(fatal);
+    workflow.connections.find(edge => edge.id === 'after-http')!.to.node = fatal.id;
+    editor.workflow = workflow;
+  });
+  await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('503');
+  await page.getByRole('button', { name: 'Open Final request', exact: true }).click({ timeout: 3000 });
+  await expect(page.getByRole('dialog', { name: 'Final request' })).toBeVisible();
 });
 
 test('a rejected run shows a clearable error and releases the editor for another run', async ({ page }) => {

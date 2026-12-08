@@ -23,7 +23,7 @@ test('docks the node creator on the right with its source, categories and descri
   // Items are named by their label alone and described by their description.
   const merge = dialog.getByRole('button', { name: 'Merge', exact: true });
   await expect(merge).toHaveAttribute('data-category', 'flow');
-  await expect(merge).toHaveAccessibleDescription('Combine items from two inputs');
+  await expect(merge).toHaveAccessibleDescription('入力を結合');
   await expect(merge.locator('.node-icon svg')).toHaveCount(1);
 
   const categories = dialog.getByRole('group', { name: 'カテゴリ' });

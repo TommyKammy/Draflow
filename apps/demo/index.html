@@ -4,20 +4,17 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Draflow · ワークフロー</title>
-    <style>
-      :root { color-scheme: light dark; font: 16px/1.5 "Inter", system-ui, sans-serif }
-      body { margin: 0; background: color-mix(in srgb, CanvasText 3%, Canvas); color: CanvasText }
-      main { max-width: 54rem; margin: auto; padding: clamp(20px, 6vw, 72px) 20px }
-      h1 { margin: 0 0 1rem; font-size: 1.15rem; letter-spacing: -.04em }
-      form { margin-bottom: 1rem }
-      label { display: block; font-weight: 600 }
-      select, button { font: inherit; padding: .35rem .6rem }
-    </style>
+    <link rel="stylesheet" href="./workspace.css">
   </head>
   <body>
-    <main>
+    <header class="workspace-bar">
       <h1>Draflow</h1>
-      <p><a href="./rules.html">ルールの編集（Rule Designer）へ</a></p>
+      <nav aria-label="ワークスペース">
+        <a href="./" aria-current="page">ワークフロー</a>
+        <a href="./rules.html">ルール</a>
+      </nav>
+    </header>
+    <main>
       <form method="get">
         <label for="example">ワークフローを選択</label>
         <select id="example" name="example">

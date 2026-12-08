@@ -344,6 +344,7 @@ export class ExecutionEngine {
     let lastKey = '';
     let status: RunStatus = 'success';
     let error: SerializedError | undefined;
+    let failedNodeId: string | undefined;
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
     run.bus.emit('run:start', {
@@ -575,6 +576,7 @@ export class ExecutionEngine {
         if (task.status === 'error' && (limitError !== undefined || settings.onError === 'stop')) {
           status = 'error';
           error = task.error;
+          failedNodeId = node.id;
           break;
         }
 
@@ -613,6 +615,7 @@ export class ExecutionEngine {
       runData,
     };
     if (error !== undefined) result.error = error;
+    if (failedNodeId !== undefined) result.failedNodeId = failedNodeId;
     run.bus.emit('run:finish', { runId: run.runId, result });
     return result;
   }

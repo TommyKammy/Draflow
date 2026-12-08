@@ -292,6 +292,7 @@ export function defineRuleDesigner(): void {
     #loader: RevisionLoader | undefined;
     /** Published revisions read from the host, by revision: a promise of the revision, or `undefined` when it could not be read. */
     #loaded = new Map<number, { done: boolean; revision: LoadedRevision | undefined; promise: Promise<LoadedRevision | undefined> }>();
+    #workspaceView: 'edit' | 'test' = 'edit';
     /** What the diff compares: a revision number or `draft`, chosen by the user. */
     #compare: { from?: string; to?: string } = {};
     /** The last check before publishing, with the draft and tests it checked; shown only while they are current. */
@@ -308,6 +309,7 @@ export function defineRuleDesigner(): void {
       return draft.status === 'readOnly' ? draft.document : clonePlain(draft.document);
     }
     set definition(value: unknown) {
+      this.#workspaceView = 'edit';
       this.#pending.clear();
       this.#typed.clear();
       this.#report = undefined;
@@ -422,7 +424,10 @@ export function defineRuleDesigner(): void {
         const control = event.target;
         if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(control.value);
         const key = (control as HTMLElement).dataset['focus'];
-        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined) this.#typed.set(key, control.value);
+        if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && key !== undefined) {
+          this.#typed.set(key, control.value);
+          if (key.endsWith('#simValue') && !(event as InputEvent).isComposing) this.#commitSample(key, control, true);
+        }
       });
       root.addEventListener('click', (event) => {
         const button = (event.target as Element).closest?.('button');
@@ -514,6 +519,10 @@ export function defineRuleDesigner(): void {
 
     #clicked(key: string) {
       const [pointer, role] = splitKey(key);
+      if (pointer === 'workspace' && (role === 'edit' || role === 'test')) {
+        this.#workspaceView = role;
+        return this.#render(key);
+      }
       if (role.startsWith('out') || role === 'removeOutput') return this.#clickedOutput(pointer, role);
       if (TABLE_ROLES.has(role)) return this.#clickedTable(pointer, role);
       if (role === 'runTests' || role === 'saveCase' || role === 'useInput') return this.#clickedTests(pointer, role);
@@ -614,7 +623,7 @@ export function defineRuleDesigner(): void {
     }
 
     /** Commits the text of a sample value, as `#commitValue` does a condition's; nothing goes to the host. */
-    #commitSample(key: string, control: HTMLInputElement | HTMLTextAreaElement) {
+    #commitSample(key: string, control: HTMLInputElement | HTMLTextAreaElement, keepTyped = false) {
       const [pointer] = splitKey(key);
       const id = pointer.slice('sample/'.length);
       const field = fieldsOf(this.#draft?.document)[id];
@@ -632,7 +641,7 @@ export function defineRuleDesigner(): void {
       this.#sample = sample;
       this.#saveIssues = undefined;
       this.#pending.delete(key);
-      this.#typed.delete(key);
+      if (!keepTyped) this.#typed.delete(key);
       this.#render();
     }
 
@@ -968,18 +977,25 @@ export function defineRuleDesigner(): void {
       const hit = result?.status === 'matched' && 'hit' in result && result.hit.kind === 'row' ? result.hit.id : undefined;
       // A rule's output presence issues name the schema, but adding or removing the output fixes them.
       const issues = draft.issues.map((issue) => (OUTPUT_PRESENCE.has(issue.reason) ? { ...issue, path: '/then' } : issue));
+      const workspace = (context: Context, ...controls: Array<Node | false>) => [
+        header,
+        h('div', { class: 'view-switch' },
+          ...(['edit', 'test'] as const).map(view => h('button', {
+            type: 'button', 'data-focus': 'workspace#' + view, 'aria-pressed': String(this.#workspaceView === view),
+          }, t(view === 'edit' ? 'Edit definition' : 'Try a sample')))),
+        h('div', { class: 'rule-workspace', 'data-view': this.#workspaceView },
+          h('div', { class: 'definition-pane' }, ...controls), this.#simulator(draft, simulation, context)),
+        this.#manage(draft, context),
+      ];
       if (draft.kind === 'rule') {
         const when = document_['when'];
         const context: Context = { t, editable, fields, placed: placeIssues(issues, [...places(when, '/when'), ...outputPlaces(document_['then'], '/then')]) };
-        return [
-          header,
+        return workspace(context,
           this.#details(document_, context),
           this.#rest(context),
           h('section', { part: 'conditions', 'aria-label': t('Conditions'), 'data-pointer': '/when' }, h('h3', {}, t('When')), this.#condition('/when', when, context, undefined, '')),
           h('section', { part: 'output', 'aria-label': t('Then'), 'data-slot': 'then' }, h('h3', {}, t('Then')), ...this.#outputRoot('/then', document_['then'], context, t('Output'))),
-          this.#simulator(draft, simulation, context),
-          this.#manage(draft, context),
-        ];
+        );
       }
       const rows = Array.isArray(document_['rows']) ? (document_['rows'] as Record<string, unknown>[]) : [];
       const fallback = document_['default'] as Record<string, unknown> | undefined;
@@ -987,16 +1003,13 @@ export function defineRuleDesigner(): void {
       rows.forEach((row, index) => at.push(`/rows/${index}`, ...places(row['when'], `/rows/${index}/when`), ...outputPlaces(row['then'], `/rows/${index}/then`)));
       if (fallback) at.push(...outputPlaces(fallback['then'], '/default/then'));
       const context: Context = { t, editable, fields, placed: placeIssues(issues, at), hit };
-      return [
-        header,
+      return workspace(context,
         this.#details(document_, context),
         this.#hitPolicy(document_, context),
         this.#rest(context),
         this.#rows(rows, context),
         this.#default(fallback, context),
-        this.#simulator(draft, simulation, context),
-        this.#manage(draft, context),
-      ];
+      );
     }
 
     /** Issues that belong to no part on screen, listed above the parts. */
@@ -1278,6 +1291,17 @@ export function defineRuleDesigner(): void {
         parts.push(
           h('ul', { part: 'issues' }, ...result.issues.map((issue) => h('li', { part: 'issue', 'data-reason': issue.reason }, issue.field !== undefined ? `${label(issue.field)}: ${resultIssueMessage(issue, t)}` : resultIssueMessage(issue, t)))),
         );
+      }
+      if (result.status === 'notMatched' && result.trace) {
+        const conditions = 'rows' in result.trace
+          ? result.trace.rows.flatMap(row => row.conditions)
+          : result.trace.conditions;
+        const failed = conditions.find(item => item.field !== undefined && item.result === 'false');
+        if (failed?.field !== undefined) {
+          const expected = own(this.#at(failed.path), 'value');
+          const condition = [label(failed.field), t(OPERATOR_LABELS[failed.op] ?? failed.op), JSON.stringify(expected)].filter(Boolean).join(' ');
+          parts.push(h('p', { class: 'mismatch' }, t('First unmet condition: {condition}', { condition })));
+        }
       }
       const entry = (item: TraceEntry) => {
         const what = item.op === 'all' || item.op === 'any' ? t(GROUP_LABELS[item.op]) : `${item.field === undefined ? '' : label(item.field)} ${t(OPERATOR_LABELS[item.op] ?? item.op)}`;
@@ -1609,13 +1633,13 @@ export function defineRuleDesigner(): void {
         condition.append(h('label', { 'data-slot': 'value' }, t('Value'), describe(this.#scalar(key, value, field.type, t, editable, pendingFor(key)), '/value')));
       }
       const message = [...this.#pending].find(([key]) => key.startsWith(`${pointer}#value`))?.[1].message ?? '';
-      condition.append(h('span', { class: 'local-error', id: errorId, role: 'alert', 'data-slot': 'error' }, message));
-      const issueList = this.#issueList(issues, t, issuesId);
-      if (issueList) condition.append(issueList);
       const actions = h('div', { class: 'actions', 'data-slot': 'actions' });
       if (editable && member) actions.append(...this.#memberActions(pointer, member, t));
       if (editable && !member) actions.append(this.#button(t, 'Add condition', `${pointer}#add`, { disabled: Object.keys(fields).length === 0, add: true }));
       if (actions.childElementCount > 0) condition.append(actions);
+      condition.append(h('span', { class: 'local-error', id: errorId, role: 'alert', 'data-slot': 'error' }, message));
+      const issueList = this.#issueList(issues, t, issuesId);
+      if (issueList) condition.append(issueList);
       return condition;
     }
 

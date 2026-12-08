@@ -2,6 +2,9 @@
 export type Locale = 'en' | 'ja';
 
 const japanese: Record<string, string> = {
+  'Edit definition': '条件を編集',
+  'Try a sample': 'サンプルで試す',
+  'First unmet condition: {condition}': '最初に一致しなかった条件：{condition}',
   'Rule designer': 'ルールデザイナー',
   'No issues': '誤りはありません',
   '{n} issues': '誤り {n} 件',

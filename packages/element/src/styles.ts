@@ -404,13 +404,20 @@ export const styles = `
   .canvas-stage .node-actions button { height:32px; padding:0 9px; font-size:12px; border-color:transparent; background:transparent }
   .canvas-stage .node-actions button.icon-button { width:32px; padding:0 }
   .results { flex:0 1 auto; min-height:min(8rem,100%); display:flex; flex-wrap:wrap; max-height:min(45vh,26rem); overflow:auto; border-top:1px solid var(--line) }
-  .results > .execution-log { flex:999 1 30rem; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px;
-    border-right:1px solid var(--line) }
+  .canvas-stage > .empty-start { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); white-space:nowrap }
+  .results > .execution-log { flex:1 1 100%; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px;
+    border-top:1px solid var(--line) }
   .results-output { flex:1 1 22rem; min-width:0; display:flex; flex-direction:column; gap:6px; padding:12px 16px }
+  .result-heading { display:flex; align-items:center; gap:8px }
+  .result-badge { padding:2px 8px; border-radius:5px; background:color-mix(in srgb, var(--ok) 12%, var(--surface)); color:var(--text); font-size:12px }
+  .results-output > button { align-self:flex-start }
   .results h3 { margin:0; font-size:13px; font-weight:600 }
   .results p { margin:0; font-size:12.5px; color:color-mix(in srgb, var(--text) 82%, var(--surface)) }
   .results pre { padding:10px 12px; font:12px/1.55 var(--mono); max-height:16rem;
     border:1px solid var(--line); background:color-mix(in srgb, var(--text) 3%, var(--surface)); border-radius:8px }
+  .execution-log h3 button { border:0; padding:0 4px; background:transparent; color:var(--text); font-weight:600 }
+  .execution-log h3 button::before { content:"▸"; margin-inline-end:6px }
+  .execution-log h3 button[aria-expanded=true]::before { content:"▾" }
   .results .execution-log details { border-top:1px solid var(--line); padding:6px 0; font-size:12.5px }
   .results .execution-log > button { align-self:flex-start; height:30px; font-size:12px }
 `;

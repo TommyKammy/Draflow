@@ -136,7 +136,7 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
     const current = slots.find(s => s.key === port && s.i === slot);
     const active = (explicitPort && current) || slots.find(s => s.length) || slots[0]!;
     port = active.key; slot = active.i; item = Math.min(item, Math.max(0, active.length - 1));
-    controls.append(choice(t(name + ' port'), slots.map((s, i) => [String(i), slotName(t, s.key, s.i, labels[s.key]?.[s.i]) + ' · ' + s.length]),
+    if (slots.length > 1) controls.append(choice(t(name + ' port'), slots.map((s, i) => [String(i), slotName(t, s.key, s.i, labels[s.key]?.[s.i]) + ' · ' + s.length]),
       String(slots.indexOf(active)), v => {
         const s = slots[Number(v)]!; port = s.key; slot = s.i; explicitPort = true; page = 0; pick(0);
       }));
@@ -149,7 +149,8 @@ export function dataPanel(name: string, t: Translate, selectionChanged: () => vo
     headTools.append(segmented(t(name + ' view'), ['Schema', 'Table', 'JSON'].map(v => [v, t(v)]), mode, v => {
       mode = v; page = 0; renderBody();
     }));
-    controls.append(label, search);
+    if (active.length > 1) controls.append(label);
+    controls.append(search);
     renderBody();
   }
   return { root,
