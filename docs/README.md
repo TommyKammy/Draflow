@@ -26,6 +26,7 @@
 - [Prood R2-P1 handoff](./r2-p1-handoff.md) — what Prood implements to store and publish rule definitions, kit 0.4.0 `rule-publication` as its pass criteria, the tarballs to vendor
 - [Prood R2-P2 follow-up](./r2-p2-prood-handoff.md) — after R2-P2: a headless publication API in Prood, the legacy digest note, and how Prood flags changes to the entries Draflow's CI imports
 - [Prood H2-P1 handoff](./h2-p1-handoff.md) — what Prood implements for send-back, reassignment and delegation, kit 0.5.0's 14 cases as its pass criteria, the tarball to vendor
+- [Prood C1-P1 handoff](./c1-p1-handoff.md) — what Prood implements for kit 0.6.0 (`races`, `prepareEditor`) and the approval screens of proposal 11.2, the tarball to vendor
 
 ## Decisions
 
