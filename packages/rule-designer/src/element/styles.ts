@@ -71,6 +71,8 @@ export const styles = `
     overflow-wrap:anywhere; background:color-mix(in srgb, var(--text) 5%, var(--surface)); border-radius:6px }
   .empty { color:var(--muted); font-size:13px }
   .rows { gap:12px }
+  /* Keep native focus and find-in-page for every row; defer layout of offscreen controls. */
+  .rows > li { content-visibility:auto; contain-intrinsic-block-size:auto 24rem }
   [part~=row] { padding:12px; border:1px solid var(--line); border-radius:8px }
   [part~=row] h4 { margin:0; font-size:14px; font-weight:600 }
   [part~=row] h5 { margin:12px 0 6px; font-size:12px; font-weight:600; color:var(--muted) }
