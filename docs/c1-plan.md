@@ -197,7 +197,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-P1 | Prood への依頼（依頼書：[c1-p1-handoff.md](c1-p1-handoff.md)） | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
 | C1-P2 | Prood での確認（完了） | `.github/workflows/ci.yml`、`apps/demo/test/prood-u01.spec.mjs` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
 | C1-07 | 観測値と手順書（D-C1-5、第12節、完了） | `apps/server/src/operator-store.ts`、`apps/server/src/sqlite.ts`・PostgreSQL の実装、`apps/server/README.md` | D-C1-5 の観測値が SQLite と PostgreSQL で同じ値になる。`oldestQueuedMs` を足す。README に更新の手順（ADR 0004 §5）と保持の方針（ADR 0004 §6）を書く |
-| C1-08 | 完了の記録 | `docs/v03-completion.md`、`README.md`、`docs/README.md` | 企画書の段階・47 件の受入ケース・第14.3節の停止条件の判定。対象外のものと見直す条件。README の非目標を v0.3 の結果に合わせる |
+| C1-08 | [完了の記録](v03-completion.md)（完了） | `docs/v03-completion.md`、`README.md`、`docs/README.md` | 企画書の段階・47 件の受入ケース・第14.3節の停止条件の判定。対象外のものと見直す条件。README の非目標を v0.3 の結果に合わせる |
 
 **順序：**
 
@@ -394,3 +394,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 - I-02 は、手動の期限変更後に Prood の契約試験が保存済みの操作状態 `stale` を確認する。Draflow の縦断試験は、承認から適用までの間に変更を加え、同じ申請の公開 API が `notApplied`、通知が `stale_subject` となり、手動の期限が保たれることを確かめる。
 - U-01 は、Prood の承認画面試験に加え、Draflow の縦断試験で幅 375px の申請者画面に回答できない理由の全文が収まることを検査する。
 - 対応表では H-A03、S-03、X-06、I-02、U-01 を確認済みにした（確認済み 44・一部 2・対象外 1）。X-07、X-08 の対象外部分と見直す条件は C1-08 の完了記録に引き継ぐ。
+
+### C1-08（完了の記録）
+
+PR #148 マージ後の main `e734527` の CI を根拠に、企画書第14.3節の停止条件6件を判定した。段階別の結果、配布物の検査、受入47件の判定と対象外の見直し条件を [v0.3 完了記録](v03-completion.md) にまとめた。
