@@ -195,7 +195,7 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 | C1-05 | PostgreSQL の範囲（P-01・X-08・H-A12、完了） | `.github/workflows/ci.yml` | `continuation`・`i1a-worker`・`rule-node` を PostgreSQL でも走らせる。`composition`・`sync` を名前で絞らずに走らせる（時間が許さないときは、絞る理由を記録する） |
 | C1-06 | kit 0.6.0（D-C1-3、完了） | `packages/host-conformance/src/*` | H-A03・S-03・X-06 のケース。テスト用ホストで合格し、欠陥のあるホストで落ちる。H-A13 の「binding より先に届く決定」を、Prood の縦断試験に足す |
 | C1-P1 | Prood への依頼（依頼書：[c1-p1-handoff.md](c1-p1-handoff.md)） | `docs/c1-p1-handoff.md` | kit 0.6.0 の合格と、D-C1-4 の確認で足りなかった画面の表示 |
-| C1-P2 | Prood での確認 | `.github/workflows/ci.yml`、`apps/server/test/*` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
+| C1-P2 | Prood での確認（完了） | `.github/workflows/ci.yml`、`apps/demo/test/prood-u01.spec.mjs` | Prood の固定コミットを上げ、`prood-integration` で Prood に対するキット（0.6.0）を走らせる。I-02 で申請が Stale で終わることを確かめる |
 | C1-07 | 観測値と手順書（D-C1-5、第12節、完了） | `apps/server/src/operator-store.ts`、`apps/server/src/sqlite.ts`・PostgreSQL の実装、`apps/server/README.md` | D-C1-5 の観測値が SQLite と PostgreSQL で同じ値になる。`oldestQueuedMs` を足す。README に更新の手順（ADR 0004 §5）と保持の方針（ADR 0004 §6）を書く |
 | C1-08 | 完了の記録 | `docs/v03-completion.md`、`README.md`、`docs/README.md` | 企画書の段階・47 件の受入ケース・第14.3節の停止条件の判定。対象外のものと見直す条件。README の非目標を v0.3 の結果に合わせる |
 
@@ -387,3 +387,10 @@ PO は D-C1-1〜D-C1-5 を、すべて推奨案どおりに決定した。以下
 - **Draflow の画面の試験：** Draflow が届ける状態（承認待ち・適用済み・外部反映待ち）は、`prood-u01.spec.mjs` がすでに確かめている。D-C1-4 のために足すものはない。
 - **対応表：** U-01 の残りを、依頼書の範囲に書き換えた。集計は変わらない（確認済み 39・一部 7・対象外 1）。
 
+### C1-P2（Prood での確認）
+
+- Prood [#95](https://github.com/TommyKammy/Prood/pull/95) でキット 0.6.0、[#96](https://github.com/TommyKammy/Prood/pull/96) で承認画面を受け入れた。Draflow CI の固定先は両方を含む `4279180c218ae2258f045e18081d266d4371d4c0`。
+- `prood-integration` が固定先の適合試験ファイルを SQLite と PostgreSQL 18 で実行する。キットの全 84 ケースでホストが対応することを検査し、同じファイルで Prood の永続化なども検証する（計 93 テスト）。
+- I-02 は、手動の期限変更後に Prood の契約試験が保存済みの操作状態 `stale` を確認する。Draflow の縦断試験は、承認から適用までの間に変更を加え、同じ申請の公開 API が `notApplied`、通知が `stale_subject` となり、手動の期限が保たれることを確かめる。
+- U-01 は、Prood の承認画面試験に加え、Draflow の縦断試験で幅 375px の申請者画面に回答できない理由の全文が収まることを検査する。
+- 対応表では H-A03、S-03、X-06、I-02、U-01 を確認済みにした（確認済み 44・一部 2・対象外 1）。X-07、X-08 の対象外部分と見直す条件は C1-08 の完了記録に引き継ぐ。
