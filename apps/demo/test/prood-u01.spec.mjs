@@ -5,7 +5,7 @@
 // else of Prood. They are
 // skipped, with the reason, until that checkout has the entry and I1a-01a's capabilities.
 import { test, expect } from '@playwright/test';
-import { nodesRan, pump, shift } from '../../server/test/fixtures/i1a/harness.mjs';
+import { NOTIFY, nodesRan, pump, shift } from '../../server/test/fixtures/i1a/harness.mjs';
 import { until } from '../../server/test/fixture.mjs';
 import { finished, openProodApp, started } from './prood-app.mjs';
 
@@ -29,6 +29,7 @@ test('a request made and approved on screen shows each D-I5 state on the task un
     const value = shift(before.subject, 21);
 
     const requester = await context.page(browser, scene.requester);
+    await requester.setViewportSize({ width: 375, height: 812 });
     await requester.goto(app.urls.task);
     await requester.getByRole('button', { name: 'Request due date change' }).click();
     await requester.getByLabel('New due date').fill(value);
@@ -36,6 +37,10 @@ test('a request made and approved on screen shows each D-I5 state on the task un
     const panel = requester.getByRole('region', { name: REGION });
     await expect(panel).toContainText(SHOWN.pending);
     const runId = await started(context);
+    await requester.reload();
+    const reason = panel.getByText('Cannot answer: you are not assigned or do not have permission.', { exact: true });
+    await reason.scrollIntoViewIfNeeded();
+    await expect(reason).toBeInViewport({ ratio: 1 });
 
     const approver = await context.page(browser, scene.approver);
     await approver.goto(app.urls.inbox);
@@ -132,6 +137,43 @@ test('a request withdrawn over HTTP is canceled, leaves the approver inbox, and 
     const [latest] = (await (await requester.get(requests(context))).json()).items;
     expect(latest).toMatchObject({ operationId: created.operationId, status: 'canceled' });
     expect((await kit.record(tenantId)).subject).toBe(before.subject);
+  } finally {
+    await context.close?.();
+  }
+});
+
+// I-02: read the terminal request from Prood after Draflow handles the refused apply.
+test('an approved request ends stale when a manual edit wins before apply', async () => {
+  const context = await open();
+  test.skip(Boolean(context.skip), context.skip);
+  try {
+    const { kit, scene, tenantId, worker, query } = context;
+    const before = await kit.record(tenantId);
+    const requester = await context.api(scene.requester);
+    const made = await requester.post(requests(context), {
+      data: { requestedDueOn: shift(before.subject, 21), idempotencyKey: 'u01-stale' },
+    });
+    expect(made.status()).toBe(201);
+    const { request: created } = await made.json();
+    const runId = await started(context);
+    const { requestId } = worker.host.approvalBinding(runId);
+    const approver = await context.api(scene.approver);
+    const answered = await approver.post(`/api/v1/approval-requests/${encodeURIComponent(requestId)}/answer${query}`, {
+      data: { answer: 'approve', requestKey: 'u01-stale' },
+    });
+    expect((await answered.json()).status).toBe('accepted');
+
+    const manual = shift(before.subject, 2);
+    const edited = await kit.edit({ tenantId, actor: scene.member, field: 'subject', value: manual, expectedRecordVersion: before.recordVersion });
+    expect(edited.status).toBe('saved');
+    await pump(worker);
+    await finished(context, runId);
+    const [latest] = (await (await requester.get(requests(context))).json()).items;
+    expect(latest).toMatchObject({ operationId: created.operationId, status: 'notApplied' });
+    expect(context.remote.to(NOTIFY).map((entry) => entry.body)).toEqual([
+      { operationId: created.operationId, result: 'notApplied', reason: 'stale_subject' },
+    ]);
+    expect((await kit.record(tenantId)).subject).toBe(manual);
   } finally {
     await context.close?.();
   }

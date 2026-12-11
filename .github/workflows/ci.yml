@@ -142,7 +142,7 @@ jobs:
       - run: node --test --test-concurrency=1 apps/server/test/composition.test.mjs apps/server/test/sync.test.mjs
       - run: node --test apps/server/test/composition-crash.test.mjs
 
-  # X-09: Draflow end to end on Prood at a pinned commit; Prood runs the kit in its own CI.
+  # X-09: Draflow end to end on Prood at a pinned commit; both CI suites exercise the conformance kit.
   prood-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: TommyKammy/Prood
-          ref: 619ccf70631774ab1679ed8c38ac6364a88546cd
+          ref: 4279180c218ae2258f045e18081d266d4371d4c0
           path: .prood
           persist-credentials: false
       - uses: pnpm/action-setup@v4
@@ -172,6 +172,14 @@ jobs:
       - run: pnpm install --frozen-lockfile && pnpm build
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: .prood
+      # The pinned Prood suite requires all 84 cases and also reads the persisted Stale state (I-02).
+      - name: Prood host conformance and persistence on SQLite and PostgreSQL
+        working-directory: .prood
+        env:
+          DATABASE_URL: postgres://postgres:local-ci-only@localhost:5432/postgres
+        run: |
+          PROOD_TEST_DB=sqlite pnpm exec vitest run --project db-contracts tests/contracts/p1-01-draflow-conformance.test.ts
+          PROOD_TEST_DB=postgres pnpm exec vitest run --project db-contracts tests/contracts/p1-01-draflow-conformance.test.ts
       - name: Exercise both ledgers and the authenticated rule preview
         env:
           PROOD_EFFECTS_CHECKOUT: ${{ github.workspace }}/.prood
