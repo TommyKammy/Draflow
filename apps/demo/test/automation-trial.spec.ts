@@ -77,9 +77,37 @@ test('the trial accepts an empty required string but rejects an empty wait key',
   await panel.getByLabel('起点の担当者 ID').fill('');
   await advance.click();
   await expect(panel.locator('.result')).toContainText('試行完了 · 操作予定 1件');
-  await expect(panel.locator('dt', { hasText: '宛先' }).locator('+ dd')).toHaveText('');
+  await expect(panel.locator('dt', { hasText: '宛先' }).locator('+ dd')).toHaveText('""');
   await panel.getByLabel('起点のレコード ID').fill('');
   await advance.click();
   await expect(panel.getByRole('alert')).toContainText('イベントの入力値や引数を確認してください');
   await expect(panel.locator('.plan')).toHaveCount(0);
+});
+
+test('an optional string can be omitted, explicitly empty or populated in a trial', async ({ page }) => {
+  await page.goto('/automation.html');
+  await page.locator('draflow-automation-editor').evaluate((el: AutomationEditorElement) => {
+    const catalog = el.catalog;
+    const notify = catalog.operations.find(o => o.id === 'notify')!;
+    notify.arguments = [...notify.arguments, { id: 'note', label: 'メモ', type: 'string', required: false }];
+    el.catalog = catalog;
+    const draft = el.definition!;
+    draft.arguments['note'] = { field: 'memo' };
+    el.definition = draft;
+  });
+  await page.getByRole('button', { name: '下書きを試す' }).click();
+  const panel = page.getByRole('dialog');
+  const advance = panel.getByRole('button', { name: '期限まで進める' });
+  const note = panel.locator('dt', { hasText: 'メモ' });
+  await advance.click();
+  await expect(panel.locator('.plan')).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await panel.getByRole('checkbox', { name: '起点の備考を空文字として渡す' }).check();
+  await advance.click();
+  await expect(note.locator('+ dd')).toHaveText('""');
+  await panel.getByLabel('待機中のイベント').selectOption({ label: '状態を変更' });
+  await expect(panel.getByRole('checkbox', { name: '変更後の備考を空文字として渡す' })).toBeChecked();
+  await panel.getByLabel('起点の備考', { exact: true }).fill('確認中');
+  await advance.click();
+  await expect(note.locator('+ dd')).toHaveText('確認中');
 });

@@ -51,12 +51,23 @@ function inputs(box: HTMLElement, fields: readonly AutomationField[], sample: Va
       const i = choices!.findIndex(c => c.value === value);
       node.value = i >= 0 ? String(i) : f.required ? '0' : '';
     } else {
-      node.value = String(value ?? (f.type === 'number' ? 1 : ''));
+      node.value = String(value ?? (f.type === 'number' && f.required ? 1 : ''));
       if (f.type === 'number') node.inputMode = 'decimal';
     }
-    box.append(field(prefix + f.label, '/trial/' + prefix + f.id, node));
+    const control = field(prefix + f.label, '/trial/' + prefix + f.id, node);
+    let empty: HTMLInputElement | undefined;
+    if (!f.required && !choices && f.type === 'string') {
+      empty = el('input');
+      empty.type = 'checkbox';
+      empty.checked = value === '';
+      empty.setAttribute('aria-label', prefix + f.label + 'を空文字として渡す');
+      const option = el('label', 'empty-value', empty, '空文字として渡す');
+      option.hidden = !!node.value;
+      node.oninput = () => { option.hidden = !!node.value; };
+      box.append(el('div', '', control, option));
+    } else box.append(control);
     return (values: Values) => {
-      if (!node.value && !f.required) return;
+      if (!node.value && !f.required && !empty?.checked) return;
       if (choices) values[f.id] = choices[Number(node.value)]!.value;
       else if (f.type === 'number') {
         const parsed = parseScalar(node.value, 'number');
@@ -79,6 +90,8 @@ const css = `
   .trial { display:grid; grid-template-columns:1fr 1fr; gap:24px }
   .trial .inputs { display:grid; gap:12px }
   .trial .fields { gap:10px }
+  .trial .empty-value { display:flex; align-items:center; gap:5px; font-size:13px; color:var(--muted) }
+  .trial .empty-value input { min-height:16px; width:16px; margin:6px 0 }
   .trial .actions { display:flex; flex-wrap:wrap; gap:8px }
   .trial .result { background:var(--subtle); border-radius:10px; padding:18px; align-self:start }
   .trial .summary { font-size:18px; font-weight:650; color:var(--accent) }
@@ -233,7 +246,8 @@ export function openAutomationTrial(editor: AutomationEditorElement, options: Tr
       for (const [id, value] of Object.entries(report.planned.input)) {
         const arg = operation.arguments.find(a => a.id === id);
         const choice = arg?.choices?.find(c => c.value === value);
-        args.append(el('dt', '', arg?.label ?? id), el('dd', '', choice ? choice.label + '（' + value + '）' : String(value)));
+        const display = value === '' ? '""' : String(value);
+        args.append(el('dt', '', arg?.label ?? id), el('dd', '', choice ? choice.label + '（' + display + '）' : display));
       }
       result.append(el('div', 'plan', el('strong', '', operation.label + ' · ' + time(report.planned.at)), args));
     }
