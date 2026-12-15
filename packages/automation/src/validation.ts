@@ -76,7 +76,10 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
 
   function waitKey(event: AutomationEvent | undefined, id: unknown, path: string) {
     const field = fieldFor(event, id, path, true);
-    if (field && field.type !== 'string') fail(path, 'invalid_type');
+    if (!field) return;
+    if (field.type !== 'string') fail(path, 'invalid_type');
+    else if (field.choices?.length === 0) fail(path, 'choice_mismatch');
+    else return field;
   }
 
   const doc = object(candidate, '', [
@@ -94,13 +97,15 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
     const wait = object(doc.wait, '/wait', ['afterMs', 'key', 'cancel', 'recheck']);
     if (wait) {
       if (!positive(wait.afterMs)) fail('/wait/afterMs', 'invalid_value');
-      waitKey(event, wait.key, '/wait/key');
+      const subject = waitKey(event, wait.key, '/wait/key');
       pin(wait.recheck, '/wait/recheck', event?.rules, true);
       if (wait.cancel !== undefined) {
         const cancel = object(wait.cancel, '/wait/cancel', ['event', 'key', 'condition']);
         if (cancel) {
           const other = eventFor(cancel.event, '/wait/cancel/event');
-          waitKey(other, cancel.key, '/wait/cancel/key');
+          const cancellation = waitKey(other, cancel.key, '/wait/cancel/key');
+          if (subject?.choices && cancellation && !subject.choices.some(c => accepts(cancellation, c.value)))
+            fail('/wait/cancel/key', 'choice_mismatch');
           pin(cancel.condition, '/wait/cancel/condition', other?.rules, true);
         }
       }
@@ -135,9 +140,7 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
       } else {
         const field = fieldFor(event, binding.field, path + '/field', target.required);
         if (field && field.type !== target.type) fail(path + '/field', 'invalid_type');
-        else if (field && (field.choices?.length === 0 || (target.choices &&
-          (!field.choices || field.choices.some(c => !accepts(target, c.value))))))
-          fail(path + '/field', 'choice_mismatch');
+        else if (field && !compatibleChoices(field, target)) fail(path + '/field', 'choice_mismatch');
       }
     }
     // Even the static portion must fit. The host checks the complete resolved command at execution.
@@ -149,4 +152,11 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
 
 function accepts(field: AutomationField, value: Scalar): boolean {
   return !field.choices || field.choices.some(c => c.value === value);
+}
+
+function compatibleChoices(source: AutomationField, target: AutomationField): boolean {
+  if (source.choices) return source.choices.length > 0 && source.choices.every(c => accepts(target, c.value));
+  if (!target.choices) return true;
+  // Booleans have a finite domain even without explicit display labels.
+  return source.type === 'boolean' && accepts(target, true) && accepts(target, false);
 }

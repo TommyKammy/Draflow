@@ -71,6 +71,37 @@ describe('automation catalog', () => {
     expect(() => register({ required: 'false' })).toThrow();
   });
 
+  it('allows unrestricted booleans only when every possible value is permitted', () => {
+    const check = (values: boolean[]) => createAutomationCatalog({
+      events: [{ id: 'opened', label: '開始', fields: [{ ...key, type: 'boolean' }] }],
+      operations: [{ id: 'notify', label: '通知', arguments: [{
+        ...key, type: 'boolean', choices: values.map(value => ({ value, label: String(value) })),
+      }] }],
+    }).check({
+      schema: 'draflow.automation', schemaVersion: 1, id: 'flag', revision: 1,
+      event: 'opened', operation: 'notify', arguments: { record: { field: 'record' } },
+    });
+    expect(check([true, false]).ok).toBe(true);
+    expect(check([false]).issues).toEqual([{ path: '/arguments/record/field', reason: 'choice_mismatch' }]);
+  });
+
+  it('requires nonempty wait keys and at least one possible cancellation match', () => {
+    const subject = (values: string[]) => ({
+      ...key, choices: values.map(value => ({ value, label: value })),
+    });
+    const check = (start: string[], cancel: string[]) => createAutomationCatalog({
+      ...host,
+      events: [
+        { ...host.events[0]!, fields: [subject(start), ...host.events[0]!.fields.slice(1)] },
+        { ...host.events[1]!, fields: [subject(cancel)] },
+      ],
+    }).check({ ...draft, arguments: { ...draft.arguments, record: { value: 'A' } } });
+    expect(check(['A', 'B'], ['B', 'C']).ok).toBe(true);
+    expect(check(['A'], ['B']).issues).toEqual([{ path: '/wait/cancel/key', reason: 'choice_mismatch' }]);
+    expect(check([], ['A']).issues).toEqual([{ path: '/wait/key', reason: 'choice_mismatch' }]);
+    expect(check(['A'], []).issues).toEqual([{ path: '/wait/cancel/key', reason: 'choice_mismatch' }]);
+  });
+
   it.each([
     [{ event: 'unknown' }, '/event', 'unknown_event'],
     [{ operation: 'delete' }, '/operation', 'unknown_operation'],
