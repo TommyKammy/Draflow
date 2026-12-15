@@ -13,3 +13,4 @@ export type {
 } from './schedule.js';
 export { runAutomationTrial } from './trial.js';
 export type { AutomationTrial, TrialChange, TrialResult, TrialStep } from './trial.js';
+export { restoreAutomationDraft } from './restore.js';
