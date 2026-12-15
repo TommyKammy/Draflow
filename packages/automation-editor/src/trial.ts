@@ -44,14 +44,16 @@ function select(options: [string, string][]) {
 function inputs(box: HTMLElement, fields: readonly AutomationField[], sample: Values, prefix: string) {
   const read = fields.map(f => {
     const choices = f.choices ?? (f.type === 'boolean' ? [{ value: true, label: 'はい' }, { value: false, label: 'いいえ' }] : undefined);
-    const node = choices ? select(choices.map((c, i) => [String(i), c.label])) : el('input');
-    const value = sample[f.id];
+    const node = choices ? select(choices.map((c, i) => [String(i), c.label]))
+      : f.type === 'string' ? el('textarea') : el('input');
+    const value = Object.hasOwn(sample, f.id) ? sample[f.id] : undefined;
     if (node instanceof HTMLSelectElement) {
       if (!f.required) node.add(new Option('未指定', ''), 0);
       const i = choices!.findIndex(c => c.value === value);
       node.value = i >= 0 ? String(i) : f.required ? '0' : '';
     } else {
       node.value = String(value ?? (f.type === 'number' && f.required ? 1 : ''));
+      if (node instanceof HTMLTextAreaElement) node.rows = Math.min(4, node.value.split('\n').length);
       if (f.type === 'number') node.inputMode = 'decimal';
     }
     const control = field(prefix + f.label, '/trial/' + prefix + f.id, node);
@@ -74,8 +76,8 @@ function inputs(box: HTMLElement, fields: readonly AutomationField[], sample: Va
         if (!parsed.ok || typeof parsed.value !== 'number') throw Error(f.label + 'には数値を入力してください。');
         values[f.id] = parsed.value;
       } else {
-        // Required strings must be present. The scheduler checks the wait key separately.
-        values[f.id] = node.value;
+        // Textareas normalize line endings. Preserve the original sample until edited.
+        values[f.id] = typeof value === 'string' && node.value === value.replace(/\r\n?/g, '\n') ? value : node.value;
       }
     };
   });
@@ -90,6 +92,7 @@ const css = `
   .trial { display:grid; grid-template-columns:1fr 1fr; gap:24px }
   .trial .inputs { display:grid; gap:12px }
   .trial .fields { gap:10px }
+  .trial textarea { width:100% }
   .trial .empty-value { display:flex; align-items:center; gap:5px; font-size:13px; color:var(--muted) }
   .trial .empty-value input { min-height:16px; width:16px; margin:6px 0 }
   .trial .actions { display:flex; flex-wrap:wrap; gap:8px }

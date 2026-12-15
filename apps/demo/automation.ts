@@ -1,15 +1,13 @@
 import { createAutomationCatalog, type AutomationCatalog, type AutomationDefinition } from '@draflow/automation';
-import { defineAutomationEditor } from '@draflow/automation-editor';
-
-import { answered, pending, rules } from './automation-rules.js';
-import { openAutomationTrial } from '@draflow/automation-editor';
+import { defineAutomationEditor, openAutomationTrial } from '@draflow/automation-editor';
+import { answered, numericOwner, pending, rules, sampleFields } from './automation-rules.js';
 
 defineAutomationEditor();
 const editor = document.querySelector('draflow-automation-editor')!;
-document.querySelector<HTMLButtonElement>('#try')!.onclick = () => openAutomationTrial(editor, {
-  rules, sample: { record: 'R-14', owner: 'user-8', count: 1, pending: true },
-});
 const policy = document.querySelector<HTMLSelectElement>('#policy')!;
+document.querySelector<HTMLButtonElement>('#try')!.onclick = () => openAutomationTrial(editor, {
+  rules, sample: sampleFields(editor.definition?.event ?? '', policy.value),
+});
 const status = document.querySelector<HTMLElement>('#host-status')!;
 const url = new URL(location.href);
 const blank = url.searchParams.has('blank');
@@ -24,7 +22,7 @@ function permissions(): AutomationCatalog {
   if (policy.value !== 'retired') templates.unshift({ label: '確認のお願い', value: 'first' });
   return {
     events: [
-      { id: 'entered', label: '確認待ちになった', rules: [pending], fields: [
+      { id: 'entered', label: '確認待ちになった', rules: policy.value === 'changed' ? [numericOwner] : [pending], fields: [
         record, waiting, { id: 'owner', label: '担当者 ID', type: policy.value === 'changed' ? 'number' : 'string', required: true },
         { id: 'count', label: '確認回数', type: 'number', required: true },
         { id: 'memo', label: '備考', type: 'string', required: false },

@@ -107,7 +107,7 @@ test('an optional string can be omitted, explicitly empty or populated in a tria
   await expect(note.locator('+ dd')).toHaveText('""');
   await panel.getByLabel('待機中のイベント').selectOption({ label: '状態を変更' });
   await expect(panel.getByRole('checkbox', { name: '変更後の備考を空文字として渡す' })).toBeChecked();
-  await panel.getByLabel('起点の備考', { exact: true }).fill('確認中');
+  await panel.getByLabel('起点の備考', { exact: true }).fill('確認中\n担当者へ連絡');
   await advance.click();
-  await expect(note.locator('+ dd')).toHaveText('確認中');
+  await expect(note.locator('+ dd')).toHaveJSProperty('textContent', '確認中\n担当者へ連絡');
 });

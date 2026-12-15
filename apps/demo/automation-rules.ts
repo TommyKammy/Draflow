@@ -28,3 +28,20 @@ export const rules: ResolvedRuleDefinition[] = [
     },
   },
 ];
+
+// The changed-field policy has its own pin. Existing publications keep the string schema.
+export const numericOwner = { id: 'pending', revision: 3, contentDigest: 'sha256:demo-pending-v3' };
+const numeric = structuredClone(rules[0]!);
+numeric.definition.revision = numericOwner.revision;
+numeric.definition.inputSchema.revision = 2;
+numeric.definition.inputSchema.fields.owner = { type: 'number', required: false, nullable: false };
+numeric.contentDigest = numericOwner.contentDigest;
+rules.push(numeric);
+
+// Share the host's typed example between the trial dialog and the saved publication case.
+export function sampleFields(event: string, policy: string) {
+  const fields: Record<string, string | boolean | number> = { record: 'R-14' };
+  if (event !== 'reply') fields.pending = true;
+  if (event === 'entered') Object.assign(fields, { owner: policy === 'changed' ? 8 : 'user-8', count: 1 });
+  return fields;
+}
