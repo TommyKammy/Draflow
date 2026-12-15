@@ -11,3 +11,5 @@ export type {
   AutomationSource, AutomationOccurrence, AutomationSchedule, AutomationState, AutomationCancellation,
   AutomationDecision, AutomationPreparation,
 } from './schedule.js';
+export { runAutomationTrial } from './trial.js';
+export type { AutomationTrial, TrialChange, TrialResult, TrialStep } from './trial.js';
