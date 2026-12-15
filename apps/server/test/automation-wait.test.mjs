@@ -6,13 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { NodeRegistry } from '@draflow/core';
-import { hostCommandNode } from '@draflow/host-command';
-import { standardNodes } from '@draflow/nodes';
 import { restoreAutomationDraft } from '../../../packages/automation/dist/index.js';
-import { openReminderHost, reminderWorkflow } from '../../../examples/automation-wait.mjs';
-import { NodeHost } from '../dist/host.js';
-import { hostEventTrigger } from '../dist/workflow-worker.js';
+import { reminderWorkflow } from '../../../examples/automation-wait.mjs';
+import { openReminderRuntime } from '../../../examples/automation-runtime.mjs';
 import { until } from './fixture.mjs';
 
 const minute = 60000;
@@ -32,42 +28,33 @@ const source = {
 };
 const fields = { record: 'r' };
 const signal = { event: 'reply', entryId: 'one', fields };
-const registry = new NodeRegistry().registerAll([...standardNodes, hostCommandNode, hostEventTrigger]);
 
 function fixture(t, shared = false) {
   const dir = mkdtempSync(join(tmpdir(), 'draflow-reminder-'));
   const organization = randomUUID();
   let time = ten;
-  const now = shared ? Date.now : () => time;
-  let app, host;
-  function open() {
-    app = openReminderHost(join(dir, 'business.db'), organization, 'p', now);
-    host = new NodeHost(join(dir, 'ledger.db'), {
-      organization, registry, commands: app.commands,
-      ...(shared ? { shared: { organization, connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 } } : {
-        clock: { now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) },
-        scheduleClock: { now, arm(fn, delay) {
-          const timer = setTimeout(fn, delay);
-          return () => clearTimeout(timer);
-        } },
-      }),
-    });
-  }
-  async function close() { await host.close(); app.db.close(); }
-  t.after(async () => { await close(); rmSync(dir, { recursive: true, force: true }); });
-  open();
-  host.activate('reminder', host.publish(reminderWorkflow()));
+  const open = () => openReminderRuntime({
+    directory: dir, organization, project: 'p',
+    ...(shared ? { connectionString: process.env.DRAFLOW_TEST_POSTGRES } : { now: () => time }),
+  });
+  let runtime = open();
+  t.after(async () => { await runtime.close(); rmSync(dir, { recursive: true, force: true }); });
+  runtime.app.setNotifyPermission(source.definition.id, true);
+  runtime.host.activate('reminder', runtime.host.publish(reminderWorkflow()));
   return {
     file: join(dir, 'business.db'), organization,
-    get app() { return app; }, get host() { return host; },
+    get app() { return runtime.app; }, get host() { return runtime.host; },
     at(minutes, delta = 0) { time = ten + minutes * minute + delta; },
-    async restart(minutes) { await close(); time = ten + minutes * minute; open(); },
-    enter(entryId) { app.setCurrent('r', { entryId, fields }); },
+    async restart(minutes) { await runtime.close(); time = ten + minutes * minute; runtime = open(); },
+    enter(entryId) { runtime.app.setCurrent('r', { entryId, fields }); },
     deliver(eventId, occurredAt, version = source) {
-      return app.deliver(host, version, { organization, project: 'p', eventId, occurredAt, event: 'entered', parentRunId: null, fields });
+      return runtime.app.deliver(runtime.host, version, { organization, project: 'p', eventId, occurredAt, event: 'entered', parentRunId: null, fields });
     },
-    state(run, wanted) { return until(() => host.receipt(run.runId).state === wanted, 15000); },
-    sent() { return app.db.prepare('SELECT operationId FROM notifications').all().map(row => row.operationId); },
+    state(run, wanted) { return until(() => runtime.host.receipt(run.runId).state === wanted, 15000); },
+    audit() {
+      return runtime.app.db.prepare('SELECT outcome FROM reminder_audit ORDER BY rowid').all().map(r => r.outcome);
+    },
+    sent() { return runtime.app.db.prepare('SELECT operationId FROM notifications').all().map(row => row.operationId); },
   };
 }
 
@@ -98,6 +85,7 @@ test('10:00 entry, 10:30 reply, 10:40 re-entry survive restart, delayed reply an
   await f.restart(100);
   await f.state(second, 'finished');
   assert.deepEqual(f.sent(), [second.operationId]);
+  assert.deepEqual(f.audit(), ['canceled', 'queued']);
   assert.equal(f.app.find(first.operationId).reason, 'canceled');
   assert.equal(f.app.cancel(f.host, second.operationId, { ...signal, entryId: 'two' }).reason, 'settled');
 });
@@ -142,6 +130,7 @@ test('two deliveries at the deadline commit once, and a later cancellation canno
   assert.deepEqual(results.map(([result]) => result.replayed).sort(), [false, true]);
   assert.equal(f.app.cancel(f.host, run.operationId, signal).reason, 'settled');
   assert.deepEqual(f.sent(), [run.operationId]);
+  assert.deepEqual(f.audit(), ['queued']);
 });
 
 test('publishing v3 from v1 leaves the in-flight v2 deadline and payload pinned across restart', async t => {
@@ -179,4 +168,39 @@ test('publishing v3 from v1 leaves the in-flight v2 deadline and payload pinned 
   const sent = f.app.db.prepare('SELECT payload FROM notifications ORDER BY rowid').all();
   assert.deepEqual(sent.map(r => JSON.parse(r.payload).record), ['v2-recipient', 'r']);
   assert.deepEqual(v1, source.definition);
+});
+
+test('revocation while waiting survives restart, and a later grant cannot replay a denied notification', async t => {
+  const f = fixture(t);
+  f.enter('one');
+  const run = await f.deliver('one', ten);
+  await f.state(run, 'waiting');
+  f.app.setNotifyPermission('remind', false);
+  await f.restart(60);
+  await f.state(run, 'finished');
+  const { commandId, reason } = f.app.find(run.operationId);
+  assert.equal(reason, 'permission_denied');
+  f.app.setNotifyPermission('remind', true);
+  const command = { commandId, operationId: run.operationId, type: 'notify', input: { record: 'r' } };
+  assert.deepEqual(await f.app.commands.execute(command), { status: 'refused', reason });
+  assert.deepEqual(f.sent(), []);
+  assert.deepEqual(f.audit(), ['permission_denied']);
+});
+
+test('audit failure rolls back the notification and receipt so the same command can retry', async t => {
+  const f = fixture(t);
+  f.enter('one');
+  const run = await f.deliver('one', ten);
+  await f.state(run, 'waiting');
+  f.at(60);
+  const command = { commandId: 'cmd', operationId: run.operationId, type: 'notify', input: { record: 'r' } };
+  f.app.db.exec("CREATE TRIGGER fail BEFORE INSERT ON reminder_audit BEGIN SELECT RAISE(ABORT,'audit failed'); END");
+  await assert.rejects(f.app.commands.execute(command), /audit failed/);
+  assert.equal(f.app.find(run.operationId).commandId, null);
+  assert.deepEqual(f.sent(), []);
+  assert.deepEqual(f.audit(), []);
+  f.app.db.exec('DROP TRIGGER fail');
+  assert.equal((await f.app.commands.execute(command)).status, 'succeeded');
+  assert.deepEqual(f.sent(), [run.operationId]);
+  assert.deepEqual(f.audit(), ['queued']);
 });

@@ -37,6 +37,8 @@ The second page, `rules.html` (linked from the first), puts the
 and published revisions in localStorage.
 On `automation.html`, the [Automation Editor](docs/automation-editor.md) combines host events,
 published conditions, waits and operations into a draft. The demo host never sends real notifications.
+Run `pnpm automation:check` with Chromium installed to exercise the
+[sample automation host](docs/automation-conformance.md) and verify legacy installs.
 To test the production embed in Chromium, run `pnpm build`,
 `pnpm exec playwright install chromium`, then `pnpm test:browser`.
 

@@ -13,7 +13,7 @@
 
 ## 確認
 
-サンプルは組織・プロジェクトごとに1ファイル、すでに認可された固定の操作を扱う。任意の Workflow 参照や外部配送は扱わない。最新状態はデータの変更時に更新し、古いイベントの配送時に巻き戻さない。
+サンプルは組織・プロジェクトごとに業務 DB を分け、固定の通知操作を扱う。初期設定で管理者が `app.setNotifyPermission(自動化ID, true)` を実行する。権限がない場合は期限時に `permission_denied` を記録する。任意の Workflow 参照や外部配送は扱わない。最新状態はデータの変更時に更新し、古いイベントの配送時に巻き戻さない。[サンプルホストの適合性試験](automation-conformance.md) で公開から実行までを確認できる。
 
 ```sh
 pnpm exec tsc -b apps/server packages/automation

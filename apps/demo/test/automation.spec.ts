@@ -1,41 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
+import { choose, configureReminder, label, publish } from './reminder.js';
 import type { AutomationEditorElement } from '@draflow/automation-editor';
 
-const label = (page: Page, name: string) => page.getByLabel(name, { exact: true });
-const choose = (page: Page, name: string, choice: string) => label(page, name).selectOption({ label: choice });
 const editor = (page: Page) => page.locator('draflow-automation-editor');
 const draft = (page: Page) => editor(page).evaluate((el: AutomationEditorElement) => el.definition);
 const save = (page: Page) => page.getByRole('button', { name: '下書きを保存' });
-const publish = (page: Page) => page.getByRole('button', { name: '公開する' });
 
 test('creates a delayed reminder without expressions, saves, edits and publishes through the host', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('link', { name: '自動化' }).click();
   await page.getByRole('link', { name: '空の定義から作成' }).click();
   await expect(publish(page)).toBeDisabled();
-  await label(page, '起点イベント').focus();
-  await choose(page, '起点イベント', '確認待ちになった');
-  await expect(label(page, '起点イベント')).toBeFocused();
-  await choose(page, '実行条件', '確認待ちが続いている · v2');
-  await choose(page, '実行時期', '一定時間後に実行');
-  await label(page, '待ち時間').fill('45');
-  await choose(page, '単位', '分');
-  await choose(page, '待機対象', 'レコード ID');
-  await choose(page, '取り消しイベント', '返信が届いた');
-  await choose(page, '取り消し対象', 'レコード ID');
-  await choose(page, '取り消し条件', '担当者からの返信 · v1');
-  await choose(page, '期限時の再判定', '確認待ちが続いている · v2');
-  await choose(page, '操作', '案内を送る');
-  await choose(page, 'ワークフロー', '案内の送信 · v3');
-  await choose(page, '宛先（必須）', '入力項目');
-  const sources = label(page, '宛先の入力項目');
-  await expect(sources.locator('option')).toHaveText(['選んでください', 'レコード ID', '担当者 ID']);
-  await choose(page, '宛先の入力項目', '担当者 ID');
-  await choose(page, '案内文（必須）', '固定値');
-  await choose(page, '案内文の固定値', '確認のお願い');
-  await choose(page, '優先通知', '固定値');
-  await expect(publish(page)).toBeDisabled();
-  await choose(page, '優先通知の固定値', 'いいえ');
+  await configureReminder(page, 'workflow');
   const reminder = await draft(page);
   expect(reminder).toMatchObject({
     event: 'entered', condition: { id: 'pending', revision: 2, contentDigest: 'sha256:demo-pending' },

@@ -53,6 +53,7 @@ test('a simulated, unsupported or failed operation leaves the connected host and
     rules: [],
   };
   const sample = { event: 'enter', eventId: 'entry', occurredAt: Date.now() - 60000, fields: { record: 'r' } };
+  app.setNotifyPermission(source.definition.id, true);
   const current = { entryId: sample.eventId, fields: sample.fields };
   app.setCurrent('r', current);
   const changes = [{ kind: 'state', at: sample.occurredAt, current }];
@@ -72,7 +73,9 @@ test('a simulated, unsupported or failed operation leaves the connected host and
     await host.close();
     checkLedger(0);
     host = open();
-    for (const table of ['reminders', 'notifications', 'receipts', 'counters']) assert.equal(count(app.db, table), 0, table);
+    for (const table of ['reminders', 'notifications', 'reminder_audit', 'receipts', 'counters']) {
+      assert.equal(count(app.db, table), 0, table);
+    }
   }
   // Positive control: the exact same entry still reserves and queues once on the real route.
   const run = await app.deliver(host, source, { ...sample, organization: 'org', project: 'project', parentRunId: null });
@@ -82,4 +85,5 @@ test('a simulated, unsupported or failed operation leaves the connected host and
   checkLedger(1);
   assert.equal(count(app.db, 'reminders'), 1);
   assert.equal(count(app.db, 'notifications'), 1);
+  assert.equal(count(app.db, 'reminder_audit'), 1);
 });
