@@ -15,7 +15,8 @@
 - [Rule Designer](./rule-designer.md) — hosting `<draflow-rule-designer>`: properties, the change event, editing, unreadable definitions, theme and parts
 - [Rules R1c plan](./rules-r1c-plan.md) — Rule Designer / Simulator: the `@draflow/rule-designer` package, JSON round trips, unreadable definitions, the host boundary, the editor hooks, issue split
 - [Acceptance matrix](./acceptance.md) — the 47 acceptance cases of proposal v0.3, each tied to the tests and CI jobs that verify it, checked by `pnpm acceptance:check`
-- [C1 plan](./c1-plan.md) — closing extension proposal v0.3: every acceptance case checked against today's tests and CI, the 16 partial cases and 1 missing case, the PO decisions, issue split
+- [Proposal v0.3 completion record](./v03-completion.md) — accepted scope, post-merge CI evidence, the six stop conditions, and when to revisit deferred work
+- [C1 plan](./c1-plan.md) — PO decisions, implementation history and Prood acceptance
 - [H1a plan](./h1a-plan.md) — single approval on the Draflow side: G0-03 diff table, ADR-B draft, approval port, issue split
 - [H1b plan](./h1b-plan.md) — multi-approver ALL/ANY: host-owned aggregation, conformance contract changes, issue split
 - [H2 plan](./h2-plan.md) — approval extensions: send-back, reassignment, delegation; what each changes, the PO decisions, kit 0.5.0, issue split

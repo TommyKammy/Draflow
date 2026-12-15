@@ -127,32 +127,25 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 - Plain JSON workflows and run data
 - Host adapters for storage, credentials, HTTP, scheduling, and webhooks
 
-## Non-goals for v1
+## Extension scope and non-goals
 
-AI agents, 1,000 integrations, forms, evaluations, RBAC/SSO, queue mode,
-collaboration, version history, and enterprise features.
+Rules, decision tables and state-transition evaluation can be embedded independently.
+The optional Rule Designer edits conditions and tables, compares revisions and runs
+saved examples. Hosts authorize publication and store immutable published revisions.
+Runs resolve their pinned revision. State evaluation lives in `@draflow/rules/state`.
 
-The Rules, Approval and State extensions keep these boundaries:
+Draflow waits for approval decisions and coordinates recovery. The host owns the
+approval record, assignment, inbox, identity, authorization and final business update.
+Prood verified this boundary for due-date changes and agent change sets. Users
+see business status from the host's records. Draflow exposes run state to operators.
 
-- **Forms** stay out of scope. Nobita or the host owns forms; Draflow offers
-  only the rule evaluation API they can call.
-- **RBAC/SSO** stay out of scope. The host authenticates users and decides
-  what they may do. Draflow only records the capability the host granted.
-- **Version history** is narrowed, not dropped. Rule, State and approval
-  definitions get immutable revisions that executions pin. Diffs and a
-  publishing UI are a later decision.
-- **Approver management** belongs to the host. It resolves approvers, checks
-  membership and authority, and stores assignments; Draflow never handles
-  approvers.
-- **Host businesses** stay in the host. The published packages, the server and
-  the conformance kit's contract name no business of a host; a host routes its
-  operations to workflows by type (I1b).
-- **State** stays a subpath, `@draflow/rules/state`, not its own package. Its
-  guards use the Rule evaluator, and a second business needed no change to it
-  (I1b plan D-B4).
-- **Workflow state delivery** to a host is out of scope. A host shows its users
-  the state of requests, approvals and applies from its own records; run state
-  is for Draflow's operators (I1b plan D-B5).
+Non-goals for proposal v0.3 include a generic integration catalog, an embedded
+agent platform, generic AI evaluations, n8n queue-mode compatibility, collaborative
+editing, general workflow version history, an enterprise identity suite, a shared
+end-user inbox, a built-in approval
+store, form or State designers, and full workflow simulation. The completion record
+lists the conditions for revisiting these choices and the limits on retention and
+state-definition migration. [Proposal v0.3 completion record](docs/v03-completion.md)
 
 ## License
 
