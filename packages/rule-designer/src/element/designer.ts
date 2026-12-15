@@ -281,6 +281,7 @@ export function defineRuleDesigner(): void {
      */
     #rendering = false;
     #ids = 0;
+    #idPrefix = 'rd-';
     /** The Simulator's sample, by field ID. Screen state only: never sent to the host. */
     #sample = new Map<string, SampleValue>();
     #tests: unknown;
@@ -884,17 +885,29 @@ export function defineRuleDesigner(): void {
     #edit(edits: Edit[], focus?: string | string[]) {
       let draft = this.#draft;
       if (!draft || this.hasAttribute('readonly')) return;
+      const before = draft;
       for (const edit of edits) {
         const result = applyEdit(draft, edit);
         if (!result.ok) return;
         draft = result.draft;
+      }
+      // updateAt shares untouched rows. Only reuse them within a valid edit: host changes
+      // and validation transitions can change labels, permissions or issues on any row.
+      let previousRows: unknown[] | undefined;
+      if (before.kind === 'decisionTable' && before.status === 'valid' && draft.status === 'valid') {
+        previousRows = (before.document as { rows: unknown[] }).rows.slice();
+        // An edit discards uncommitted text, even on a different row.
+        for (const key of [...this.#typed.keys(), ...this.#pending.keys()]) {
+          const match = /^\/rows\/(\d+)\//.exec(key);
+          if (match) previousRows[Number(match[1])] = undefined;
+        }
       }
       this.#draft = draft;
       this.#pending.clear();
       this.#typed.clear();
       this.#report = undefined;
       this.#saveIssues = undefined;
-      this.#render(focus);
+      this.#render(focus, previousRows);
       const detail: RuleChangeDetail = { definition: clonePlain(draft.document), kind: draft.kind, status: draft.status, issues: draft.issues.map((issue) => ({ ...issue })) };
       this.dispatchEvent(new CustomEvent('draflow-rule-change', { bubbles: true, composed: true, detail }));
     }
@@ -905,7 +918,7 @@ export function defineRuleDesigner(): void {
       return this.getAttribute('locale') === 'ja' ? 'ja' : 'en';
     }
 
-    #render(focus?: string | string[]) {
+    #render(focus?: string | string[], previousRows?: unknown[]) {
       if (!this.isConnected) return;
       let root = this.#root;
       if (!root) {
@@ -918,13 +931,15 @@ export function defineRuleDesigner(): void {
       const t = translator(locale);
       this.#ids = 0;
       const next = h('div', { part: 'designer', class: 'designer', lang: locale, 'data-theme': theme === 'light' || theme === 'dark' ? theme : 'auto' });
-      if (this.#draft) next.append(...this.#content(this.#draft, t).filter((node): node is Node => node !== false));
+      if (this.#draft) next.append(...this.#content(this.#draft, t, previousRows).filter((node): node is Node => node !== false));
       // What is typed and not yet committed stays as typed.
-      for (const control of next.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[data-focus], textarea[data-focus]')) {
-        const typed = this.#typed.get(control.dataset['focus']!);
-        if (typed === undefined) continue;
-        control.value = typed;
-        if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(typed);
+      if (this.#typed.size) {
+        for (const control of next.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[data-focus], textarea[data-focus]')) {
+          const typed = this.#typed.get(control.dataset['focus']!);
+          if (typed === undefined) continue;
+          control.value = typed;
+          if (control instanceof HTMLTextAreaElement && control.classList.contains('value')) control.rows = lines(typed);
+        }
       }
       const shown = root.querySelector('.designer');
       this.#rendering = true;
@@ -953,10 +968,10 @@ export function defineRuleDesigner(): void {
     }
 
     #id() {
-      return `rd-${++this.#ids}`;
+      return this.#idPrefix + ++this.#ids;
     }
 
-    #content(draft: Draft, t: Translate): Array<Node | false> {
+    #content(draft: Draft, t: Translate, previousRows?: unknown[]): Array<Node | false> {
       const document_ = draft.document as Record<string, unknown>;
       // Read-only documents may hold accessors: the header reads own data properties only.
       const title = own(document_, 'title');
@@ -1007,7 +1022,7 @@ export function defineRuleDesigner(): void {
         this.#details(document_, context),
         this.#hitPolicy(document_, context),
         this.#rest(context),
-        this.#rows(rows, context),
+        this.#rows(rows, context, previousRows),
         this.#default(fallback, context),
       );
     }
@@ -1028,15 +1043,31 @@ export function defineRuleDesigner(): void {
       return h('div', { class: 'details', 'data-slot': 'hit-policy' }, h('label', {}, t('Hit policy'), select));
     }
 
-    #rows(rows: readonly Record<string, unknown>[], context: Context): HTMLElement {
+    #rows(rows: readonly Record<string, unknown>[], context: Context, previousRows?: unknown[]): HTMLElement {
       const { t, editable, fields } = context;
       const issues = context.placed.get('/rows');
+      const shown = previousRows?.length === rows.length ? this.#root?.querySelector('ol.rows')?.children : undefined;
+      const items = rows.map((row, index) => {
+        const section = shown?.[index]?.firstElementChild;
+        if (section && previousRows?.[index] === row && section.hasAttribute('data-hit') === (context.hit === row['id'])) {
+          return h('li', { 'data-retain': true });
+        }
+        // A row can gain or lose controls without renumbering aria-describedby IDs in
+        // retained rows, the default output or the simulator.
+        const outer = this.#ids;
+        this.#idPrefix = `rd-row-${index}-`;
+        this.#ids = 0;
+        const item = h('li', {}, this.#row(row, index, rows.length, context));
+        this.#idPrefix = 'rd-';
+        this.#ids = outer;
+        return item;
+      });
       return h(
         'section',
         { part: 'rows', 'aria-label': t('Rows'), 'data-pointer': '/rows' },
         h('h3', {}, t('Rows')),
         this.#issueList(issues, t),
-        rows.length > 0 && h('ol', { class: 'rows', 'data-slot': 'rows' }, ...rows.map((row, index) => h('li', {}, this.#row(row, index, rows.length, context)))),
+        rows.length > 0 && h('ol', { class: 'rows', 'data-slot': 'rows' }, ...items),
         editable && h('div', { class: 'actions', 'data-slot': 'actions' }, this.#button(t, 'Add row', '/rows#addRow', { disabled: Object.keys(fields).length === 0, add: true })),
       );
     }
@@ -1413,7 +1444,7 @@ export function defineRuleDesigner(): void {
       const errorId = this.#id();
       const nullable = schema.nullable === true;
       const describe = <E extends HTMLElement>(element: E): E => {
-        element.setAttribute('aria-describedby', `${issuesId} ${errorId}`);
+        element.setAttribute('aria-describedby', issues?.length ? `${issuesId} ${errorId}` : errorId);
         if (issues?.some((issue) => issue.path === pointer)) element.setAttribute('aria-invalid', 'true');
         return element;
       };
@@ -1596,7 +1627,7 @@ export function defineRuleDesigner(): void {
           return rest === '' || rest === suffix || rest.startsWith(suffix + '/');
         });
       const describe = <E extends HTMLElement>(element: E, suffix: string): E => {
-        element.setAttribute('aria-describedby', `${issuesId} ${errorId}`);
+        element.setAttribute('aria-describedby', issues?.length ? `${issuesId} ${errorId}` : errorId);
         if (invalid(suffix)) element.setAttribute('aria-invalid', 'true');
         return element;
       };
