@@ -27,6 +27,7 @@ export interface AutomationEditorDetail {
 export interface AutomationEditorElement extends HTMLElement {
   catalog: AutomationCatalog;
   definition: AutomationDefinition | undefined;
+  readonly hasPendingInput: boolean;
   referenceLabel: ReferenceLabel;
 }
 
@@ -64,6 +65,7 @@ export function defineAutomationEditor(): void {
       this.#catalog = createAutomationCatalog(value);
       this.#render();
     }
+    get hasPendingInput() { return this.#pending.size > 0; }
     get definition() { return structuredClone(this.#draft); }
     set definition(value: AutomationDefinition | undefined) {
       this.#draft = structuredClone(value);

@@ -1,0 +1,30 @@
+import type { ResolvedRuleDefinition } from '@draflow/rules';
+
+// The demo host supplies exact revisions for trials and publication checks.
+export const pending = { id: 'pending', revision: 2, contentDigest: 'sha256:demo-pending' };
+export const answered = { id: 'answered', revision: 1, contentDigest: 'sha256:demo-answered' };
+const record = { type: 'string', required: true, nullable: false } as const;
+
+export const rules: ResolvedRuleDefinition[] = [
+  {
+    contentDigest: pending.contentDigest, dependencies: [],
+    definition: {
+      schema: 'draflow.rule', schemaVersion: 1, id: pending.id, revision: pending.revision, semanticsVersion: 'strict/1',
+      inputSchema: { id: 'entry', revision: 1, fields: {
+        record, pending: { type: 'boolean', required: true, nullable: false },
+        owner: { type: 'string', required: false, nullable: false },
+        count: { type: 'number', required: false, nullable: false },
+        memo: { type: 'string', required: false, nullable: false },
+      } },
+      when: { field: 'pending', op: 'eq', value: true },
+    },
+  },
+  {
+    contentDigest: answered.contentDigest, dependencies: [],
+    definition: {
+      schema: 'draflow.rule', schemaVersion: 1, id: answered.id, revision: answered.revision, semanticsVersion: 'strict/1',
+      inputSchema: { id: 'reply', revision: 1, fields: { record } },
+      when: { field: 'record', op: 'neq', value: '' },
+    },
+  },
+];

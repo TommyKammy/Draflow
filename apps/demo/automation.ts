@@ -1,6 +1,8 @@
 import { createAutomationCatalog, type AutomationCatalog, type AutomationDefinition } from '@draflow/automation';
 import { defineAutomationEditor } from '@draflow/automation-editor';
 
+import { answered, pending } from './automation-rules.js';
+
 defineAutomationEditor();
 const editor = document.querySelector('draflow-automation-editor')!;
 const policy = document.querySelector<HTMLSelectElement>('#policy')!;
@@ -9,8 +11,7 @@ const url = new URL(location.href);
 const blank = url.searchParams.has('blank');
 const id = blank ? 'custom' : 'reminder';
 const storageKey = 'draflow-demo-automation-' + id;
-const pending = { id: 'pending', revision: 2, contentDigest: 'sha256:demo-pending' };
-const answered = { id: 'answered', revision: 1, contentDigest: 'sha256:demo-answered' };
+const waiting = { id: 'pending', label: '確認待ち', type: 'boolean', required: true } as const;
 const workflow = { id: 'send', revision: 3 };
 const record = { id: 'record', label: 'レコード ID', type: 'string', required: true } as const;
 
@@ -20,12 +21,12 @@ function permissions(): AutomationCatalog {
   return {
     events: [
       { id: 'entered', label: '確認待ちになった', rules: [pending], fields: [
-        record, { id: 'owner', label: '担当者 ID', type: policy.value === 'changed' ? 'number' : 'string', required: true },
+        record, waiting, { id: 'owner', label: '担当者 ID', type: policy.value === 'changed' ? 'number' : 'string', required: true },
         { id: 'count', label: '確認回数', type: 'number', required: true },
         { id: 'memo', label: '備考', type: 'string', required: false },
       ] },
       { id: 'reply', label: '返信が届いた', fields: [record], rules: [answered] },
-      { id: 'updated', label: '状態が変わった', fields: [record], rules: [pending] },
+      { id: 'updated', label: '状態が変わった', fields: [record, waiting], rules: [pending] },
     ],
     operations: [
       { id: 'notify', label: '案内を送る', workflows: [workflow], arguments: [
