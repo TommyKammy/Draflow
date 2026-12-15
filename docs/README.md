@@ -39,6 +39,7 @@
 - [ADR 0004: Modes, commands, lifecycle](./adr/0004-modes-commands-lifecycle.md) — execution modes, the host command port, effect keys across runs, cancel, ledger upgrade, retention and restore
 - [ADR 0005: Decision tables and publication](./adr/0005-decision-tables-publication.md) — `draflow.decisionTable` FIRST/UNIQUE, the canonical digest rule, host-owned publication, saved tests, the `table` and `manage` subpaths
 - [ADR 0006: Rule Designer](./adr/0006-rule-designer.md) — the optional `@draflow/rule-designer` package, host-owned schemas, read-only unreadable definitions, change and publish events, no U1 or S2 in Draflow
+- [ADR 0007: Automation trial](./adr/0007-automation-trial.md) — virtual time, isolated samples, mock operations and stop conditions
 
 ## Conventions
 
