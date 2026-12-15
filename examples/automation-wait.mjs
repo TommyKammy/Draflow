@@ -1,4 +1,4 @@
-// A single authorized "notify" route. The host owns the entry and outbox. Draflow owns the timer.
+// A single "notify" route. The host owns permissions, entries and the outbox. Draflow owns the timer.
 import { isDeepStrictEqual } from 'node:util';
 import { checkCancellation, checkDeadline, prepareAutomation } from '../packages/automation/dist/index.js';
 import { openAutomationHost } from './automation-host.mjs';
@@ -33,6 +33,11 @@ export function openReminderHost(file, organization, project, now) {
       reason TEXT, commandId TEXT UNIQUE, UNIQUE(automation,entryId)
     );
     CREATE TABLE IF NOT EXISTS notifications(operationId TEXT PRIMARY KEY, payload TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS notify_grants(automation TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS reminder_audit(
+      operationId TEXT PRIMARY KEY, automation TEXT NOT NULL, revision INTEGER NOT NULL,
+      outcome TEXT NOT NULL, decidedAt INTEGER NOT NULL
+    );
   `);
   function atomic(fn) {
     db.exec('BEGIN IMMEDIATE');
@@ -48,6 +53,10 @@ export function openReminderHost(file, organization, project, now) {
   const find = operationId => db.prepare('SELECT * FROM reminders WHERE operationId=?').get(operationId);
   const lookup = (automation, entryId) =>
     db.prepare('SELECT * FROM reminders WHERE automation=? AND entryId=?').get(automation, entryId);
+  function audit(row, schedule, outcome) {
+    db.prepare('INSERT INTO reminder_audit VALUES (?,?,?,?,?)')
+      .run(row.operationId, row.automation, schedule.definition.revision, outcome, now());
+  }
 
   // Redeliver the original outbox event until accept is acknowledged. Never reset the
   // current entry on delivery: a delayed old event must not undo a newer transition.
@@ -89,9 +98,12 @@ export function openReminderHost(file, organization, project, now) {
       const row = find(operationId);
       if (!row) return { status: 'ignored', reason: 'unknown_wait' };
       if (row.commandId) return { status: 'ignored', reason: 'settled' };
-      const result = checkCancellation(JSON.parse(row.schedule), signal);
-      if (result.status === 'canceled')
+      const schedule = JSON.parse(row.schedule);
+      const result = checkCancellation(schedule, signal);
+      if (result.status === 'canceled' && !row.reason) {
         db.prepare("UPDATE reminders SET reason='canceled' WHERE operationId=?").run(operationId);
+        audit(row, schedule, 'canceled');
+      }
       return result;
     });
     const row = find(operationId);
@@ -113,8 +125,12 @@ export function openReminderHost(file, organization, project, now) {
       const decision = checkDeadline(schedule, now(), current ? JSON.parse(current.state) : null);
       if (decision.status === 'waiting') return { status: 'retryable' };
       if (decision.status === 'ready') {
-        db.prepare('INSERT INTO notifications VALUES (?,?)').run(operationId, JSON.stringify(input));
+        // The service account's grant is live even though the publication is pinned.
+        if (db.prepare('SELECT 1 FROM notify_grants WHERE automation=?').get(row.automation)) {
+          db.prepare('INSERT INTO notifications VALUES (?,?)').run(operationId, JSON.stringify(input));
+        } else reason = 'permission_denied';
       } else reason = decision.reason;
+      audit(row, schedule, reason ?? 'queued');
     }
     db.prepare('UPDATE reminders SET commandId=?,reason=? WHERE operationId=?').run(commandId, reason, operationId);
     return receipt(reason, false);
@@ -122,6 +138,11 @@ export function openReminderHost(file, organization, project, now) {
 
   return {
     db, deliver, cancel, find,
+    // Administrative setup only. Never infer a grant from the event or the draft.
+    setNotifyPermission(automation, allowed) {
+      db.prepare(allowed === true ? 'INSERT OR IGNORE INTO notify_grants VALUES (?)'
+        : 'DELETE FROM notify_grants WHERE automation=?').run(automation);
+    },
     setCurrent(subject, state) {
       db.prepare('INSERT OR REPLACE INTO current_entries VALUES (?,?)').run(subject, JSON.stringify(state));
     },
