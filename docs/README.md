@@ -11,6 +11,7 @@
 - [Draflow architecture proposal](./design/draflow-design.md) — packages, APIs, schema, engine, UI, roadmap
 - [Implementation status](./implementation.md) — what exists today, tests, size, next steps
 - [Rules R1a plan](./rules-r1a-plan.md) — `@draflow/rules` semantics, limits, issues, measurements
+- [Automation catalog](./automation.md) — optional typed events, operations, argument checks and publication boundaries
 - [Rules R1b plan](./rules-r1b-plan.md) — optional Rule Evaluate node, fixed references, Phase 8.4 fit
 - [Rule Designer](./rule-designer.md) — hosting `<draflow-rule-designer>`: properties, the change event, editing, unreadable definitions, theme and parts
 - [Rules R1c plan](./rules-r1c-plan.md) — Rule Designer / Simulator: the `@draflow/rule-designer` package, JSON round trips, unreadable definitions, the host boundary, the editor hooks, issue split
