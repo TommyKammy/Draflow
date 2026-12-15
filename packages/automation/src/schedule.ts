@@ -35,13 +35,18 @@ export interface AutomationSchedule extends AutomationSource {
 
 type Evidence = { conditions: TraceEntry[] };
 type Stop = { status: 'stopped'; reason: 'invalid_input' | 'invalid_rule' | 'invalid_definition' | 'invalid_deadline' };
-type Decision =
+type DeadlineDecision = Evidence & (
   | Stop
   | { status: 'skipped'; reason: 'entry_changed' | 'subject_changed' | 'recheck_failed' | 'missing_state' }
-  | { status: 'waiting' | 'ready' | 'canceled' }
-  | { status: 'ignored'; reason: 'different_event' | 'different_entry' | 'different_subject' | 'cancel_condition_failed' };
+  | { status: 'waiting' | 'ready' }
+);
+type CancellationDecision = Evidence & (
+  | Stop
+  | { status: 'canceled' }
+  | { status: 'ignored'; reason: 'different_event' | 'different_entry' | 'different_subject' | 'cancel_condition_failed' }
+);
 
-export type AutomationDecision = Decision & Evidence;
+export type AutomationDecision = DeadlineDecision | CancellationDecision;
 export type AutomationPreparation = Evidence & (
   | Stop
   | { status: 'stopped'; reason: 'cycle'; plan: Extract<AutomationPlan, { status: 'stopped' }> }
@@ -106,7 +111,7 @@ export async function prepareAutomation(
 }
 
 /** Route by the original operation in the host's tenant. Never cancel by subject alone. */
-export function checkCancellation(schedule: AutomationSchedule, signal: AutomationCancellation): AutomationDecision {
+export function checkCancellation(schedule: AutomationSchedule, signal: AutomationCancellation): CancellationDecision {
   const cancel = schedule.definition.wait?.cancel;
   if (!cancel || signal.event !== cancel.event)
     return { status: 'ignored', reason: 'different_event', conditions: [] };
@@ -123,7 +128,7 @@ export function checkCancellation(schedule: AutomationSchedule, signal: Automati
 }
 
 /** Call inside the same host transaction as cancellation, authorization and business commit. */
-export function checkDeadline(schedule: AutomationSchedule, now: number, current: AutomationState | null): AutomationDecision {
+export function checkDeadline(schedule: AutomationSchedule, now: number, current: AutomationState | null): DeadlineDecision {
   if (!Number.isSafeInteger(now)) return { status: 'stopped', reason: 'invalid_deadline', conditions: [] };
   if (now < schedule.dueAt) return { status: 'waiting', conditions: [] };
   const { definition, plan, subject } = schedule;

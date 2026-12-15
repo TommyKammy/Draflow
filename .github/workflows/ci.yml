@@ -99,7 +99,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc -b apps/server packages/host-conformance packages/automation
-      - run: node --test apps/server/test/automation.test.mjs
+      - run: node --test apps/server/test/automation.test.mjs apps/server/test/automation-wait.test.mjs
         env:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: node --test --test-concurrency=1 apps/server/test/shared.test.mjs apps/server/test/distributed.test.mjs
