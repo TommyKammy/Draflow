@@ -25,6 +25,12 @@ importers:
 
   apps/demo:
     dependencies:
+      '@draflow/automation':
+        specifier: workspace:*
+        version: link:../../packages/automation
+      '@draflow/automation-editor':
+        specifier: workspace:*
+        version: link:../../packages/automation-editor
       '@draflow/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -100,6 +106,22 @@ importers:
       '@draflow/rules':
         specifier: workspace:*
         version: link:../rules
+    devDependencies:
+      '@types/node':
+        specifier: '22'
+        version: 22.13.17
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@22.13.17)
+
+  packages/automation-editor:
+    dependencies:
+      '@draflow/automation':
+        specifier: workspace:*
+        version: link:../automation
+      '@draflow/rule-designer':
+        specifier: workspace:*
+        version: link:../rule-designer
     devDependencies:
       '@types/node':
         specifier: '22'

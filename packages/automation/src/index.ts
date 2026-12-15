@@ -7,6 +7,7 @@ export type {
   ArgumentBinding, AutomationCatalog, AutomationDefinition, AutomationEvent, AutomationField, AutomationOperation, WorkflowRef,
 } from './types.js';
 export type { AutomationCheck, AutomationIssue } from './validation.js';
+export { compatibleFields } from './validation.js';
 
 function checkNames(entries: readonly Named[], group: string) {
   const ids = new Set<string>();

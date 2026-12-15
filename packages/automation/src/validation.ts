@@ -164,3 +164,10 @@ function compatibleChoices(source: AutomationField, allowed: ReadonlySet<Scalar>
   // Booleans have a finite domain even without explicit display labels.
   return source.type === 'boolean' && allowed.has(true) && allowed.has(false);
 }
+
+/** The field picker follows the same optionality, scalar and choice rules as publication. */
+export function compatibleFields(fields: readonly AutomationField[], argument: AutomationField): AutomationField[] {
+  const allowed = argument.choices && new Set(argument.choices.map(c => c.value));
+  return fields.filter(field => (!argument.required || field.required) && field.type === argument.type
+    && compatibleChoices(field, allowed));
+}
