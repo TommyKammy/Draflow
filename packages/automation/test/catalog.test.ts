@@ -47,7 +47,9 @@ describe('automation catalog', () => {
   it('checks current host permissions independently of the editor and stored results', () => {
     const current = structuredClone(host);
     const editor = createAutomationCatalog(current);
-    current.operations[0]!.arguments[1]!.choices!.shift();
+    const template = current.operations[0]!.arguments.find(arg => arg.id === 'template');
+    if (!template || !('choices' in template)) throw new Error('Missing template choices');
+    template.choices.shift();
     expect(editor.check(draft).ok).toBe(true);
     expect(createAutomationCatalog(current).check(draft).issues).toEqual([
       { path: '/arguments/template/field', reason: 'choice_mismatch' },
