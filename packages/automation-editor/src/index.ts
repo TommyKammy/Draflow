@@ -316,3 +316,5 @@ export function defineAutomationEditor(): void {
   }
   customElements.define('draflow-automation-editor', Editor);
 }
+
+export { openAutomationTrial, type TrialOptions } from './trial.js';

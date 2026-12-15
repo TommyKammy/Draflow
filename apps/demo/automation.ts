@@ -1,13 +1,14 @@
 import type { AutomationCatalog, AutomationDefinition } from '@draflow/automation';
+import { defineAutomationEditor, openAutomationHistory, openAutomationTrial } from '@draflow/automation-editor';
 import { publicationError } from './automation-publication.js';
-import { earlier, numericOwner } from './automation-rules.js';
-import { defineAutomationEditor, openAutomationHistory } from '@draflow/automation-editor';
-
-import { answered, pending } from './automation-rules.js';
+import { answered, earlier, numericOwner, pending, rules, sampleFields } from './automation-rules.js';
 
 defineAutomationEditor();
 const editor = document.querySelector('draflow-automation-editor')!;
 const policy = document.querySelector<HTMLSelectElement>('#policy')!;
+document.querySelector<HTMLButtonElement>('#try')!.onclick = () => openAutomationTrial(editor, {
+  rules, sample: sampleFields(editor.definition?.event ?? '', policy.value),
+});
 const status = document.querySelector<HTMLElement>('#host-status')!;
 const url = new URL(location.href);
 const blank = url.searchParams.has('blank');

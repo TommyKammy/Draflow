@@ -1,6 +1,6 @@
 import { createAutomationCatalog, runAutomationTrial, type AutomationCatalog, type AutomationDefinition } from '@draflow/automation';
 import { runSavedTests, type SavedTests } from '@draflow/rules/manage';
-import { rules } from './automation-rules.js';
+import { rules, sampleFields } from './automation-rules.js';
 
 // The cases belong to the host. An old publication cannot bring back weaker expectations.
 const tests: Record<string, SavedTests> = {
@@ -29,9 +29,7 @@ export async function publicationError(definition: AutomationDefinition, catalog
     if (!result.ok || !result.report.passed) return '条件の保存テストに失敗しました。';
   }
   // Saved happy path for each event, including the operation and its bindings.
-  const fields: Record<string, string | boolean | number> = { record: 'R-14' };
-  if (definition.event !== 'reply') fields.pending = true;
-  if (definition.event === 'entered') Object.assign(fields, { owner: policy === 'changed' ? 8 : 'user-8', count: 1 });
+  const fields = sampleFields(definition.event, policy);
   const result = await runAutomationTrial(JSON.parse(JSON.stringify({
     source: { definition, catalog, rules },
     sample: { event: definition.event, eventId: 'test', occurredAt: 0, fields },

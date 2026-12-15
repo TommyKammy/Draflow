@@ -85,6 +85,12 @@ test('repairs expired choices and changed field types without silently changing 
   expect((await draft(page))!.arguments).toEqual({ to: { field: 'record' }, template: { value: 'followup' } });
   const numeric = { id: 'pending', revision: 3, contentDigest: 'sha256:demo-pending-v3' };
   expect(await draft(page)).toMatchObject({ condition: numeric, wait: { recheck: numeric } });
+  await page.getByRole('button', { name: '下書きを試す' }).click();
+  const trial = page.getByRole('dialog');
+  await expect(trial.getByLabel('起点の担当者 ID')).toHaveValue('8');
+  await trial.getByRole('button', { name: '期限まで進める' }).click();
+  await expect(trial).toContainText('試行完了 · 操作予定 1件');
+  await page.keyboard.press('Escape');
   await publish(page).click();
   await expect(page.locator('#host-status')).toContainText('v1 を公開しました');
   await choose(page, 'ホスト設定', '閲覧のみ');
