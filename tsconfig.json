@@ -11,6 +11,7 @@
     { "path": "packages/rule-designer" },
     { "path": "packages/human-task" },
     { "path": "packages/host-command" },
+    { "path": "packages/automation" },
     { "path": "packages/host-conformance" },
     { "path": "apps/server" }
   ]

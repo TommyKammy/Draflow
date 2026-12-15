@@ -111,6 +111,7 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [REA evidence](docs/analysis/rea-evidence.md) | Static analysis of the shipped n8n editor, with evidence IDs and limitations |
 | [Draflow design](docs/design/draflow-design.md) | Package layout, data schema, node SDK, expression engine, runtime, UI, budgets, roadmap |
 | [Implementation status](docs/implementation.md) | What exists today, API examples, tests, size, and what is next |
+| [Automation catalog](docs/automation.md) | Register host events and operations, check argument bindings and pin published revisions |
 | [Rules R1a plan](docs/rules-r1a-plan.md) | `@draflow/rules`: semantics, limits, issue breakdown, and measurements |
 | [Rules R1b plan](docs/rules-r1b-plan.md) | Optional Rule Evaluate node: decisions, node contract, issue breakdown, Phase 8.4 fit |
 | [H1a plan](docs/h1a-plan.md) | Single approval on the Draflow side: what existing waits and receipts cover, the host approval port, issue breakdown |
