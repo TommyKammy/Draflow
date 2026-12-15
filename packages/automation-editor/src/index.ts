@@ -6,6 +6,8 @@ import { parseScalar } from '@draflow/rule-designer';
 import { button, el, field, pick, showIssues } from './controls.js';
 import { styles } from './styles.js';
 
+export { openAutomationHistory, type AutomationHistory } from './history.js';
+
 type Rule = NonNullable<AutomationDefinition['condition']>;
 type Wait = NonNullable<AutomationDefinition['wait']>;
 type Scalar = string | number | boolean;

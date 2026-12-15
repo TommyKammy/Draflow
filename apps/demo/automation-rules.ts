@@ -28,3 +28,9 @@ export const rules: ResolvedRuleDefinition[] = [
     },
   },
 ];
+
+export const earlier = { id: 'pending', revision: 1, contentDigest: 'sha256:demo-pending-v1' };
+const original = structuredClone(rules[0]!);
+original.definition.revision = earlier.revision;
+original.contentDigest = earlier.contentDigest;
+rules.push(original);
