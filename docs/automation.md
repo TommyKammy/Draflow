@@ -65,3 +65,5 @@ if (!result.issues.some(i => i.path === '/operation' && i.reason === 'unknown_op
 4. 実行時にはホストがイベント入力と解決後の値、選択肢、最新の権限を再確認する。操作 ID を [Host Command](adr/0004-modes-commands-lifecycle.md) の `type` に、解決した引数を `input` に対応付け、固定の step とホストの operationId で送る。固定値だけで 4 KiB を超える場合は公開前に拒否する。参照値を含む全体の上限は実行時にも検査する。
 
 このパッケージは保存、認可、Rule の取得、実際の予約やコマンド送信を行わない。
+
+イベントを受け付ける際の循環検出、操作 ID、ホストでの一括確定は [自動化の循環停止と二重適用の防止](automation-causality.md) を参照。

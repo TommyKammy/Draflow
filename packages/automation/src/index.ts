@@ -70,3 +70,6 @@ export function createAutomationCatalog(input: AutomationCatalog): AutomationCat
   const catalog = { events, operations };
   return { ...structuredClone(catalog), check: candidate => checkAutomation(catalog, choices, candidate) };
 }
+
+export { planAutomationRun } from './causality.js';
+export type { AutomationCause, AutomationParent, AutomationPlan, AutomationTrace } from './causality.js';
