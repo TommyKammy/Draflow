@@ -42,6 +42,8 @@ export function morph(from: Node, to: Node): void {
     if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
     return;
   }
+  // An unchanged row is represented by a placeholder at the same list index.
+  if (to.hasAttribute('data-retain')) return;
   for (const name of from.getAttributeNames()) if (!to.hasAttribute(name)) from.removeAttribute(name);
   for (const name of to.getAttributeNames()) {
     const value = to.getAttribute(name)!;

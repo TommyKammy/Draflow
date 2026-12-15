@@ -183,6 +183,43 @@ test('edits an output by its schema: text, integers, optional and nullable prope
   expect((await last(page)).definition.rows[1].then).toEqual({ queue: 'finance', level: 1, tags: ['money'] });
 });
 
+test('editing one row refreshes sample hits and keeps other rows’ error descriptions linked', async ({ page }) => {
+  const definition = table();
+  definition.rows[0].when.value = '';
+  definition.rows[1].when.value = 0;
+  const designer = await mount(page, definition);
+  const first = designer.getByRole('region', { name: 'Row 1' });
+  const second = designer.getByRole('region', { name: 'Row 2' });
+  await expect(first).toHaveAttribute('data-hit', 'true');
+  const level = control(designer, '/rows/1/then/level#out');
+  const description = await level.getAttribute('aria-describedby');
+  await first.getByRole('button', { name: 'Add tags' }).click();
+  await control(designer, '/rows/0/then/tags#outAddItem').click();
+  await expect(level).toHaveAttribute('aria-describedby', description);
+  expect(await level.evaluate(input => {
+    const root = input.getRootNode();
+    return input.getAttribute('aria-describedby').split(' ').every(id =>
+      root.querySelectorAll('#' + id).length === 1 && input.closest('[part~=row]').contains(root.getElementById(id)));
+  })).toBe(true);
+
+  // Editing the first condition changes the sample hit on the otherwise unchanged second row.
+  await control(designer, '/rows/0/when#value').fill('urgent');
+  await page.keyboard.press('Enter');
+  await expect(first).not.toHaveAttribute('data-hit', 'true');
+  await expect(second).toHaveAttribute('data-hit', 'true');
+  await expect(designer.locator('[data-hit]')).toHaveCount(1);
+
+  // A different row's edit must clear uncommitted text and its local error.
+  await level.fill('bad');
+  await page.keyboard.press('Enter');
+  await expect(level).toHaveAttribute('aria-invalid', 'true');
+  await control(designer, '/rows/0/then/queue#out').fill('changed');
+  await page.keyboard.press('Enter');
+  await expect(level).toHaveValue('1');
+  await expect(level).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(designer.locator('[data-retain]')).toHaveCount(0);
+});
+
 test('adds, edits and removes the default output', async ({ page }) => {
   const designer = await mount(page, table());
   const section = designer.getByRole('region', { name: 'Default output' });
