@@ -1,6 +1,6 @@
 import type { AutomationCatalog, AutomationDefinition } from '@draflow/automation';
 import { publicationError } from './automation-publication.js';
-import { earlier } from './automation-rules.js';
+import { earlier, numericOwner } from './automation-rules.js';
 import { defineAutomationEditor, openAutomationHistory } from '@draflow/automation-editor';
 
 import { answered, pending } from './automation-rules.js';
@@ -23,7 +23,7 @@ function permissions(): AutomationCatalog {
   if (policy.value !== 'retired') templates.unshift({ label: '確認のお願い', value: 'first' });
   const catalog: AutomationCatalog = {
     events: [
-      { id: 'entered', label: '確認待ちになった', rules: allowed, fields: [
+      { id: 'entered', label: '確認待ちになった', rules: policy.value === 'changed' ? [numericOwner] : allowed, fields: [
         record, waiting, { id: 'owner', label: '担当者 ID', type: policy.value === 'changed' ? 'number' : 'string', required: true },
         { id: 'count', label: '確認回数', type: 'number', required: true },
         { id: 'memo', label: '備考', type: 'string', required: false },

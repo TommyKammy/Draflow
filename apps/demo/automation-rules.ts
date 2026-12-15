@@ -34,3 +34,12 @@ const original = structuredClone(rules[0]!);
 original.definition.revision = earlier.revision;
 original.contentDigest = earlier.contentDigest;
 rules.push(original);
+
+// The changed-field policy has its own pin. Existing publications keep the string schema.
+export const numericOwner = { id: 'pending', revision: 3, contentDigest: 'sha256:demo-pending-v3' };
+const numeric = structuredClone(rules[0]!);
+numeric.definition.revision = numericOwner.revision;
+numeric.definition.inputSchema.revision = 2;
+numeric.definition.inputSchema.fields.owner = { type: 'number', required: false, nullable: false };
+numeric.contentDigest = numericOwner.contentDigest;
+rules.push(numeric);
