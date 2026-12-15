@@ -54,10 +54,6 @@ export async function runAutomationTrial(request: AutomationTrial): Promise<Tria
     if (typeof sample.eventId !== 'string' || !sample.eventId.trim() || !Number.isSafeInteger(sample.occurredAt) ||
         !Number.isSafeInteger(until) || until < sample.occurredAt || !Array.isArray(changes))
       return stop('invalid_sample');
-    const workflow = source.definition.workflow;
-    if (workflow && (workflow.id !== mock?.workflow?.id || workflow.revision !== mock.workflow.revision))
-      return stop('unsupported_workflow');
-    if (mock?.workflow && !workflow) return stop('invalid_mock');
     let previous = sample.occurredAt;
     for (const change of changes) {
       if (!Number.isSafeInteger(change.at) || change.at < previous) return stop('invalid_timeline');
@@ -111,6 +107,10 @@ export async function runAutomationTrial(request: AutomationTrial): Promise<Tria
       if (decision.status !== 'ready') return stop('reason' in decision ? decision.reason : 'invalid_timeline');
     }
     result.planned = { at: dueAt, operation: plan.operation, input: plan.input };
+    const workflow = schedule.definition.workflow;
+    if (workflow && (workflow.id !== mock?.workflow?.id || workflow.revision !== mock.workflow.revision))
+      return stop('unsupported_workflow');
+    if (mock?.workflow && !workflow) return stop('invalid_mock');
     if (!mock || mock.operation !== plan.operation) return stop('missing_operation_mock');
     if ((mock.result !== 'succeeded' && mock.result !== 'failed') ||
         (mock.data !== undefined && (!mock.data || typeof mock.data !== 'object' || Array.isArray(mock.data))))

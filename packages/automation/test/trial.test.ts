@@ -61,6 +61,20 @@ describe('isolated automation trial', () => {
     expect(result.planned).toBeUndefined();
   });
 
+  it('only requires the workflow mock when the operation is reached and retains the plan on failure', async () => {
+    const request = trial();
+    const workflow = { id: 'send', revision: 3 };
+    request.source.definition.workflow = workflow;
+    request.source.catalog.operations[0]!.workflows = [{ ...workflow }];
+    delete request.mock;
+    expect(await runAutomationTrial({ ...request, until: hour - 1 })).toMatchObject({ status: 'waiting', dueAt: hour });
+    expect(await runAutomationTrial({ ...request, changes: [reply] })).toMatchObject({ status: 'skipped', reason: 'canceled' });
+    expect(await runAutomationTrial(request)).toMatchObject({
+      status: 'stopped', reason: 'unsupported_workflow',
+      planned: { at: hour, operation: 'notify', input: { record: 'a', pending: false } },
+    });
+  });
+
   it('requires a matching mock for the exact workflow and never expands its graph', async () => {
     const request = trial();
     const workflow = { id: 'send', revision: 3 };
