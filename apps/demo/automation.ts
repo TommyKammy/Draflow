@@ -1,10 +1,14 @@
 import { createAutomationCatalog, type AutomationCatalog, type AutomationDefinition } from '@draflow/automation';
 import { defineAutomationEditor } from '@draflow/automation-editor';
 
-import { answered, pending } from './automation-rules.js';
+import { answered, pending, rules } from './automation-rules.js';
+import { openAutomationTrial } from '@draflow/automation-editor';
 
 defineAutomationEditor();
 const editor = document.querySelector('draflow-automation-editor')!;
+document.querySelector<HTMLButtonElement>('#try')!.onclick = () => openAutomationTrial(editor, {
+  rules, sample: { record: 'R-14', owner: 'user-8', count: 1, pending: true },
+});
 const policy = document.querySelector<HTMLSelectElement>('#policy')!;
 const status = document.querySelector<HTMLElement>('#host-status')!;
 const url = new URL(location.href);
