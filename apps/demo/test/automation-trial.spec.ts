@@ -68,3 +68,18 @@ test('trial refuses pending inputs and fits the mobile viewport', async ({ page 
   await expect(panel).toContainText('試行完了');
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test('the trial accepts an empty required string but rejects an empty wait key', async ({ page }) => {
+  await page.goto('/automation.html');
+  await page.getByRole('button', { name: '下書きを試す' }).click();
+  const panel = page.getByRole('dialog');
+  const advance = panel.getByRole('button', { name: '期限まで進める' });
+  await panel.getByLabel('起点の担当者 ID').fill('');
+  await advance.click();
+  await expect(panel.locator('.result')).toContainText('試行完了 · 操作予定 1件');
+  await expect(panel.locator('dt', { hasText: '宛先' }).locator('+ dd')).toHaveText('');
+  await panel.getByLabel('起点のレコード ID').fill('');
+  await advance.click();
+  await expect(panel.getByRole('alert')).toContainText('イベントの入力値や引数を確認してください');
+  await expect(panel.locator('.plan')).toHaveCount(0);
+});

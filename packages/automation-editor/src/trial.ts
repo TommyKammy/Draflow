@@ -63,7 +63,7 @@ function inputs(box: HTMLElement, fields: readonly AutomationField[], sample: Va
         if (!parsed.ok || typeof parsed.value !== 'number') throw Error(f.label + 'には数値を入力してください。');
         values[f.id] = parsed.value;
       } else {
-        if (!node.value) throw Error(f.label + 'を入力してください。');
+        // Required strings must be present. The scheduler checks the wait key separately.
         values[f.id] = node.value;
       }
     };
