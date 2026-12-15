@@ -98,8 +98,50 @@ describe('automation catalog', () => {
     }).check({ ...draft, arguments: { ...draft.arguments, record: { value: 'A' } } });
     expect(check(['A', 'B'], ['B', 'C']).ok).toBe(true);
     expect(check(['A'], ['B']).issues).toEqual([{ path: '/wait/cancel/key', reason: 'choice_mismatch' }]);
-    expect(check([], ['A']).issues).toEqual([{ path: '/wait/key', reason: 'choice_mismatch' }]);
-    expect(check(['A'], []).issues).toEqual([{ path: '/wait/cancel/key', reason: 'choice_mismatch' }]);
+    expect(check([], ['A']).issues).toContainEqual({ path: '/wait/key', reason: 'choice_mismatch' });
+    expect(check(['A'], []).issues).toContainEqual({ path: '/wait/cancel/key', reason: 'choice_mismatch' });
+  });
+
+  it('rejects selected events with impossible required fields even when not mapped', () => {
+    const check = (required: boolean) => createAutomationCatalog({
+      ...host, events: host.events.map(event => ({
+        ...event, fields: [...event.fields, { ...key, id: 'unused', required, choices: [] }],
+      })),
+    }).check(draft);
+    expect(check(false).ok).toBe(true);
+    expect(check(true).issues).toEqual([
+      { path: '/event', reason: 'choice_mismatch' },
+      { path: '/wait/cancel/event', reason: 'choice_mismatch' },
+    ]);
+  });
+
+  it('checks the Rules document ID grammar separately from workflow IDs', () => {
+    const invalid = { ...rule, id: 'wrong/id' };
+    expect(() => createAutomationCatalog({
+      ...host, events: [{ ...host.events[0]!, rules: [invalid] }],
+    })).toThrow(/Rule ID/);
+    const flow = { ...workflow, id: 'host/flow' };
+    const allowed = createAutomationCatalog({
+      ...host, operations: [{ ...host.operations[0]!, workflows: [flow] }],
+    });
+    expect(allowed.check({ ...draft, workflow: flow }).ok).toBe(true);
+  });
+
+  it('reuses choice sets for large field mappings and intersecting cancellation keys', () => {
+    const values = Array.from({ length: 10000 }, (_, i) => ({ label: String(i), value: String(i) }));
+    const subject = { ...key, choices: values };
+    const large = createAutomationCatalog({
+      events: [
+        { ...host.events[0]!, fields: [subject, ...host.events[0]!.fields.slice(1)] },
+        { ...host.events[1]!, fields: [{ ...key, choices: values.slice(-1) }] },
+      ],
+      operations: [{ ...host.operations[0]!, arguments: [subject, ...host.operations[0]!.arguments.slice(1)] }],
+    });
+    expect(large.check(draft).ok).toBe(true);
+    const args = { ...draft.arguments, record: { value: '10000' } };
+    expect(large.check({ ...draft, arguments: args }).issues).toEqual([
+      { path: '/arguments/record/value', reason: 'choice_mismatch' },
+    ]);
   });
 
   it.each([

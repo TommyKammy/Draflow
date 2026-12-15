@@ -21,7 +21,11 @@ const positive = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v
 const escape = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
 /** Walk only the fixed document shape. Never evaluate expressions, invoke getters or resolve "latest". */
-export function checkAutomation(catalog: AutomationCatalog, candidate: unknown): AutomationCheck {
+export function checkAutomation(
+  catalog: AutomationCatalog,
+  choices: ReadonlyMap<AutomationField, ReadonlySet<Scalar>>,
+  candidate: unknown,
+): AutomationCheck {
   const issues: AutomationIssue[] = [];
   function fail(path: string, reason: AutomationIssue['reason']) {
     issues.push({ path, reason });
@@ -52,6 +56,7 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
   function eventFor(id: unknown, path: string) {
     const event = catalog.events.find(entry => entry.id === id);
     if (!event) fail(path, id === undefined ? 'required' : 'unknown_event');
+    else if (event.fields.some(f => f.required && f.choices?.length === 0)) fail(path, 'choice_mismatch');
     return event;
   }
 
@@ -104,7 +109,8 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
         if (cancel) {
           const other = eventFor(cancel.event, '/wait/cancel/event');
           const cancellation = waitKey(other, cancel.key, '/wait/cancel/key');
-          if (subject?.choices && cancellation && !subject.choices.some(c => accepts(cancellation, c.value)))
+          const allowedKeys = cancellation && choices.get(cancellation);
+          if (subject?.choices && allowedKeys && !subject.choices.some(c => allowedKeys.has(c.value)))
             fail('/wait/cancel/key', 'choice_mismatch');
           pin(cancel.condition, '/wait/cancel/condition', other?.rules, true);
         }
@@ -131,16 +137,17 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
       }
       const binding = object(raw, path, ['value', 'field']);
       if (!binding) continue;
+      const values = choices.get(target);
       if (Object.hasOwn(binding, 'field') === Object.hasOwn(binding, 'value')) {
         fail(path, 'invalid_binding');
       } else if ('value' in binding) {
         if (!matchesType(binding.value, target.type)) fail(path + '/value', 'invalid_type');
-        else if (!accepts(target, binding.value)) fail(path + '/value', 'choice_mismatch');
+        else if (values && !values.has(binding.value)) fail(path + '/value', 'choice_mismatch');
         else literals[id] = binding.value;
       } else {
         const field = fieldFor(event, binding.field, path + '/field', target.required);
         if (field && field.type !== target.type) fail(path + '/field', 'invalid_type');
-        else if (field && !compatibleChoices(field, target)) fail(path + '/field', 'choice_mismatch');
+        else if (field && !compatibleChoices(field, values)) fail(path + '/field', 'choice_mismatch');
       }
     }
     // Even the static portion must fit. The host checks the complete resolved command at execution.
@@ -150,13 +157,10 @@ export function checkAutomation(catalog: AutomationCatalog, candidate: unknown):
   return { ok: issues.length === 0, issues };
 }
 
-function accepts(field: AutomationField, value: Scalar): boolean {
-  return !field.choices || field.choices.some(c => c.value === value);
-}
-
-function compatibleChoices(source: AutomationField, target: AutomationField): boolean {
-  if (source.choices) return source.choices.length > 0 && source.choices.every(c => accepts(target, c.value));
-  if (!target.choices) return true;
+function compatibleChoices(source: AutomationField, allowed: ReadonlySet<Scalar> | undefined): boolean {
+  if (source.choices?.length === 0) return false;
+  if (!allowed) return true;
+  if (source.choices) return source.choices.every(c => allowed.has(c.value));
   // Booleans have a finite domain even without explicit display labels.
-  return source.type === 'boolean' && accepts(target, true) && accepts(target, false);
+  return source.type === 'boolean' && allowed.has(true) && allowed.has(false);
 }
