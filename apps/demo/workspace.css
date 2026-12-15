@@ -30,6 +30,9 @@ button { cursor: pointer }
 /* Keep the first output in sight in the demo. Embedded hosts size their own canvas. */
 draflow-editor::part(canvas) { flex-basis:clamp(260px, 38dvh, 440px) }
 @media (max-width: 600px) {
+  .workspace-bar { flex-wrap:wrap; gap:0 14px; padding-inline:12px }
+  .workspace-bar h1 { font-size:17px; min-height:36px }
+  .workspace-bar nav { gap:10px; font-size:13px }
   draflow-editor::part(canvas) { flex-basis:clamp(250px, 35dvh, 310px) }
   draflow-editor::part(view-controls) {
     position:static;

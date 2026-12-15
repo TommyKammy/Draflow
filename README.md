@@ -35,6 +35,8 @@ Manual → Set example to display one item containing `{"message":"Hello Draflow
 The second page, `rules.html` (linked from the first), puts the
 [Rule Designer](docs/rule-designer.md) on a host that keeps drafts, saved tests
 and published revisions in localStorage.
+On `automation.html`, the [Automation Editor](docs/automation-editor.md) combines host events,
+published conditions, waits and operations into a draft. The demo host never sends real notifications.
 To test the production embed in Chromium, run `pnpm build`,
 `pnpm exec playwright install chromium`, then `pnpm test:browser`.
 

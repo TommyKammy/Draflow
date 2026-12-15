@@ -49,7 +49,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // What a host without the extension proposal's features installs (the legacy configuration, §14.1).
 const legacyPackages = ['core', 'nodes', 'element', 'runtime', 'storage'];
 // The proposal's packages. A legacy bundle holds none of them, even where they are installed.
-const newPackages = ['rules', 'rule-node', 'rule-designer', 'human-task', 'host-command', 'automation'];
+const newPackages = ['rules', 'rule-node', 'rule-designer', 'human-task', 'host-command', 'automation', 'automation-editor'];
 // Published packages. host-conformance is never published; step 6 packs it on its own.
 const packages = [...legacyPackages, ...newPackages];
 /** `draflow-rule-node-0.1.0.tgz` → `rule-node`. */
@@ -219,6 +219,7 @@ try {
   writeFileSync(join(host, 'rules.ts'), snippet('Rule Evaluate ノードをつなぐ'));
   writeFileSync(join(host, 'rule-designer.ts'), snippet('ホストに置く', 'docs/rule-designer.md'));
   writeFileSync(join(host, 'automation.ts'), snippet('登録と検証', 'docs/automation.md'));
+  writeFileSync(join(host, 'automation-editor.ts'), snippet('ホストに置く', 'docs/automation-editor.md'));
   // Plain JS so Node resolves the installed packages' exports itself; type-checked with checkJs.
   writeFileSync(join(host, 'headless.mjs'), `
 import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWorkflow } from '@draflow/core';
@@ -358,7 +359,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
       target: 'ES2022', lib: ['ES2022', 'DOM', 'DOM.Iterable'], module: 'ESNext', moduleResolution: 'Bundler',
       strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
     },
-    files: ['element.ts', 'vanilla.ts', 'rules.ts', 'rule-designer.ts', 'automation.ts', 'headless.mjs'],
+    files: ['element.ts', 'vanilla.ts', 'rules.ts', 'rule-designer.ts', 'automation.ts', 'automation-editor.ts', 'headless.mjs'],
   }, null, 2));
   try {
     run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], host);
@@ -372,7 +373,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
   const legacyEntries = ['element.ts', 'vanilla.ts'];
   /** @type {Map<string, Uint8Array>} */
   const legacyBundles = new Map();
-  for (const entry of [...legacyEntries, 'rule-designer.ts', 'automation.ts']) {
+  for (const entry of [...legacyEntries, 'rule-designer.ts', 'automation.ts', 'automation-editor.ts']) {
     const result = await build({
       entryPoints: [join(host, entry)], absWorkingDir: host, bundle: true, write: false, format: 'esm',
       platform: 'browser', target: 'es2022', minify: true, metafile: true, logLevel: 'silent',
