@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { planAutomationRun, restoreAutomationDraft } from '../../../packages/automation/dist/index.js';
+import { runAutomationConformance } from '../../../packages/automation/dist/conformance.js';
 import { openReminderHost, reminderWorkflow } from '../../../examples/automation-wait.mjs';
 import { openReminderRuntime } from '../../../examples/automation-runtime.mjs';
 import { until } from './fixture.mjs';
@@ -58,6 +59,30 @@ function fixture(t, shared = false) {
   };
 }
 
+test('the reminder host passes the portable intake conformance suite', async t => {
+  const shared = !!process.env.DRAFLOW_TEST_POSTGRES;
+  const f = fixture(t, shared);
+  const event = {
+    organization: f.organization, project: 'p', event: 'entered', eventId: 'one',
+    fields, occurredAt: shared ? Date.now() : ten, parentRunId: null,
+  };
+  f.enter(event.eventId);
+  await runAutomationConformance({
+    deliver: (...args) => f.app.deliver(f.host, ...args),
+    restart: () => f.restart(0),
+    async counts() {
+      const reservations = f.app.db.prepare('SELECT runId FROM reminders').all();
+      for (const row of reservations) await f.state(row, 'waiting');
+      return {
+        reservations: reservations.length,
+        runs: f.host.historyPage({ workflowId: 'reminder' }).items.length,
+        stops: f.app.db.prepare('SELECT count(*) n FROM reminder_stops').get().n,
+        stopAudits: f.audit().filter(outcome => outcome === 'cycle').length,
+      };
+    },
+  }, source, event);
+});
+
 function conditional() {
   const v7 = structuredClone(source);
   const pin = { id: 'eligible', revision: 1, contentDigest: 'sha256:fixture' };
@@ -74,6 +99,35 @@ function conditional() {
   }];
   return v7;
 }
+
+test('a lost accept response and restart attach the original run to the durable reservation', async t => {
+  const shared = !!process.env.DRAFLOW_TEST_POSTGRES;
+  const f = fixture(t, shared);
+  const occurredAt = shared ? Date.now() : ten;
+  f.enter('one');
+  let original;
+  const lost = {
+    organization: f.organization,
+    accept(...args) {
+      original = f.host.accept(...args);
+      throw Error('response lost');
+    },
+  };
+  const event = {
+    organization: f.organization, project: 'p', event: 'entered', eventId: 'one',
+    fields, occurredAt, parentRunId: null,
+  };
+  await assert.rejects(f.app.deliver(lost, source, event), /response lost/);
+  await f.state({ runId: original }, 'waiting');
+  assert.equal(f.app.db.prepare('SELECT runId FROM reminders').get().runId, null);
+  await f.restart(0);
+  const replay = await f.deliver('one', occurredAt, conditional());
+  assert.equal(replay.runId, original);
+  assert.equal(replay.schedule.definition.revision, 1);
+  assert.equal(f.app.find(replay.operationId).runId, original);
+  assert.equal(f.host.historyPage({ workflowId: 'reminder' }).items.length, 1);
+  assert.deepEqual(f.audit(), []);
+});
 
 test('a skipped event keeps its decision and revision across restart and replacement, without blocking re-entry', async t => {
   const f = fixture(t);

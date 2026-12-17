@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { NodeRegistry } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
 import { NodeHost } from '../../server/dist/host.js';
+import { approvalFlow, approvalNode, trigger } from '../../server/test/operator-approval-fixture.mjs';
 import { publish as publishCompensations } from '../../server/test/compensation-fixture.mjs';
 import { createOperatorServer } from '../../server/dist/operator-http.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -15,6 +16,56 @@ function hostOptions(organization) {
     ...(connectionString && { shared: { organization, connectionString, pollMs: 50 } }),
   };
 }
+
+test('a viewer can follow a failed approval query and a pending cancellation', async ({ page }) => {
+  const organization = randomUUID();
+  const token = randomUUID();
+  const options = hostOptions(organization);
+  let available = false;
+  const h = new NodeHost(':memory:', {
+    ...options,
+    registry: options.registry.registerAll([trigger, approvalNode]),
+    approvalQueryMs: 50,
+    approvals: {
+      create: async () => ({ status: 'created', requestId: 'request-42' }),
+      query: async () => { throw Error('private diagnostic'); },
+      cancel: async () => {
+        if (!available) throw Error('private diagnostic');
+        return { status: 'canceled' };
+      },
+    },
+  });
+  const srv = createOperatorServer([h], () => [
+    { organization, actor: 'viewer', role: 'viewer', grants: [], sha256: createHash('sha256').update(token).digest('hex') },
+  ]);
+  try {
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    h.activate('approval', h.publish(approvalFlow));
+    const id = h.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId: randomUUID() } }] });
+    await page.goto('http://127.0.0.1:' + srv.address().port + '/operator/');
+    await page.getByLabel('組織 ID').fill(organization);
+    await page.getByLabel('アクセストークン').fill(token);
+    await page.getByRole('button', { name: 'ログイン' }).click();
+    await page.getByRole('link', { name: '照会に失敗した実行' }).press('Enter');
+    const record = page.locator('#record');
+    await expect(record).toContainText(id);
+    await expect(record).toContainText('request-42');
+    await expect(record).toContainText(/連続照会失敗\s+[1-9]/);
+    h.cancel(id);
+    const pending = page.getByRole('link', { name: '取消を伝播中の実行' });
+    await pending.click();
+    await expect(record).toContainText('取消の伝播　伝播中');
+    available = true;
+    await expect(pending).toHaveCount(0);
+    await page.getByRole('button', { name: '詳細を更新' }).click();
+    await expect(record).toContainText('取消の伝播　確認済み');
+    await expect(page.locator('body')).not.toContainText('private diagnostic');
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((resolve) => srv.close(resolve));
+    await h.close();
+  }
+});
 
 test('operators reconcile the same delivery in two tabs; a viewer can inspect the outcome', async ({
   context,

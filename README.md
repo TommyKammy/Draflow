@@ -39,6 +39,9 @@ On `automation.html`, the [Automation Editor](docs/automation-editor.md) combine
 published conditions, waits and operations into a draft. The demo host never sends real notifications.
 Run `pnpm automation:check` with Chromium installed to exercise the
 [sample automation host](docs/automation-conformance.md) and verify legacy installs.
+Use the [automation adapter and conformance suite](docs/automation-conformance.md#共通アダプターと適合性試験)
+to connect a durable outbox. The Node host provides [operator monitoring](apps/server/README.md#monitoring)
+and [paged history with opt-in retention](apps/server/README.md#history-pages-and-retention).
 To test the production embed in Chromium, run `pnpm build`,
 `pnpm exec playwright install chromium`, then `pnpm test:browser`.
 

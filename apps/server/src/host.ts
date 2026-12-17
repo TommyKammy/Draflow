@@ -36,6 +36,8 @@ import {
   QueueFull,
   ExecutionLedger,
   type DeliverySource,
+  type HistoryQuery,
+  type HistoryRetention,
   type Reconciliation,
 } from './sqlite.js';
 
@@ -422,6 +424,13 @@ export class NodeHost {
   }
   get history() {
     return this.#ledger.history;
+  }
+  historyPage(query: HistoryQuery) {
+    return this.#ledger.historyPage(query);
+  }
+  pruneHistory(policy: HistoryRetention) {
+    this.#ready();
+    return this.#ledger.pruneHistory(policy);
   }
   receipt(runId: string) {
     return this.#ledger.get(runId);

@@ -325,7 +325,8 @@ export class OperatorStore {
     const approvalWaits = `FROM continuations c JOIN approval_bindings b ON b.idempotencyKey=c.token
       JOIN runs r ON r.runId=c.runId WHERE c.mode='host' AND c.response IS NULL AND r.state='waiting'`;
     const approvals = this.sql(
-      `SELECT count(*) AS n, count(*) FILTER (WHERE b.queryFailures>0) AS failing ${approvalWaits}`,
+      `SELECT count(*) AS n, count(*) FILTER (WHERE b.queryFailures>0) AS failing,
+      min(c.runId) FILTER (WHERE b.queryFailures>0) AS failingrun ${approvalWaits}`,
     ).get()!;
     // Since its latest wait began: the run's newest waiting transition, read by index per run.
     // A run with none sorts last on both databases. The alias is ordered on outside its
@@ -335,7 +336,9 @@ export class OperatorStore {
       WHERE t.runId=c.runId AND t.reason='waiting:host:approval') AS since ${approvalWaits}) w
       ORDER BY since IS NULL,since,runId LIMIT 1`,
     ).get();
-    const cancels = this.sql("SELECT count(*) AS n FROM approval_bindings WHERE cancelState='requested'").get()!;
+    const cancels = this.sql(
+      "SELECT count(*) AS n, min(runId) AS pendingrun FROM approval_bindings WHERE cancelState='requested'",
+    ).get()!;
     // Event and timer waits past their due time that the scheduler has not answered yet. A
     // canceled run keeps its wait until a worker ends it, but no scheduler answers it.
     const due = `FROM continuations c JOIN runs r ON r.runId=c.runId
@@ -360,7 +363,9 @@ export class OperatorStore {
       oldestApprovalWaitMs: age(oldestApproval?.since),
       oldestApprovalRun: oldestApproval?.runId ?? null,
       approvalQueriesFailing: Number(approvals.failing),
+      approvalQueryFailingRun: approvals.failingrun ?? null,
       approvalCancelsPending: Number(cancels.n),
+      approvalCancelPendingRun: cancels.pendingrun ?? null,
       overdueWaits: Number(overdue.n),
       overdueWaitMs: age(oldestDue?.dueAt),
       overdueWaitRun: oldestDue?.runId ?? null,
