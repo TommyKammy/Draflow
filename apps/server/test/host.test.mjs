@@ -24,6 +24,39 @@ function setup(host) {
   host.activate('flow', host.publish(workflow()));
 }
 
+test('publication normalizes omitted settings and rejects invalid drafts without stopping the worker', async (t) => {
+  const host = open(t, database(t));
+  const draft = workflow();
+  delete draft.settings;
+  host.activate('flow', host.publish(draft));
+  const first = host.accept('flow', 'a', event);
+  await until(() => host.receipt(first).state === 'finished');
+  assert.equal(host.receipt(first).outcome, 'success');
+  assert.throws(() => host.publish({ ...draft, settings: 'bad' }), /settings/);
+  draft.nodes[2].typeVersion = 99;
+  assert.throws(() => host.publish(draft), /not registered/);
+  const second = host.accept('flow', 'a', { ...event, key: 'next' });
+  await until(() => host.receipt(second).state === 'finished');
+  assert.equal(host.receipt(second).outcome, 'success');
+});
+
+test('an older publication without settings runs after restart and records history', async (t) => {
+  const path = database(t);
+  const initial = open(t, path);
+  setup(initial);
+  await initial.close();
+  const db = new DatabaseSync(path);
+  const legacy = workflow();
+  delete legacy.settings;
+  db.prepare('UPDATE publications SET document=? WHERE workflowId=?').run(JSON.stringify(legacy), 'flow');
+  db.close();
+  const host = open(t, path);
+  const id = host.accept('flow', 'a', event);
+  await until(() => host.receipt(id).state === 'finished');
+  assert.equal(host.receipt(id).outcome, 'success');
+  assert.deepEqual((await host.history.get('flow', id)).workflow.settings, {});
+});
+
 for (const phase of ['before', 'queued', 'running', 'finished']) {
   test('recovers after process kill at ' + phase, async (t) => {
     const path = database(t);

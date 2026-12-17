@@ -1,9 +1,9 @@
 import type { FilterValue, Item, NodeType } from '@draflow/core';
 import { decideWithHint, pairing } from './helpers.js';
 
-export const filterNode: NodeType = {
+const createFilter = (version: 1 | 2): NodeType => ({
   type: 'draflow.filter',
-  version: 1,
+  version,
   meta: {
     label: 'Filter',
     category: 'transform',
@@ -39,11 +39,14 @@ export const filterNode: NodeType = {
         conditions: [],
       });
       const loose = itemCtx.param<boolean>('looseTypeValidation', false);
-      if (decideWithHint(ctx, filter, loose, index, ['Kept', 'Discarded'])) {
+      if (decideWithHint(ctx, filter, loose, index, ['Kept', 'Discarded'], version)) {
         output.push({ ...input, pairedItem: pairing(input, index) });
       }
     });
 
     return output;
   },
-};
+});
+
+export const filterNode = createFilter(1);
+export const filterNodeV2 = createFilter(2);

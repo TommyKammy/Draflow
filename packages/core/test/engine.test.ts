@@ -135,6 +135,24 @@ describe('ExecutionEngine', () => {
     expect(items?.map(item => item.json.suffix)).toEqual([undefined, 'a', 'b']);
   });
 
+  it('keeps defaults overridable and respects a tighter workflow limit', async () => {
+    const source = { ...triggerType, execute: () => Array.from({ length: 10_001 }, () => ({ json: {} })) };
+    const local = new NodeRegistry().register(source);
+    const wf = workflow([node('s', source.type, 'Source', 0)], []);
+    wf.settings.maxItemsPerNode = 10_001;
+    expect((await new ExecutionEngine({ registry: local }).run(wf).done).status).toBe('success');
+    wf.settings.maxItemsPerNode = 1;
+    const result = await new ExecutionEngine({ registry: local, limits: { maxItemsPerNode: 20_000 } }).run(wf).done;
+    expect(result.error?.message).toMatch(/limit of 1\b/);
+  });
+
+  it.each([0, -1, NaN, Infinity, 1.5])('rejects invalid host and workflow limits (%s)', value => {
+    expect(() => new ExecutionEngine({ registry, limits: { maxItemsPerNode: value } })).toThrow(/limit/);
+    const wf = workflow([node('s', triggerType.type, 'Source', 0)], []);
+    wf.settings.executionTimeout = value;
+    expect(() => new ExecutionEngine({ registry }).run(wf)).toThrow(/executionTimeout/);
+  });
+
   it.each(['fresh', 'pinned', 'cached'])('rejects oversized %s terminal output', async mode => {
     const items = [1, 2, 3].map(id => ({ json: { id } }));
     const source = { ...triggerType, execute: () => items };
@@ -748,6 +766,7 @@ describe('ExecutionEngine', () => {
       [connect('t', 'h')],
     );
 
+    wf.settings.executionTimeout = 2000;
     const started = Date.now();
     const result = await new ExecutionEngine({
       registry: local,
@@ -757,7 +776,7 @@ describe('ExecutionEngine', () => {
       .done;
 
     expect(result.status).toBe('canceled');
-    expect(result.error?.message).toMatch(/timed out/);
+    expect(result.error?.message).toMatch(/timed out after 20 ms/);
     expect(aborted).toBe(true);
     expect(Date.now() - started).toBeLessThan(1000);
   });
@@ -983,6 +1002,7 @@ describe('ExecutionEngine', () => {
   it('enforces the item limit on every input port', async () => {
     const local = new NodeRegistry().registerAll([mergeType]);
     const wf = workflow([node('m', mergeType.type, 'Merge', 0)], []);
+    wf.settings.maxItemsPerNode = 100;
 
     const result = await new ExecutionEngine({
       registry: local,

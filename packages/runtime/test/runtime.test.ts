@@ -15,7 +15,7 @@ const stamp: NodeType = {
 };
 
 function node(id: string, type: string): WorkflowNode {
-  return { id, name: id, type, typeVersion: 2, parameters: { label: 'published' }, position: { x: 0, y: 0 } };
+  return { id, name: id, type, typeVersion: 1, parameters: { label: 'published' }, position: { x: 0, y: 0 } };
 }
 
 function draft(): Workflow {
@@ -32,6 +32,21 @@ function draft(): Workflow {
 const event = { key: 'delivery-42', runId: 'run-42', items: [{ json: { payload: 42 } }] };
 
 describe('published executions', () => {
+  it('requires an installed version on publication without rewriting the draft', () => {
+    const registry = new NodeRegistry().registerAll([source, stamp, { ...stamp, version: 3 }]);
+    const runtime = new MemoryRuntime({ registry });
+    expect(registry.require('stamp').version).toBe(3);
+    for (const version of [2, 99]) {
+      const workflow = draft();
+      workflow.nodes[2]!.typeVersion = version;
+      runtime.saveDraft(workflow);
+      expect(() => runtime.publish('flow')).toThrow(/not registered/);
+      expect(runtime.loadDraft('flow')!.nodes[2]!.typeVersion).toBe(version);
+    }
+    runtime.saveDraft(draft());
+    expect(runtime.publish('flow')).toMatchObject({ revision: 1 });
+  });
+
   it('runs the published snapshot after draft edits and registry additions', async () => {
     const registry = new NodeRegistry().registerAll([source, stamp]);
     const runtime = new MemoryRuntime({ registry });
@@ -134,6 +149,7 @@ describe('published executions', () => {
     const registry = new NodeRegistry().registerAll([source, { ...stamp, version: 2 }]);
     const runtime = new MemoryRuntime({ registry });
     const workflow = draft();
+    for (const n of workflow.nodes) if (n.type === 'stamp') n.typeVersion = 2;
     runtime.saveDraft(workflow);
     const release = runtime.publish('flow');
     workflow.nodes.pop();
@@ -145,7 +161,7 @@ describe('published executions', () => {
       registry: targetRegistry,
       registerTrigger: reg => { registrations.push(reg.node.id); },
     });
-    expect(() => target.restore(release)).toThrow('requires stamp@2, resolved 1');
+    expect(() => target.restore(release)).toThrow('requires stamp@2, resolved none');
     await expect(target.activate('flow', 1)).rejects.toThrow('Unknown publication');
     expect(registrations).toEqual([]);
     targetRegistry.register({ ...stamp, version: 2 });

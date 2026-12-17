@@ -108,17 +108,23 @@ export interface FilterTrace {
 /** Operators that only read the left operand. */
 const unaryOperators = new Set<FilterOperator>(['isEmpty', 'isNotEmpty', 'isTrue', 'isFalse', 'exists', 'notExists']);
 
+function rightOperand(condition: FilterCondition, version: 1 | 2, resolve: (value: unknown) => unknown) {
+  if (version === 2 && (unaryOperators.has(condition.operator) || condition.right === undefined)) return undefined;
+  return resolve(condition.right === undefined ? '' : condition.right);
+}
+
 /** Evaluates every condition (no short-circuit) and records the operands each one compared. */
 export function explainFilter(
   filter: FilterValue | undefined,
   loose: boolean,
   resolve: (value: unknown) => unknown = (value) => value,
+  version: 1 | 2 = 1,
 ): FilterTrace {
   const combinator = filter?.combinator === 'or' ? 'or' : 'and';
   const conditions = (filter?.conditions ?? []).map((condition): ConditionTrace => {
     const left = resolve(condition.left);
-    const right = resolve(condition.right === undefined ? '' : condition.right);
-    const passed = matchCondition(condition, left, right, loose);
+    const right = rightOperand(condition, version, resolve);
+    const passed = matchCondition(condition, left, right, loose, version);
     const leftValue = snapshot(left), rightValue = snapshot(right);
     return {
       ...(leftValue === undefined ? {} : { left: leftValue }),
@@ -135,9 +141,10 @@ export function evaluateFilter(
   filter: FilterValue | undefined,
   loose: boolean,
   resolve: (value: unknown) => unknown = (value) => value,
+  version: 1 | 2 = 1,
 ): boolean {
   const results = (filter?.conditions ?? []).map((condition) =>
-    matchCondition(condition, resolve(condition.left), resolve(condition.right === undefined ? '' : condition.right), loose));
+    matchCondition(condition, resolve(condition.left), rightOperand(condition, version, resolve), loose, version));
   return combine(filter?.combinator === 'or' ? 'or' : 'and', results);
 }
 
@@ -155,16 +162,17 @@ export function decideWithHint(
   loose: boolean,
   itemIndex: number,
   branches: readonly [string, string],
+  version: 1 | 2 = 1,
 ): boolean {
   let passed: boolean | undefined;
   ctx.hint(() => {
-    const trace = explainFilter(filter, loose);
+    const trace = explainFilter(filter, loose, undefined, version);
     passed = trace.passed;
     const branch = branches[trace.passed ? 0 : 1];
     return { code: 'condition', itemIndex, message: describeFilter(trace, itemIndex) + ' (' + branch + ')',
       data: { ...trace, branch } as unknown as JsonValue };
   });
-  return passed ?? evaluateFilter(filter, loose);
+  return passed ?? evaluateFilter(filter, loose, undefined, version);
 }
 
 /** `Item 2: "blue" equals "green" → false` — the English fallback for a condition hint. */
@@ -255,8 +263,20 @@ function matchCondition(
   rawLeft: unknown,
   rawRight: unknown,
   loose: boolean,
+  version: 1 | 2,
 ): boolean {
+  if (version === 2) {
+    if (unaryOperators.has(condition.operator)) {
+      // A stale right operand must never change presence, emptiness or truth.
+      loose = false;
+    } else if (rawLeft == null || rawRight == null) {
+      if (condition.operator === 'equals') return rawLeft === rawRight;
+      if (condition.operator === 'notEquals') return rawLeft !== rawRight;
+      return false;
+    }
+  }
   const [left, right] = loose ? coercePair(rawLeft, rawRight) : [rawLeft, rawRight];
+  const ordering = () => version === 2 ? order(rawLeft, rawRight) : compare(left, right);
 
   switch (condition.operator) {
     case 'equals':
@@ -278,13 +298,13 @@ function matchCondition(
         return false;
       }
     case 'gt':
-      return compare(left, right) > 0;
+      return ordering() > 0;
     case 'gte':
-      return compare(left, right) >= 0;
+      return ordering() >= 0;
     case 'lt':
-      return compare(left, right) < 0;
+      return ordering() < 0;
     case 'lte':
-      return compare(left, right) <= 0;
+      return ordering() <= 0;
     case 'isEmpty':
       return isEmpty(left);
     case 'isNotEmpty':
@@ -336,6 +356,26 @@ function contains(left: unknown, right: unknown): boolean {
   if (typeof left === 'string') return left.includes(String(right));
   if (isPlainObject(left)) return Object.prototype.hasOwnProperty.call(left, String(right));
   return false;
+}
+
+// Editor literals are strings. Order decimal values numerically, text lexically,
+// and return NaN for incomparable pairs so all four ordering predicates fail.
+function order(left: unknown, right: unknown): number {
+  const a = decimal(left), b = decimal(right);
+  if (a !== undefined && b !== undefined) return a - b;
+  if (typeof left === 'string' && typeof right === 'string' && a === undefined && b === undefined) {
+    return compare(left, right);
+  }
+  return NaN;
+}
+
+function decimal(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  if (typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : NaN;
+  }
+  return undefined;
 }
 
 function compare(left: unknown, right: unknown): number {

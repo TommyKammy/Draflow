@@ -19,6 +19,16 @@ export function validateWorkflow(
     });
   }
 
+  for (const key of ['executionTimeout', 'maxItemsPerNode'] as const) {
+    const value = workflow.settings?.[key];
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+      issues.push({
+        severity: 'error', code: 'INVALID_EXECUTION_LIMIT', path: `settings.${key}`,
+        message: `settings.${key} must be a positive safe integer`,
+      });
+    }
+  }
+
   const ids = new Set<string>();
   const names = new Set<string>();
 
@@ -53,7 +63,7 @@ export function validateWorkflow(
     }
     names.add(node.name);
 
-    const nodeType = registry?.get(node.type, node.typeVersion);
+    const nodeType = Number.isFinite(node.typeVersion) ? registry?.get(node.type, node.typeVersion) : undefined;
     if (registry !== undefined && nodeType === undefined) {
       issues.push({
         severity: 'error',

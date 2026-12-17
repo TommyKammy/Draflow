@@ -40,6 +40,10 @@ test('authors Set and If, reloads, then executes the edited branch and its undo'
   await dialog.getByRole('button', { name: 'Add row' }).click();
   await dialog.getByLabel('Left', { exact: true }).fill('={{ $json.color }}');
   await dialog.getByLabel('Right', { exact: true }).fill('green');
+  await dialog.getByRole('button', { name: 'Add row' }).click();
+  await dialog.getByLabel('Left', { exact: true }).last().fill('={{ $json.color.length + 11 }}');
+  await dialog.getByLabel('Operator', { exact: true }).last().selectOption('gte');
+  await dialog.getByLabel('Right', { exact: true }).last().fill('3');
   await close.click();
   async function runFull() {
     const result = await page.evaluate(async () => {
@@ -51,6 +55,7 @@ test('authors Set and If, reloads, then executes the edited branch and its undo'
     expect(result).toEqual({ status: 'success', branches: [[{ color: 'green' }], []] });
   }
   const authored = await documentState();
+  expect(authored.nodes.find(n => n.type === 'draflow.if')?.typeVersion).toBe(2);
   expect(authored.nodes.map(n => n.type)).toEqual(['draflow.manualTrigger', 'draflow.set', 'draflow.if']);
   expect(authored.connections).toHaveLength(2);
   await runFull();

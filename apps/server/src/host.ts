@@ -548,7 +548,8 @@ export class NodeHost {
     if (this.#stopping) throw new Error('Host stopping');
   }
 
-  private publicationDraft(workflow: Workflow) {
+  private publicationDraft(input: unknown) {
+    const workflow = parseWorkflow(input);
     const runtime = new MemoryRuntime(this.#engine);
     runtime.saveDraft(workflow);
     return runtime.publish(workflow.id).workflow;
@@ -556,7 +557,7 @@ export class NodeHost {
 
   private previewDraft(workflow: unknown) {
     this.#ready();
-    const draft = this.publicationDraft(parseWorkflow(workflow));
+    const draft = this.publicationDraft(workflow);
     this.#ledger.validateTargets(draft);
     return draft;
   }
@@ -653,9 +654,7 @@ export class NodeHost {
     const token = randomUUID();
     const path = '/webhook-test/' + token;
     const workflowId = 'webhook-test-' + token;
-    const runtime = new MemoryRuntime(this.#engine);
-    runtime.saveDraft({ ...workflow, id: workflowId });
-    const snapshot = runtime.publish(workflowId).workflow;
+    const snapshot = this.publicationDraft({ ...workflow, id: workflowId });
     if (!snapshot.nodes.some((n) => n.id === triggerNodeId && n.type === 'draflow.webhook' && !n.disabled)) {
       throw new Error('Expected an enabled Webhook node');
     }

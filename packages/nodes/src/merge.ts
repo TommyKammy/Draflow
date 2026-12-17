@@ -4,6 +4,7 @@ import { getPath, pairing } from './helpers.js';
 export const mergeNode: NodeType = {
   type: 'draflow.merge',
   version: 1,
+  acceptSkippedInputs: true,
   meta: {
     label: 'Merge',
     category: 'flow',

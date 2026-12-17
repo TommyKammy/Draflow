@@ -67,9 +67,6 @@ export class MemoryRuntime {
     const workflow = this.loadDraft(id);
     if (!workflow) throw new Error(`Unknown draft: ${id}`);
     assertValidWorkflow(workflow, this.#engine.registry);
-    for (const node of workflow.nodes) {
-      node.typeVersion = this.#engine.registry.require(node.type, node.typeVersion).version;
-    }
     delete workflow.pinData;
     const releases = this.#releases.get(id);
     let latest = 0;
