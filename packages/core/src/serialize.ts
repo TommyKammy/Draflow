@@ -204,6 +204,11 @@ function parseSettings(input: unknown): WorkflowSettings {
   if (!isPlainObject(input)) throw new WorkflowValidationError('settings must be an object');
 
   const settings: WorkflowSettings = {};
+  if (input.joinOrder !== undefined) {
+    if (input.joinOrder !== 'id-v1' && input.joinOrder !== 'canvas-v1')
+      throw new WorkflowValidationError('settings.joinOrder is invalid');
+    settings.joinOrder = input.joinOrder;
+  }
   if (input.timezone !== undefined) settings.timezone = requireString(input.timezone, 'settings.timezone');
   if (input.executionTimeout !== undefined) {
     settings.executionTimeout = requireNumber(input.executionTimeout, 'settings.executionTimeout');

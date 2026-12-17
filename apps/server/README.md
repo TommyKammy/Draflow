@@ -298,6 +298,22 @@ trusted deployment interfaces. End-user authentication and role authorization
 are planned for 7.3. Route webhook traffic and signing keys by organization.
 Temporary test-webhook listeners are local to the registering session.
 
+Shared workers take a nonblocking PostgreSQL session advisory lock for each
+organization and approval key or command ID. The owner rechecks the work,
+calls the port and records the outcome before unlocking. Approval creation,
+query and cancellation share one lock. Command lookup and execution share
+another. Other keys remain available while a port is slow. No transaction
+is held across a port call. Keep a dedicated PostgreSQL session per host
+and have ports honor their abort signal. A transaction-pooling proxy cannot
+preserve these locks.
+
+The shared ledger stores retry deadlines and failure counts in
+`host_port_retries` so another worker or a restart observes the same backoff.
+Successful calls clear the entry. Startup drops retry deadlines expired for
+more than a day. Stop all old workers before upgrading. A disconnected
+session loses its lock even if the remote call is still completing. Receivers
+must still deduplicate concurrent requests by key and support outcome lookup.
+
 | Setting | Default | Meaning |
 | --- | ---: | --- |
 | `DRAFLOW_LEASE_MS` | 15000 | DB-clock run lease in milliseconds, minimum 500 |

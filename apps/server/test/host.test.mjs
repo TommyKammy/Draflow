@@ -33,6 +33,7 @@ test('publication normalizes omitted settings and rejects invalid drafts without
   await until(() => host.receipt(first).state === 'finished');
   assert.equal(host.receipt(first).outcome, 'success');
   assert.throws(() => host.publish({ ...draft, settings: 'bad' }), /settings/);
+  assert.throws(() => host.publish({ ...draft, settings: { joinOrder: 'future' } }), /joinOrder/);
   draft.nodes[2].typeVersion = 99;
   assert.throws(() => host.publish(draft), /not registered/);
   const second = host.accept('flow', 'a', { ...event, key: 'next' });

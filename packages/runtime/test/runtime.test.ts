@@ -32,6 +32,34 @@ function draft(): Workflow {
 const event = { key: 'delivery-42', runId: 'run-42', items: [{ json: { payload: 42 } }] };
 
 describe('published executions', () => {
+  it('pins ID order on publication and preserves layout order on unversioned restores', async () => {
+    const join: NodeType = {
+      ...stamp, type: 'join', ports: { ...stamp.ports, inputs: [{ type: 'main' }, { type: 'main' }] },
+    };
+    const registry = new NodeRegistry().registerAll([source, join]);
+    const runtime = new MemoryRuntime({ registry });
+    const a = node('a', 'join');
+    a.position.y = 100;
+    const wf: Workflow = {
+      ...draft(), nodes: [node('left', 'source'), node('b', 'join'), a],
+      connections: ['b', 'a'].flatMap(id => [0, 1].map(index => ({
+        id: id + index, from: { node: 'left', port: 'main', index: 0 }, to: { node: id, port: 'main', index },
+      }))),
+    };
+    delete wf.pinData;
+    runtime.restore({ revision: 1, workflow: wf });
+    runtime.saveDraft(wf);
+    const published = runtime.publish('flow');
+    expect(published.workflow.settings.joinOrder).toBe('id-v1');
+    expect(wf.settings).toEqual({});
+    for (const [revision, expected] of [[1, ['b', 'a']], [2, ['a', 'b']]] as const) {
+      await runtime.activate('flow', revision);
+      const { result } = await runtime.fire('flow', 'left', event);
+      expect(result.status).toBe('success');
+      expect(Object.keys(result.runData)).toEqual(['left', ...expected]);
+    }
+  });
+
   it('requires an installed version on publication without rewriting the draft', () => {
     const registry = new NodeRegistry().registerAll([source, stamp, { ...stamp, version: 3 }]);
     const runtime = new MemoryRuntime({ registry });

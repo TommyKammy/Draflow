@@ -89,6 +89,7 @@ function topologicalSort(
     indegree.set(node.id, (incoming.get(node.id) ?? []).length);
   }
 
+  const compareNodes = workflow.settings?.joinOrder === 'canvas-v1' ? compareLegacyLayout : compareIds;
   const queue = workflow.nodes
     .filter((node) => (indegree.get(node.id) ?? 0) === 0)
     .sort(compareNodes);
@@ -121,7 +122,11 @@ function topologicalSort(
   return { order, cycles: findCycles(workflow, outgoing) };
 }
 
-function compareNodes(a: WorkflowNode, b: WorkflowNode): number {
+function compareIds(a: WorkflowNode, b: WorkflowNode): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function compareLegacyLayout(a: WorkflowNode, b: WorkflowNode): number {
   if (a.position.y !== b.position.y) return a.position.y - b.position.y;
   if (a.position.x !== b.position.x) return a.position.x - b.position.x;
   return a.id.localeCompare(b.id);

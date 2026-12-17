@@ -262,6 +262,12 @@ export class PostgresDatabase {
           ),
         );
       }
+      // PostgreSQL worker coordination only, like leases. No business payload is stored here.
+      // A terminal decision can arrive independently while its query is in backoff.
+      this.raw(`CREATE TABLE IF NOT EXISTS host_port_retries (
+        key text PRIMARY KEY, attempts integer NOT NULL, retry_at bigint NOT NULL
+      );
+      DELETE FROM host_port_retries WHERE retry_at < ${nowMs} - 86400000`);
       this.raw(identifiers(temporaryWebhookTable.replaceAll('INTEGER', 'BIGINT') + approvalQueryIndex + historyIndexes));
       this.commit();
     } catch (error) {
@@ -413,6 +419,35 @@ export class PostgresDatabase {
   }
   now() {
     return Number(this.raw('SELECT ' + nowMs + ' AS t').rows[0]!.t);
+  }
+
+  /** A host sweep runs outside the run lease. Hold a nonblocking, session-scoped lock
+   * across the port call and settlement, never a transaction or the organization lock.
+   * A disconnect releases the lock; the next worker still needs the same idempotency key. */
+  tryHostCall(key: string) {
+    const params = [this.schema + ':' + key];
+    if (!this.raw('SELECT 1 WHERE pg_try_advisory_lock(hashtextextended($1,1))', params).rows.length)
+      return undefined;
+    return () => {
+      if (!this.#closed) this.raw('SELECT pg_advisory_unlock(hashtextextended($1,1))', params);
+    };
+  }
+
+  hostRetry(key: string) {
+    const row = this.raw('SELECT attempts,retry_at FROM host_port_retries WHERE key=$1', [key]).rows[0];
+    return row && { attempts: Number(row.attempts), at: Number(row.retry_at) };
+  }
+
+  setHostRetry(key: string, attempts: number, at: number) {
+    this.raw(
+      `INSERT INTO host_port_retries VALUES($1,$2,$3)
+       ON CONFLICT(key) DO UPDATE SET attempts=excluded.attempts,retry_at=excluded.retry_at`,
+      [key, attempts, at],
+    );
+  }
+
+  clearHostRetry(key: string) {
+    this.raw('DELETE FROM host_port_retries WHERE key=$1', [key]);
   }
   #target(key: string) {
     const [origin, credential] = JSON.parse(key) as [string, string | null];

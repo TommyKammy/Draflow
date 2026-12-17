@@ -2056,7 +2056,7 @@ export class ExecutionLedger {
     if (request.mode === 'host') return this.#suspendHost(state, json, request, now);
     if (request.mode === 'child' || request.mode === 'return' || request.mode === 'pages') {
       this.#transaction(() => {
-        if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
+        if (this.canceled(state.runId)) return this.#yieldPage(state.runId);
         this.#prepare('INSERT OR REPLACE INTO continuations VALUES(?,?,?, ?,0,NULL)').run(
           state.runId,
           json,
@@ -2119,7 +2119,7 @@ export class ExecutionLedger {
     )
       throw new Error('Invalid wait');
     this.#transaction(() => {
-      if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
+      if (this.canceled(state.runId)) return this.#yieldPage(state.runId);
       if (
         !this.#prepare("UPDATE runs SET state='waiting' WHERE runId=? AND state='running'").run(state.runId)
           .changes
@@ -2169,7 +2169,7 @@ export class ExecutionLedger {
     // The host's setting decides when it queries the request, not the workflow (ADR 0003).
     const queryAt = now + this.#approvalQueryMs!;
     this.#transaction(() => {
-      if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
+      if (this.canceled(state.runId)) return this.#yieldPage(state.runId);
       if (
         !this.#prepare("UPDATE runs SET state='waiting' WHERE runId=? AND state='running'").run(state.runId)
           .changes
@@ -2262,7 +2262,7 @@ export class ExecutionLedger {
     const input = JSON.stringify(command.input);
     const fingerprint = hostCommandFingerprint(input);
     this.#transaction(() => {
-      if (this.shared && this.canceled(state.runId)) return this.#yieldPage(state.runId);
+      if (this.canceled(state.runId)) return this.#yieldPage(state.runId);
       if (
         !this.#prepare("UPDATE runs SET state='waiting' WHERE runId=? AND state='running'").run(state.runId)
           .changes
@@ -2342,13 +2342,14 @@ export class ExecutionLedger {
       WHERE c.runId=h.runId AND c.token=h.commandId AND c.mode='host' AND c.response IS NULL AND r.state='waiting')))`;
 
   /** Commands due to be sent or looked up, with what to send (ADR 0004 §2). */
-  dueHostCommands(now: number) {
+  dueHostCommands(now: number, id?: string) {
     if (!this.#hostCommands) return [];
-    return this.#prepare(
+    return this.#snapshot(
       `SELECT h.commandType,h.commandId,h.operationId,h.input,h.state ${this.#commandDue}
-      AND (h.nextAt IS NULL OR h.nextAt<=?) ORDER BY h.nextAt LIMIT ${HOST_COMMAND_BATCH}`,
+      AND (h.nextAt IS NULL OR h.nextAt<=?) ${id ? 'AND h.commandId=?' : ''}
+      ORDER BY h.nextAt LIMIT ${HOST_COMMAND_BATCH}`,
     )
-      .all(now)
+      .all(now, ...(id ? [id] : []))
       .map((row) => ({
         type: String(row.commandType),
         commandId: String(row.commandId),
@@ -2585,16 +2586,16 @@ export class ExecutionLedger {
    * Bindings whose create request is unsent, or sent with no known outcome, for runs that
    * still wait on them: each with its idempotency key and the request to send.
    */
-  pendingApprovalCreates(): { key: string; request: ApprovalCreateRequest }[] {
+  pendingApprovalCreates(key?: string): { key: string; request: ApprovalCreateRequest }[] {
     if (this.#approvalQueryMs === undefined) return [];
-    return this.#prepare(
+    return this.#snapshot(
       `SELECT b.idempotencyKey,b.runId,b.operationId,b.approvalStepId,b.occurrence,b.policyId,b.policyRevision,
       c.checkpoint FROM approval_bindings b JOIN continuations c ON c.runId=b.runId AND c.token=b.idempotencyKey
       JOIN runs r ON r.runId=b.runId
       WHERE b.createState IN ('unsent','sent') AND c.mode='host' AND c.response IS NULL AND r.state='waiting'
-      ORDER BY b.queryAt`,
+      ${key ? 'AND b.idempotencyKey=?' : ''} ORDER BY b.queryAt`,
     )
-      .all()
+      .all(...(key ? [key] : []))
       .map((row) => ({
         key: String(row.idempotencyKey),
         request: {
@@ -2628,7 +2629,7 @@ export class ExecutionLedger {
     AND c.mode='host' AND c.response IS NULL AND r.state='waiting'`;
 
   /** Approval requests whose query time has come (ADR 0003 §7). */
-  dueApprovalQueries(now: number): {
+  dueApprovalQueries(now: number, key?: string): {
     key: string;
     runId: string;
     requestId: string;
@@ -2637,11 +2638,12 @@ export class ExecutionLedger {
     occurrence: number;
   }[] {
     if (this.#approvalQueryMs === undefined) return [];
-    return this.#prepare(
+    return this.#snapshot(
       `SELECT b.idempotencyKey,b.runId,b.requestId,b.operationId,b.approvalStepId,b.occurrence
-      ${this.#queryable} AND b.queryAt<=? ORDER BY b.queryAt LIMIT ${APPROVAL_QUERY_BATCH}`,
+      ${this.#queryable} AND b.queryAt<=? ${key ? 'AND b.idempotencyKey=?' : ''}
+      ORDER BY b.queryAt LIMIT ${APPROVAL_QUERY_BATCH}`,
     )
-      .all(now)
+      .all(now, ...(key ? [key] : []))
       .map((row) => ({
         key: String(row.idempotencyKey),
         runId: String(row.runId),
@@ -2701,7 +2703,7 @@ export class ExecutionLedger {
   }
 
   /** Cancel intents not yet confirmed by the host, with what a create retry would need. */
-  pendingApprovalCancels(): {
+  pendingApprovalCancels(key?: string): {
     key: string;
     runId: string;
     requestId: string | null;
@@ -2709,11 +2711,12 @@ export class ExecutionLedger {
     request: ApprovalCreateRequest;
   }[] {
     if (this.#approvalQueryMs === undefined) return [];
-    return this.#prepare(
+    return this.#snapshot(
       `SELECT b.*,(SELECT t.nodeId FROM transitions t WHERE t.runId=b.runId AND t.reason='waiting:host:approval'
-        ORDER BY t.at DESC LIMIT 1) AS waitNode FROM approval_bindings b WHERE b.cancelState='requested'`,
+        ORDER BY t.at DESC LIMIT 1) AS waitNode FROM approval_bindings b WHERE b.cancelState='requested'
+        ${key ? 'AND b.idempotencyKey=?' : ''}`,
     )
-      .all()
+      .all(...(key ? [key] : []))
       .map((row) => ({
         key: String(row.idempotencyKey),
         runId: String(row.runId),

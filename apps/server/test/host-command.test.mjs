@@ -164,6 +164,29 @@ const failure = async (host, id, workflowId = 'command') => {
 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
+test('two shared workers never overlap an in-flight command or look it up prematurely',
+  { skip: !process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+    const { open } = setup(t);
+    const gate = deferred();
+    const remote = commandHost({ gate });
+    const host = open(remote.port);
+    host.activate('command', host.publish(flow()));
+    const id = start(host, { operationId: randomUUID(), reason: 'expired' });
+    try {
+      await until(() => remote.executes.length === 1);
+      const peer = open(remote.port);
+      assert.equal(peer.receipt(id).state, 'waiting');
+      await settle();
+      assert.equal(remote.executes.length, 1);
+      assert.equal(remote.lookups.length, 0);
+    } finally {
+      gate.resolve();
+    }
+    await until(() => finished(host, id));
+    assert.equal(host.receipt(id).outcome, 'success');
+    assert.equal(remote.executes.length, 1);
+  });
+
 test('the host sends the command once with its fixed ID and evaluated input, and routes Succeeded', async (t) => {
   const { open, organization } = setup(t);
   const remote = commandHost();

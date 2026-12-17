@@ -142,6 +142,28 @@ function start(host, items) {
 const confirmed = (host, id) => host.approvalBinding(id)?.createState === 'confirmed';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
+test('a cancel between wait preparation and suspension prevents approval creation', async (t) => {
+  const { open } = setup(t);
+  const remote = approvalHost();
+  let canceled;
+  const cancelOnWait = {
+    ...approvalNode,
+    wait(ctx) {
+      const request = approvalNode.wait(ctx);
+      queueMicrotask(() => { canceled = host.cancel(id); });
+      return request;
+    },
+  };
+  const host = open(remote.port, { registry: new NodeRegistry().registerAll([...standardNodes, trigger, cancelOnWait]) });
+  host.activate('approval', host.publish(flow()));
+  const id = start(host, [{ json: { operationId: randomUUID() } }]);
+  await until(() => host.receipt(id).state === 'finished' || remote.calls.length > 0);
+  assert.equal(canceled, true);
+  assert.equal(remote.calls.length, 0);
+  assert.equal(host.receipt(id).outcome, 'canceled');
+  assert.ok(!host.approvalBinding(id));
+});
+
 test('the host creates the request once, after the binding is saved, with the fixed key', async (t) => {
   const { open, organization } = setup(t);
   let host;

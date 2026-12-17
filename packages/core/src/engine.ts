@@ -554,6 +554,8 @@ export class ExecutionEngine {
         }
         const task = await this.#runNode({ ...nodeInput, prepareWait, ...(resume && { resume }), ...(journalItem && { journalItem }) });
         if ('mode' in task) {
+          // Cancellation can win the microtask gap after wait() prepared the request.
+          if (run.controller.signal.aborted) throw abortReason(run.controller.signal);
           // Commit only a validated request. Storage failures remain execution-level errors.
           persistence!.suspend(snapshot(), task);
           status = 'waiting';
@@ -1242,7 +1244,7 @@ function promoteWaiting(
     }
     if (skipped.size && registry.get(node.type, node.typeVersion)?.acceptSkippedInputs) {
       for (const { from, to } of graph.incoming.get(nodeId) ?? []) {
-        if (from.port === 'main' && to.port === 'main' && skipped.has(from.node)) {
+        if ((from.port === 'main' || from.port === 'error') && to.port === 'main' && skipped.has(from.node)) {
           (entry.input.main ??= [])[to.index] ??= [];
         }
       }

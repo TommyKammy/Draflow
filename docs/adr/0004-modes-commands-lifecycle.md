@@ -140,6 +140,7 @@ commandId = sha256(JSON.stringify(['command', organization, operationId, command
    - 結果が返れば、`settled` と結果を保存する。そのうえで run を `reason: 'result'` で再開する。
    - 結果が分からなければ（例外、`retryable`、応答の喪失）、`sent` のまま残す。巡回は、まず `result` で照会する。`unknown` なら、間隔を空けて同じ `commandId` で `execute` を送り直す。新しい `commandId` は作らない。
 5. 巡回は承認と同じタイマーで動かす。次の機会にも動く：保存の後、起動時、共有台帳の巡回。
+   - PostgreSQL では ADR 0003 §7 と同じ方式で、組織と `commandId` ごとに排他する。対象の再読込、結果照会、必要な再送、結果保存までを同じワーカーが担当する。ワーカーが切断された場合に備え、ホストは同じ ID の要求が並行して届いても業務更新を一度だけ確定する。
 
 | `host_commands` の列 | 内容 |
 | --- | --- |

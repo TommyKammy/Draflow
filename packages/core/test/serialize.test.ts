@@ -31,7 +31,7 @@ describe('serialize', () => {
       connections: [
         createConnection({ node: 'a', port: 'main', index: 0 }, { node: 'b', port: 'main', index: 0 }),
       ],
-      settings: { timezone: 'Asia/Tokyo', executionTimeout: 1000 },
+      settings: { timezone: 'Asia/Tokyo', executionTimeout: 1000, joinOrder: 'id-v1' },
     });
 
     const parsed = parseWorkflow(serializeWorkflow(workflow));
