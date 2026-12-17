@@ -563,6 +563,33 @@ describe('standard nodes', () => {
     }
   });
 
+  it.each([false, true])('propagates an empty path through a nested Merge only when fully connected (%s)', async connected => {
+    const wf = workflow([
+      node('s', 'draflow.manualTrigger', 'Source', 0),
+      node('i', 'draflow.if', 'If', 1, {
+        conditions: { conditions: [{ left: '={{ $json.id }}', operator: 'equals', right: 1 }] },
+      }),
+      node('pass', 'draflow.noOp', 'Pass', 2),
+      node('inner', 'draflow.merge', 'Inner', 3),
+      node('outer', 'draflow.merge', 'Outer', 4),
+      node('out', 'draflow.noOp', 'Out', 5),
+    ], [
+      connect('s', 'i'), connect('i', 'pass', 'main', 1), connect('pass', 'inner'),
+      connect('i', 'outer'), connect('inner', 'outer', 'main', 0, 1), connect('outer', 'out'),
+    ]);
+    if (connected) wf.connections.push(connect('pass', 'inner', 'main', 0, 1));
+    const result = await run(wf, seed({ id: 1 }));
+    expect(result.status).toBe('success');
+    expect(result.runData.inner).toBeUndefined();
+    if (connected) {
+      expect(result.runData.outer).toHaveLength(1);
+      expect(result.runData.out?.[0]?.output?.main?.[0]?.map(item => item.json)).toEqual([{ id: 1 }]);
+    } else {
+      expect(result.runData.outer).toBeUndefined();
+      expect(result.runData.out).toBeUndefined();
+    }
+  });
+
   it('runs a merge when one input branch is empty', async () => {
     const wf = workflow(
       [

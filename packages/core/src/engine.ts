@@ -1212,17 +1212,21 @@ function promoteWaiting(
   // joins. An intermediate node may not have received its first input yet.
   for (const nodeId of graph.topologicalOrder) {
     const entry = waiting.get(nodeId);
+    const node = graph.nodes.get(nodeId)!;
     if (!entry) {
       // With the queue drained, a node with all predecessors settled but no
       // delivery was skipped. Inactive roots, blocked joins and cycles stay unknown.
       if (completed.has(nodeId)) continue;
       const incoming = graph.incoming.get(nodeId);
-      if (incoming?.length && incoming.every(({ from }) =>
+      if (!incoming?.length || !incoming.every(({ from }) =>
         (from.port === 'main' || from.port === 'error') && (completed.has(from.node) || skipped.has(from.node)),
+      )) continue;
+      // Settled predecessors cannot account for an unconnected required port.
+      if (hasRequiredInputs(node, registry, (type, index) =>
+        incoming.some(({ to }) => to.port === type && to.index === index),
       )) skipped.add(nodeId);
       continue;
     }
-    const node = graph.nodes.get(nodeId)!;
     if (skipped.size && registry.get(node.type, node.typeVersion)?.acceptSkippedInputs) {
       for (const { from, to } of graph.incoming.get(nodeId) ?? []) {
         if (from.port === 'main' && to.port === 'main' && skipped.has(from.node)) {
@@ -1257,16 +1261,20 @@ function promoteWaiting(
 }
 
 function isReady(node: WorkflowNode, registry: NodeRegistry, input: PortData): boolean {
+  return hasRequiredInputs(node, registry, (type, index) => input[type]?.[index] != null);
+}
+
+function hasRequiredInputs(
+  node: WorkflowNode,
+  registry: NodeRegistry,
+  present: (type: string, index: number) => boolean,
+): boolean {
   const nodeType = registry.get(node.type, node.typeVersion);
   if (nodeType === undefined) return false;
 
   for (const [type, definitions] of groupInputs(nodeType)) {
     for (let index = 0; index < definitions.length; index += 1) {
-      const definition = definitions[index];
-      const items = input[type]?.[index];
-      if ((items === undefined || items === null) && definition?.required !== false) {
-        return false;
-      }
+      if (definitions[index]?.required !== false && !present(type, index)) return false;
     }
   }
   return true;
