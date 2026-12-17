@@ -1,3 +1,4 @@
+import { inspectDeterminism } from './determinism.js';
 import { WorkflowValidationError } from './errors.js';
 import { isErrorModeSupported, type NodeRegistry } from './registry.js';
 import type { Connection, ValidationIssue, ValidationResult, Workflow, WorkflowNode } from './types.js';
@@ -18,6 +19,11 @@ export function validateWorkflow(
       path: 'schema',
     });
   }
+
+  if (workflow.settings?.determinism === 'strict') issues.push(...inspectDeterminism(workflow, registry));
+  else if (workflow.settings?.determinism !== undefined)
+    issues.push({ severity: 'error', code: 'INVALID_DETERMINISM', path: 'settings.determinism',
+      message: 'settings.determinism must be strict' });
 
   const joinOrder = workflow.settings?.joinOrder;
   if (joinOrder !== undefined && joinOrder !== 'id-v1' && joinOrder !== 'canvas-v1') {

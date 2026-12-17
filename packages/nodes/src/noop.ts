@@ -4,6 +4,7 @@ import { pairing } from './helpers.js';
 export const noOpNode: NodeType = {
   type: 'draflow.noOp',
   version: 1,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'No Operation',
     category: 'core',

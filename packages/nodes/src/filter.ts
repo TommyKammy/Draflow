@@ -4,6 +4,7 @@ import { decideWithHint, pairing } from './helpers.js';
 const createFilter = (version: 1 | 2): NodeType => ({
   type: 'draflow.filter',
   version,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'Filter',
     category: 'transform',

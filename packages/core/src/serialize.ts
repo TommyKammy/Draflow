@@ -29,6 +29,7 @@ export interface CreateNodeInput {
   id?: string;
   type: string;
   typeVersion?: number;
+  implementationId?: string;
   name: string;
   position?: { x: number; y: number };
   parameters?: Record<string, ParamValue>;
@@ -62,6 +63,7 @@ export function createNode(input: CreateNodeInput): WorkflowNode {
     position: input.position ?? { x: 0, y: 0 },
     parameters: input.parameters ?? {},
   };
+  if (input.implementationId !== undefined) node.implementationId = input.implementationId;
   if (input.disabled !== undefined) node.disabled = input.disabled;
   if (input.notes !== undefined) node.notes = input.notes;
   if (input.notesInFlow !== undefined) node.notesInFlow = input.notesInFlow;
@@ -143,6 +145,8 @@ function parseNode(input: unknown, path: string): WorkflowNode {
     parameters: parseParameters(input.parameters, `${path}.parameters`),
   };
 
+  if (input.implementationId !== undefined)
+    node.implementationId = requireString(input.implementationId, `${path}.implementationId`);
   if (input.disabled !== undefined) node.disabled = requireBoolean(input.disabled, `${path}.disabled`);
   if (input.notes !== undefined) node.notes = requireString(input.notes, `${path}.notes`);
   if (input.notesInFlow !== undefined) {
@@ -204,6 +208,10 @@ function parseSettings(input: unknown): WorkflowSettings {
   if (!isPlainObject(input)) throw new WorkflowValidationError('settings must be an object');
 
   const settings: WorkflowSettings = {};
+  if (input.determinism !== undefined) {
+    if (input.determinism !== 'strict') throw new WorkflowValidationError('settings.determinism is invalid');
+    settings.determinism = input.determinism;
+  }
   if (input.joinOrder !== undefined) {
     if (input.joinOrder !== 'id-v1' && input.joinOrder !== 'canvas-v1')
       throw new WorkflowValidationError('settings.joinOrder is invalid');

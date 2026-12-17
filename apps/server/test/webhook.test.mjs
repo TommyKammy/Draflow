@@ -322,3 +322,15 @@ test('verifies a complete delivery with the current signing key after rotation',
   await until(() => f.calls.length === 1);
   assert.equal(f.host.byEvent('flow', 'a', 'rotated').runId, f.calls[0].id);
 });
+
+test('a signed delivery on a strict trigger returns 409 for a reused ID with different content', async (t) => {
+  const f = await setup(t);
+  const draft = document();
+  draft.nodes = [draft.nodes[0]];
+  draft.connections = [];
+  draft.settings.determinism = 'strict';
+  f.host.activate('flow', f.host.publish(draft));
+  const first = await (await f.post()).json();
+  assert.equal((await f.post(path, Buffer.from('{"order":42}'))).status, 409);
+  assert.deepEqual(await (await f.post()).json(), first);
+});

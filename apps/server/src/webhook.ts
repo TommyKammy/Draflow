@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isPlainObject, type JsonObject, type JsonValue } from '@draflow/core';
+import { EventConflict } from './sqlite.js';
 import { NodeHost, WebhookGone } from './host.js';
 
 interface WebhookOptions {
@@ -91,7 +92,7 @@ export function createWebhookServer(host: NodeHost, options: WebhookOptions) {
       response.writeHead(202, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ runId }));
     } catch (error) {
-      const status = error instanceof Rejected ? error.status : error instanceof WebhookGone ? 404 : 503;
+      const status = error instanceof Rejected ? error.status : error instanceof WebhookGone ? 404 : error instanceof EventConflict ? 409 : 503;
       response.writeHead(status, { connection: 'close', ...(status === 405 && { allow: 'POST' }) });
       response.end();
     }

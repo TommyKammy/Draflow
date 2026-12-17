@@ -3,6 +3,7 @@ import type { NodeType } from '@draflow/core';
 export const scheduleNode: NodeType = {
   type: 'draflow.schedule',
   version: 1,
+  determinism: { kind: 'input', implementationId: 'draflow/v1' },
   meta: {
     label: 'Schedule',
     category: 'trigger',

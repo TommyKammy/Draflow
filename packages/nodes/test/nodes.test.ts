@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ExecutionEngine,
   NodeRegistry,
+  inspectDeterminism,
+  validateWorkflow,
   createConnection,
   createNode,
   createWorkflow,
@@ -1210,5 +1212,56 @@ describe('Split Out and Aggregate', () => {
   it.each([{}, { amount: '4' }, { amount: null }])('rejects a missing or non-numeric sum field', async (row) => {
     const sum = node('agg', 'draflow.aggregate', 'Aggregate', 1, { sumField: 'amount' });
     expect((await run(workflow([start, sum], [connect('start', 'agg')]), seed({ amount: 2 }, row))).status).toBe('error');
+  });
+});
+
+describe('strict decision inputs', () => {
+  it('reports real reads in nested templates and arrow bodies, including computed clock methods', () => {
+    const draft = workflow([node('if', 'draflow.if', 'Approve', 0, {
+      conditions: { conditions: [
+        { left: '={{ $now }}', right: '={{ $today }}' },
+        { left: '={{ DateTime["now"]() }}', right: '={{ $json.at.toDateTime().diffToNow() }}' },
+        { left: '={{ $json.rows.map(x => x > $vars.limit) }}', right: '=limit {{ $env.LIMIT }}' },
+        { left: '={{ $execution.id }}', right: '={{ $json.at.toDateTime()[$json.method]() }}' },
+      ] },
+    })], []);
+    const issues = inspectDeterminism(draft, registry);
+    expect(issues.map(issue => issue.code)).toEqual([
+      'CLOCK_INPUT', 'CLOCK_INPUT', 'CLOCK_INPUT', 'CLOCK_INPUT', 'HOST_INPUT', 'HOST_INPUT', 'HOST_INPUT', 'DYNAMIC_REFERENCE',
+    ]);
+    const alias = workflow([node('a', 'draflow.set', 'Copy', 0, {
+      dates: '={{ [1].map(DateTime.fromMillis(0).diffToNow) }}',
+    })], []);
+    expect(inspectDeterminism(alias, registry)[0]?.code).toBe('CLOCK_INPUT');
+    expect(issues[4]).toMatchObject({ nodeId: 'if', path: 'parameters.conditions.conditions[2].left' });
+    expect(validateWorkflow(draft, registry).ok).toBe(true);
+    draft.settings.determinism = 'strict';
+    expect(validateWorkflow(draft, registry).ok).toBe(false);
+    draft.nodes[0]!.parameters = {
+      label: 'literal $env, $today', at: '={{ DateTime.fromMillis($json.at).toISO() }}',
+      value: '={{ $json.$now ?? "$vars" }}', list: '={{ $json.rows.map($env => $env.value) }}',
+    };
+    expect(inspectDeterminism(draft, registry)).toEqual([]);
+  });
+
+  it('allows fixed terminal calls but blocks external control flow and indirect references', () => {
+    const input = node('event', 'draflow.manualTrigger', 'Event', 0);
+    const fetch = node('http', 'draflow.httpRequest', 'API', 100, { url: 'https://example.test' });
+    const next = node('next', 'draflow.set', 'Arguments', 200);
+    const draft = workflow([input, fetch, next], [connect('event', 'http')]);
+    expect(inspectDeterminism(draft, registry)).toEqual([]);
+    draft.connections.push(connect('http', 'next', 'error'));
+    expect(inspectDeterminism(draft, registry)).toMatchObject([{ nodeId: 'next', code: 'EXTERNAL_RESULT' }]);
+    draft.connections.pop();
+    for (const expression of ["$('API').first()", "$items('API')", '$node.API', "$('http').first()", '$node["API"]']) {
+      next.parameters = { operationId: '={{ ' + expression + ' }}' };
+      expect(inspectDeterminism(draft, registry)).toMatchObject([{ path: 'parameters.operationId', code: 'EXTERNAL_RESULT' }]);
+    }
+    next.parameters = { operationId: '={{ $($json.name) }}' };
+    expect(inspectDeterminism(draft, registry)[0]?.code).toBe('DYNAMIC_REFERENCE');
+    next.parameters = { operationId: '={{ $("Event").first().json.id }}' };
+    expect(inspectDeterminism(draft, registry)).toEqual([]);
+    next.parameters = { operationId: '={{ $env. }}' };
+    expect(inspectDeterminism(draft, registry)[0]?.code).toBe('INVALID_EXPRESSION');
   });
 });

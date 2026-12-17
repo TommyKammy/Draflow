@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NodeRegistry, type NodeType, type Workflow, type WorkflowNode } from '@draflow/core';
+import { parseWorkflow, NodeRegistry, type NodeType, type Workflow, type WorkflowNode } from '@draflow/core';
 import { MemoryRuntime, type TriggerRegistration } from '../src/index.js';
 
 const source: NodeType = {
@@ -197,4 +197,37 @@ describe('published executions', () => {
     await target.activate('flow', 1);
     expect(registrations).toEqual(['left', 'right']);
   });
+});
+
+it('checks defaults before publishing and pins the trusted implementation across JSON restore', async () => {
+  const input: NodeType = { ...source, determinism: { kind: 'input', implementationId: 'host/1' } };
+  const action: NodeType = {
+    ...stamp, determinism: { kind: 'external', implementationId: 'writer/1' },
+    parameters: [{ type: 'string', name: 'operationId', label: 'Key', default: '={{ $execution.id }}' }],
+  };
+  const runtime = new MemoryRuntime({ registry: new NodeRegistry().registerAll([input, action]) });
+  const flow = draft();
+  flow.settings = { determinism: 'strict' };
+  runtime.saveDraft(flow);
+  expect(() => runtime.publish('flow')).toThrow(/a parameters.operationId/);
+  for (const n of flow.nodes) n.parameters.operationId = '={{ $json.id }}';
+  runtime.saveDraft(flow);
+  const { workflow, revision } = runtime.publish('flow');
+  expect(revision).toBe(1);
+  expect(workflow.nodes.map(n => n.implementationId)).toEqual(['host/1', 'host/1', 'writer/1', 'writer/1']);
+  expect(flow.nodes[0]!.implementationId).toBeUndefined();
+  expect(parseWorkflow(JSON.stringify(workflow))).toEqual(workflow);
+  const changed = new MemoryRuntime({ registry: new NodeRegistry().registerAll([input, {
+    ...action, determinism: { kind: 'external', implementationId: 'writer/2' },
+  }]) });
+  expect(() => changed.restore({ workflow, revision })).toThrow(/differs/);
+  delete workflow.nodes[0]!.implementationId;
+  expect(() => changed.restore({ workflow, revision })).toThrow(/Missing implementation/);
+  const other = new MemoryRuntime({ registry: new NodeRegistry().registerAll([source, stamp]) });
+  other.saveDraft(flow);
+  expect(() => other.publish('flow')).toThrow(/Declare/);
+  flow.settings.joinOrder = 'canvas-v1';
+  runtime.saveDraft(flow);
+  expect(() => runtime.publish('flow')).toThrow(/id-v1/);
+  expect(() => parseWorkflow({ ...flow, settings: { determinism: 'unknown' } })).toThrow(/determinism/);
 });

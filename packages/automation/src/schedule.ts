@@ -1,4 +1,5 @@
-import { evaluateRule, type DefinitionRef, type ResolvedRuleDefinition, type Scalar, type TraceEntry } from '@draflow/rules';
+import { evaluateRule, validateRuleDefinition, type DefinitionRef, type ResolvedRuleDefinition, type Scalar, type TraceEntry } from '@draflow/rules';
+import type { AutomationCheck, AutomationIssue } from './validation.js';
 import { createAutomationCatalog } from './catalog.js';
 import {
   extendTrace, operationKey, planAutomationRun, type AutomationCause, type AutomationParent, type AutomationPlan,
@@ -80,12 +81,53 @@ export function validState(schedule: AutomationSchedule, current: AutomationStat
   return typeof subject === 'string' && subject.trim() !== '';
 }
 
+function resolveRule(source: AutomationSource, ref: DefinitionRef): ResolvedRuleDefinition | undefined {
+  if (!Array.isArray(source.rules)) return;
+  const matches = source.rules.filter(r => r?.definition?.id === ref.id && r.definition.revision === ref.revision);
+  const rule = matches[0];
+  if (matches.length === 1 && rule?.contentDigest === ref.contentDigest && validateRuleDefinition(rule).ok)
+    return rule;
+}
+
+/** Validate every pinned Rule against its own event before publication or scheduling.
+ * The host remains responsible for authenticating the digest of each immutable document. */
+export function checkAutomationSource(source: AutomationSource): AutomationCheck {
+  const { catalog, definition } = source;
+  const check = createAutomationCatalog(catalog).check(definition);
+  if (!check.ok) return check;
+  const issues: AutomationIssue[] = [];
+  const { event, wait } = definition;
+  function checkRule(ref: DefinitionRef | undefined, eventId: string, path: string) {
+    if (!ref) return;
+    const rule = resolveRule(source, ref);
+    if (!rule) {
+      issues.push({ path, reason: 'invalid_rule' });
+      return;
+    }
+    const fields = catalog.events.find(e => e.id === eventId)!.fields;
+    for (const [id, input] of Object.entries(rule.definition.inputSchema.fields)) {
+      const field = fields.find(f => f.id === id);
+      if (field ? field.type !== input.type || (input.required && !field.required) : input.required) {
+        issues.push({ path, reason: 'incompatible_rule_input' });
+        return;
+      }
+    }
+  }
+  checkRule(definition.condition, event, '/condition');
+  checkRule(wait?.recheck, event, '/wait/recheck');
+  if (wait?.cancel) checkRule(wait.cancel.condition, wait.cancel.event, '/wait/cancel/condition');
+  return { ok: !issues.length, issues };
+}
+
 function evaluate(source: AutomationSource, ref: DefinitionRef | undefined, fields: Record<string, Scalar>) {
   if (!ref) return { status: 'matched' as const, conditions: [] };
-  const rule = source.rules.find(r => r.definition.id === ref.id && r.definition.revision === ref.revision &&
-    r.contentDigest === ref.contentDigest);
+  const rule = resolveRule(source, ref);
   if (!rule) return { status: 'invalid' as const, conditions: [] };
-  const result = evaluateRule(rule, fields);
+  // Only project after validating the entire event. Missing optionals must remain absent.
+  const input: Record<string, Scalar> = {};
+  for (const id of Object.keys(rule.definition.inputSchema.fields))
+    if (Object.hasOwn(fields, id)) input[id] = fields[id]!;
+  const result = evaluateRule(rule, input);
   return { status: result.status, conditions: result.trace?.conditions ?? [] };
 }
 
@@ -94,9 +136,12 @@ export async function prepareAutomation(
   source: AutomationSource, occurrence: AutomationOccurrence, parent?: AutomationParent,
 ): Promise<AutomationPreparation> {
   const { catalog, definition, rules } = source;
-  const permissions = createAutomationCatalog(catalog);
-  if (!permissions.check(definition).ok)
-    return { status: 'stopped', reason: 'invalid_definition', conditions: [] };
+  const check = checkAutomationSource(source);
+  if (!check.ok) {
+    const reason = check.issues[0]?.reason;
+    return { status: 'stopped', conditions: [],
+      reason: reason === 'invalid_rule' || reason === 'incompatible_rule_input' ? 'invalid_rule' : 'invalid_definition' };
+  }
   const { occurredAt, fields, event } = occurrence;
   const dueAt = occurredAt + (definition.wait?.afterMs ?? 0);
   if (!validTime(occurredAt) || !validTime(dueAt))

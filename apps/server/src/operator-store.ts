@@ -371,6 +371,7 @@ export class OperatorStore {
       overdueWaitRun: oldestDue?.runId ?? null,
       resumeLagMs: age(resumed?.since),
       resumeLagRun: resumed?.runId ?? null,
+      deliveryConflicts: total('conflict:delivery'),
       duplicates: {
         deliveries: total('duplicate:delivery'),
         businessDeliveries: total('duplicate:businessDelivery'),

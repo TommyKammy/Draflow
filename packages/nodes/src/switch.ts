@@ -8,6 +8,7 @@ const labels = [...cases, 'Fallback'];
 export const switchNode: NodeType = {
   type: 'draflow.switch',
   version: 1,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'Switch', category: 'flow', icon: 'git-branch',
     description: 'Route each item to the first matching case, or to the fallback output',

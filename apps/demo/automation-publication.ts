@@ -1,4 +1,4 @@
-import { createAutomationCatalog, runAutomationTrial, type AutomationCatalog, type AutomationDefinition } from '@draflow/automation';
+import { checkAutomationSource, runAutomationTrial, type AutomationCatalog, type AutomationDefinition } from '@draflow/automation';
 import { runSavedTests, type SavedTests } from '@draflow/rules/manage';
 import { rules, sampleFields } from './automation-rules.js';
 
@@ -18,7 +18,7 @@ const tests: Record<string, SavedTests> = {
 };
 
 export async function publicationError(definition: AutomationDefinition, catalog: AutomationCatalog, policy: string) {
-  const check = createAutomationCatalog(catalog).check(definition);
+  const check = checkAutomationSource({ catalog, definition, rules });
   if (!check.ok) return '現在のホスト設定で、操作と参照する版を確認してください。';
   for (const ref of [definition.condition, definition.wait?.recheck, definition.wait?.cancel?.condition]) {
     if (!ref) continue;

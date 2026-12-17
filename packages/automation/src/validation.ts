@@ -9,7 +9,7 @@ export interface AutomationIssue {
   path: string;
   reason: 'required' | 'invalid_type' | 'invalid_value' | 'unknown_property' | 'unknown_event'
     | 'unknown_operation' | 'unknown_field' | 'unknown_argument' | 'unknown_rule' | 'unknown_workflow'
-    | 'optional_field' | 'choice_mismatch' | 'invalid_binding' | 'command_too_large';
+    | 'invalid_rule' | 'incompatible_rule_input' | 'optional_field' | 'choice_mismatch' | 'invalid_binding' | 'command_too_large';
 }
 
 export interface AutomationCheck {

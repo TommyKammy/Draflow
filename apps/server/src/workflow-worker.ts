@@ -14,7 +14,7 @@ import { approvalNode, type ApprovalPort } from '@draflow/human-task';
 import { standardNodes } from '@draflow/nodes';
 import { NodeHost, type HostOptions } from './host.js';
 import type { SharedOptions } from './postgres.js';
-import { QueueFull } from './sqlite.js';
+import { EventConflict, QueueFull } from './sqlite.js';
 
 /** Node type of the trigger a host event starts. */
 export const HOST_EVENT_NODE_TYPE = 'draflow.hostEvent';
@@ -26,6 +26,7 @@ export const HOST_EVENT_NODE_TYPE = 'draflow.hostEvent';
 export const hostEventTrigger: NodeType = {
   type: HOST_EVENT_NODE_TYPE,
   version: 1,
+  determinism: { kind: 'input', implementationId: 'draflow/v1' },
   meta: { label: 'Host event', category: 'trigger', description: 'Starts on an event the host delivers' },
   ports: { inputs: [], outputs: [{ type: 'main' }] },
   parameters: [],
@@ -213,6 +214,8 @@ export class WorkflowWorker {
       this.#options.adapter.delivery.confirm({ deliveryId: delivery.deliveryId, leaseToken, receipt });
 
     if (delivery.eventType === 'operation.requested') {
+      if (typeof delivery.eventId !== 'string' || !delivery.eventId.trim())
+        return { status: 'invalid', reason: 'missing_event_id', confirmed: await confirm('invalid:missing_event_id') };
       const parsed = requestedItems(delivery.payload);
       if (!parsed.ok) return { status: 'invalid', reason: parsed.reason, confirmed: await confirm('invalid:' + parsed.reason) };
       const start = this.#routes.get(parsed.operationType);
@@ -228,9 +231,11 @@ export class WorkflowWorker {
           start.workflowId,
           start.triggerNodeId,
           { key: delivery.eventId, items: parsed.items },
-          { keepKey: true },
+          { operationEvent: true },
         );
       } catch (error) {
+        if (error instanceof EventConflict)
+          return { status: 'invalid', reason: error.reason, confirmed: await confirm('invalid:' + error.reason) };
         if (error instanceof QueueFull) return { status: 'deferred' };
         throw error;
       }

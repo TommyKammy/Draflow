@@ -25,7 +25,14 @@
           <option value="priority">優先度で振り分け（平日15分ごと）</option>
         </select>
         <button type="submit">開く</button>
+        <button type="button" id="check-inputs" aria-haspopup="dialog" disabled>決定性を確認</button>
       </form>
+      <dialog id="input-check" aria-labelledby="check-title">
+        <h2 id="check-title">決定性の確認</h2>
+        <p></p>
+        <ul></ul>
+        <form method="dialog"><button autofocus>閉じる</button></form>
+      </dialog>
       <button id="return-original" type="button" hidden>元の文書に戻る</button>
       <draflow-editor hidden theme="auto" locale="ja"></draflow-editor>
     </main>

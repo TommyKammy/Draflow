@@ -22,6 +22,7 @@ export function resultItems(ctx: NodeContext) {
 export const childInputNode: NodeType = {
   ...noOpNode,
   type: 'draflow.childInput',
+  determinism: { kind: 'input', implementationId: 'draflow/v1' },
   meta: { label: 'Subworkflow input', category: 'trigger' },
   ports: { inputs: [], outputs: [{ type: 'main' }] },
   parameters: [
@@ -30,7 +31,8 @@ export const childInputNode: NodeType = {
 };
 
 export const callNode: NodeType = {
-  ...noOpNode,
+  version: 1,
+  ports: noOpNode.ports,
   type: 'draflow.call',
   meta: { label: 'Call published workflow', category: 'flow' },
   parameters: targetParameters,
@@ -41,6 +43,7 @@ export const callNode: NodeType = {
 export const returnNode: NodeType = {
   ...noOpNode,
   type: 'draflow.return',
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: { label: 'Return items', category: 'flow' },
   ports: { inputs: [{ type: 'main', required: true }], outputs: [{ type: 'main' }] },
   wait: (ctx) => ({ mode: 'return', pairing: ctx.items.map((_, i) => ctx.callablePairing?.(i) ?? []) }),

@@ -143,3 +143,18 @@ test('a bridge timeout reports an uncertain outcome and never attempts rollback 
   assert.equal(disconnected.mock.callCount(), 1);
   assert.throws(() => db.now(), /Closed PostgreSQL session/);
 });
+
+test('two admissions agree on checked content even at capacity, and expiry replaces the fingerprint', pg, t => {
+  const org = randomUUID();
+  const first = open(t, org);
+  const other = open(t, org);
+  const revision = first.publish(workflow());
+  const admit = (ledger, input) => ledger.accept('flow', 'a', input, 1, 0, () => true, revision);
+  const changed = { ...event, items: [{ json: { order: 43 } }] };
+  const id = admit(first, event);
+  assert.throws(() => admit(other, changed), /event_id_reused/);
+  assert.equal(admit(other, event), id);
+  first.shared.atomic(() => first.shared.raw("UPDATE runs SET state='finished',payload=NULL"));
+  assert.notEqual(admit(other, changed), id);
+  assert.throws(() => admit(first, event), /event_id_reused/);
+});

@@ -99,6 +99,7 @@ function waitRequest(ctx: NodeContext): ApprovalWaitRequest {
 export const approvalNode: NodeType = {
   type: APPROVAL_NODE_TYPE,
   version: 1,
+  determinism: { kind: 'external', implementationId: 'draflow/v1' },
   meta: {
     label: 'Approval',
     category: 'human',

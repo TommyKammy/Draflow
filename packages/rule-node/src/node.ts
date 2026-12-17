@@ -159,6 +159,7 @@ export function createRuleEvaluateNode(options: RuleEvaluateNodeOptions): NodeTy
   return {
     type: RULE_EVALUATE_NODE_TYPE,
     version: 1,
+    determinism: { kind: 'pure', implementationId: 'draflow/v1' },
     meta: {
       label: 'Rule Evaluate',
       category: 'flow',

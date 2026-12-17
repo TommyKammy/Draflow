@@ -5,6 +5,7 @@ export const mergeNode: NodeType = {
   type: 'draflow.merge',
   version: 1,
   acceptSkippedInputs: true,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'Merge',
     category: 'flow',

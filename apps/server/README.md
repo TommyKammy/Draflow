@@ -112,6 +112,20 @@ Use `"kind": "bearer"` for an Authorization bearer token. Embedded hosts can pas
 
 The server limits each standard HTTP response to 1 MiB by default. Configure `maxHttpResponseBytes` or `DRAFLOW_HTTP_MAX_RESPONSE_BYTES` to override it. Both v1 and v2 count streamed body bytes and cancel oversized responses, including error bodies. A successful response supplies its ordinary business data to subsequent nodes and the existing execution-history policy. A response reflecting the credential value in text or a decoded JSON key/value fails before reaching workflow output. Server-side failures retain the HTTP status or a diagnostic category; upstream error bodies, status text, response headers, transport exceptions and provider exceptions are excluded from history.
 
+## Checking event content
+
+For a keyed event, pass `{ verifyContent: true }` to `NodeHost.accept` or publish with
+`settings.determinism = 'strict'`. The latter also checks keyed webhooks. Within the
+existing deduplication window, reusing a key with different items raises `EventConflict`
+(`event_id_reused`, HTTP 409). A verified receipt remains protected even if a retry
+omits the option. Object key order does not affect the comparison. Array order does.
+The ledger stores a SHA-256 fingerprint alongside the receipt and leaves the original
+payload and outbound HTTP encoding alone. Keyless events remain independent.
+Use `keepKey` for permanent retention. Unchecked receipts, including those created before
+ledger version 12, cannot prove equality. Checked intake rejects such retries with
+`event_content_unverified` (HTTP 409). Reconcile outstanding deliveries with the source
+before upgrading. Never replace an original receipt with the content of a retry.
+
 ## Webhook intake
 
 Add a `draflow.webhook` v1 trigger with a literal `parameters.path` such as `orders`. Use 1–100 ASCII letters, digits, hyphens or underscores. Publishing saves the document. Activating it registers its enabled Webhook nodes as `POST /webhook/<path>`. Activation replaces the document's routes atomically. A duplicate path rejects the entire activation and leaves the previous routes serving. Deactivation removes its routes. Active production routes survive restart. An upload must finish within the same activation. Deactivation or a revision switch invalidates pending uploads, including when the original revision is later restored. Repeating activation of the current revision preserves them.
@@ -443,7 +457,7 @@ database identified by `DRAFLOW_TEST_POSTGRES`.
 
 ## Operator API and console
 
-Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table, version 10 the restore mark `runs.restoredAt` and version 11 what the operator metrics count; SQLite records its version in `PRAGMA user_version` from version 8 on). Follow [Upgrading the ledger](#upgrading-the-ledger) for every version. The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
+Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table, version 10 the restore mark `runs.restoredAt`, version 11 operator counters and version 12 delivery fingerprints and the operation event index; SQLite records its version in `PRAGMA user_version` from version 8 on). Follow [Upgrading the ledger](#upgrading-the-ledger) for every version. The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
 
 The account file is a JSON array. For each person and organization, provision a separate high-entropy bearer token (e.g. 32 random bytes encoded as base64url). Store its lowercase SHA-256 hex digest in the file and deliver the token to the operator privately. Each request authenticates against the current file and then checks the organization's ledger policy inside the same transaction as the operation. Removing the token revokes access on the next request. Browser tokens are held in memory until logout or reload.
 
@@ -647,6 +661,7 @@ operation and tenant, which are not labels of the values.
 | `approvalCancelsPending`, `approvalCancelPendingRun` | Approval cancels awaiting confirmation, with one affected run |
 | `overdueWaits`, `overdueWaitMs`, `overdueWaitRun` | Event and timer waits past their due time that no scheduler has answered, and the oldest of them. A canceled run's wait is not counted: no scheduler answers it |
 | `resumeLagMs`, `resumeLagRun` | The answered wait that has waited longest for a worker to take its run up again |
+| `deliveryConflicts` | Checked deliveries rejected for different or unverifiable content since ledger version 12 |
 | `duplicates` | Running totals of what was turned away as a repeat: `deliveries` (an event key the ledger has), `businessDeliveries` (a Prood delivery it has) and `approvalDecisions` (a redelivered decision event, or the same decision again) |
 | `versionConflicts` | Running totals of `hostCommands` the host refused as stale (`stale_version`, `stale_subject`) and `operator` decisions refused with HTTP 409 |
 
@@ -789,7 +804,10 @@ runs workflow runs and Phase 8 business runs on one ledger and one lane.
 `deliverNext()` claims one delivery and confirms it with a receipt:
 
 - `operation.requested` starts a workflow with the payload as its one item, keyed by the
-  event ID, so a redelivery finds the same run (`run:<runId>`). `routes` picks the workflow
+  event ID across the organization's routes. The worker always checks content and retains
+  the key permanently. A matching retry finds the same run (`run:<runId>`). A changed payload
+  is confirmed as `invalid:event_id_reused`. A matching legacy key without proof of the original
+  content yields `invalid:event_content_unverified`. Neither starts another run. `routes` picks the workflow
   by the payload's `operationType` (I1b plan D-B2); a worker needs at least one route. A
   type with no route is confirmed as `ignored:<reason>`. The worker requires only
   `operationId` and `operationType`: business values such as a delay are the workflow's and
