@@ -38,7 +38,7 @@ function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function extendTrace(cause: AutomationCause, id: string, revision: number, parent?: AutomationParent): AutomationTrace {
+export function extendTrace(cause: AutomationCause, id: string, revision: number, parent?: AutomationParent): AutomationTrace {
   const { organization, project, eventId, parentRunId } = cause;
   if (![organization, project, eventId, id].every(nonempty)) throw new TypeError('Invalid automation identity');
   if (parentRunId === null && !parent) {
@@ -59,6 +59,11 @@ async function digest(value: unknown): Promise<string> {
   const result = await computeContentDigest(value);
   if (!result.ok) throw new TypeError('Invalid automation identity or input');
   return result.contentDigest;
+}
+
+/** Skips and scheduled operations compete for the same event identity, across revisions. */
+export function operationKey(trace: AutomationTrace): Promise<string> {
+  return digest(['draflow.automation/1', trace.organization, trace.project, trace.eventId, trace.path.at(-1)]);
 }
 
 /**
@@ -82,7 +87,7 @@ export async function planAutomationRun(
   // The input and revision belong in the fingerprint, not the key. A conflicting
   // replay must not silently become a second command under a different key.
   const [operationId, fingerprint] = await Promise.all([
-    digest(['draflow.automation/1', trace.organization, trace.project, trace.eventId, id]),
+    operationKey(trace),
     digest({ trace, operation, input: parsed.request.input }),
   ]);
   if (trace.path.indexOf(id) !== trace.path.length - 1) {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { runAutomationTrial, type AutomationTrial, type TrialChange } from '../src/index.js';
+import { checkDeadline, prepareAutomation, runAutomationTrial, type AutomationTrial, type TrialChange } from '../src/index.js';
 import { entry, reminder } from './reminder.js';
 
 const hour = 3600000;
@@ -16,6 +16,94 @@ function trial(changes: TrialChange[] = [state]): AutomationTrial {
 }
 
 describe('isolated automation trial', () => {
+  it.each([
+    ['ready', true, true, 'simulated'],
+    ['condition_failed', false, true, 'skipped'],
+    ['recheck_failed', true, false, 'skipped'],
+    ['missing_state', true, null, 'skipped'],
+  ] as const)('agrees with live preparation and deadline checks for %s', async (outcome, pending, latest, status) => {
+    const snapshot = latest === null ? null : { entryId: entry.eventId, fields: { ...entry.fields, pending: latest } };
+    const request = trial([{ ...state, current: snapshot }]);
+    request.sample.fields['pending'] = pending;
+    const live = await prepareAutomation(request.source, { ...entry, ...request.sample });
+    const result = await runAutomationTrial(request);
+    expect(result.status).toBe(status);
+    expect(result.path[0]).toMatchObject({ outcome: live.status, conditions: live.conditions });
+    const decision = live.status === 'scheduled' ? checkDeadline(live.schedule, hour, snapshot) : live;
+    expect('reason' in decision ? decision.reason : decision.status).toBe(outcome);
+    if ('reason' in decision) {
+      expect(result.reason).toBe(decision.reason);
+      expect(result.planned).toBeUndefined();
+    } else if (live.status === 'scheduled') {
+      expect(result.planned).toEqual({ at: live.schedule.dueAt, input: live.schedule.plan.input,
+        operation: live.schedule.plan.operation });
+    }
+  });
+
+  it.each([
+    ['unused', 'scheduled', 'simulated'],
+    ['mapped', 'stopped', 'invalid_input'],
+    ['rule', 'stopped', 'invalid_rule'],
+  ])('applies the same limits as production for a long %s field', async (kind, status, outcome) => {
+    const request = trial([]);
+    const { definition, catalog } = request.source;
+    delete definition.wait;
+    if (kind !== 'rule') delete definition.condition;
+    if (kind === 'unused') {
+      const event = catalog.events[0]!;
+      event.fields = [...event.fields, { id: 'memo', label: 'Memo', required: false, type: 'string' }];
+    }
+    request.sample.fields[kind === 'unused' ? 'memo' : 'record'] = 'x'.repeat(5000);
+    const live = await prepareAutomation(request.source, { ...entry, ...request.sample });
+    const result = await runAutomationTrial(request);
+    expect(live.status).toBe(status);
+    expect(result.path[0]?.outcome).toBe(live.status);
+    expect(result.reason ?? result.status).toBe(outcome);
+    if ('reason' in live) expect(result.reason).toBe(live.reason);
+  });
+
+  it('reports rejected JSON locations and measures the whole request in UTF-8 bytes', async () => {
+    const request = trial();
+    request.mock!.data = { text: 'あ' };
+    const spare = 512 * 1024 - new TextEncoder().encode(JSON.stringify(request)).length;
+    request.mock!.data['text'] = 'あ' + 'x'.repeat(spare);
+    expect((await runAutomationTrial(request)).status).toBe('simulated');
+    request.mock!.data['text'] += 'x';
+    expect(await runAutomationTrial(request)).toMatchObject({
+      reason: 'invalid_sample', issue: { path: '', reason: 'too_large' }, path: [],
+    });
+    request.mock!.data = { text: '\ud800' };
+    expect(await runAutomationTrial(request)).toMatchObject({
+      reason: 'invalid_sample', issue: { path: '/mock/data/text', reason: 'lone_surrogate' },
+    });
+  });
+
+  it('validates each reached state before a later update can replace it', async () => {
+    const invalid = { ...state, at: 1, current: { ...current, fields: { record: 'a', pending: 'yes' } } };
+    const request = trial([invalid, state]);
+    expect((await runAutomationTrial({ ...request, until: 0 })).status).toBe('waiting');
+    const stopped = await runAutomationTrial(request);
+    expect(stopped).toMatchObject({
+      status: 'stopped', reason: 'invalid_input', issue: { path: '/changes/0/current/fields' },
+    });
+    expect(stopped.path.at(-1)).toMatchObject({ stage: 'state', at: 1, outcome: 'stopped' });
+    expect(stopped.planned).toBeUndefined();
+    expect((await runAutomationTrial(trial([state, { ...invalid, at: hour + 1 }]))).status).toBe('simulated');
+  });
+
+  it.each([
+    [{ operation: 'other', result: 'succeeded' }, 'missing_operation_mock'],
+    [{ operation: 'notify', result: 'other' }, 'invalid_mock'],
+    [{ operation: 'notify', result: 'succeeded', data: [] }, 'invalid_mock'],
+    [{ operation: 'notify', result: 'failed' }, 'mock_failed'],
+  ])('checks the operation response only when reached (%j)', async (mock, reason) => {
+    const request = trial();
+    Object.assign(request, { mock });
+    expect((await runAutomationTrial({ ...request, until: 1 })).status).toBe('waiting');
+    expect((await runAutomationTrial({ ...request, changes: [reply] })).reason).toBe('canceled');
+    expect(await runAutomationTrial(request)).toMatchObject({ status: 'stopped', reason, planned: { operation: 'notify' } });
+  });
+
   it('advances only to the requested time, without consuming a reservation or a deduplication key', async () => {
     const request = trial();
     expect(await runAutomationTrial({ ...request, until: hour - 1 })).toMatchObject({ status: 'waiting', dueAt: hour });

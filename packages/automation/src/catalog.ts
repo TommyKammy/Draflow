@@ -1,12 +1,12 @@
 import { isHostCommandId } from '@draflow/host-command';
 import type { Scalar } from '@draflow/rules';
 import { checkAutomation, type AutomationCheck } from './validation.js';
-import { matchesType, type AutomationCatalog, type AutomationField, type Named, type WorkflowRef } from './types.js';
+import { matchesType, wellFormed, type AutomationCatalog, type AutomationField, type Named, type WorkflowRef } from './types.js';
 
 function checkNames(entries: readonly Named[], group: string) {
   const ids = new Set<string>();
   for (const { id, label } of entries) {
-    if (!isHostCommandId(id) || !id.trim() || !label.trim() || ids.has(id))
+    if (!isHostCommandId(id) || !id.trim() || !wellFormed(id) || !label.trim() || ids.has(id))
       throw new TypeError(`Invalid or duplicate ${group}: ${id}`);
     ids.add(id);
   }

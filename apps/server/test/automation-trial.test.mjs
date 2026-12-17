@@ -73,7 +73,7 @@ test('a simulated, unsupported or failed operation leaves the connected host and
     await host.close();
     checkLedger(0);
     host = open();
-    for (const table of ['reminders', 'notifications', 'reminder_audit', 'receipts', 'counters']) {
+    for (const table of ['reminders', 'reminder_stops', 'reminder_rejections', 'notifications', 'reminder_audit', 'receipts', 'counters']) {
       assert.equal(count(app.db, table), 0, table);
     }
   }

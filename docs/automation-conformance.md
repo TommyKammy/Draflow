@@ -42,7 +42,7 @@ app.setCurrent(fields.record, { entryId: eventId, fields });
 const event = { organization, project, event: 'entered', eventId, occurredAt, fields, parentRunId: null };
 const run = await app.deliver(host, { definition, catalog, rules }, event);
 // 返信を受けた場合だけ、入場回を指定して取り消す。
-if (run.operationId && receivedReply) {
+if (run.schedule && receivedReply) {
   app.cancel(host, run.operationId, { event: 'reply', entryId: eventId, fields: { record: fields.record } });
 }
 await runtime.close();
@@ -60,6 +60,7 @@ await runtime.close();
 2. 「案内を送る」を選び、ワークフローは指定せず、宛先に担当者 ID、案内文に「確認のお願い」、優先通知に「いいえ」を設定して保存する。「下書きを試す」で期限まで進め、変更なしなら予定1件、返信ありなら予定0件、実送信は両方0件と確認する。
 3. v1 を公開する。90分と「再確認のお願い」に変更して v2 を公開する。試験ではここで入場し、待機を開始する。
 4. 公開履歴で45分と90分の差を確認し、v1 を下書きに復元して v3 として再公開する。既存の待機は再起動後も45分時点で0件、90分時点で v2 の案内が1件。次の入場は v3 の45分後に判定し、その直前までに確認待ちが解除されていれば追加0件となる。
+5. v3 の開始条件を満たさない入場を1件渡す。実行条件と期限時の再判定を「条件なし」に変えて v4 を公開する。再起動後に同じイベントを渡しても、v3 の `condition_failed` が返り、見送りの監査1件、予約と通知の追加0件となる。
 
 ## 受け入れ条件と試験の対応
 
@@ -70,4 +71,6 @@ await runtime.close();
 | 期限、取り消し、再入場 | [待機試験](../apps/server/test/automation-wait.test.mjs) で期限到達時の並行確定は1件、1ミリ秒前の取り消しは0件。10時入場、10時30分返信、10時40分再入場では11時に0件、11時40分に1件。遅れた旧イベントは `entry_changed` |
 | 認可と監査 | [待機試験](../apps/server/test/automation-wait.test.mjs) で待機中の権限取り消しは `permission_denied`、再許可後の再配送も0件。監査失敗時は全体がロールバックし、再試行で通知と監査を各1件確定 |
 | 重複、応答消失、循環 | [ホスト試験](../apps/server/test/automation.test.mjs) で競合や応答消失後も更新1件。結果不明の外部送信は `review` で停止し再送なし。A→A と A→B→A は `cycle`。A、B、独立した次の A の計3件を適用 |
+| 受付時の見送り | [待機試験](../apps/server/test/automation-wait.test.mjs) で条件不成立・循環停止を再起動後も再利用。別々の接続で見送りと予約が競合しても結果は一つ。監査失敗時は受付も取り消し、再試行できる |
+| 試行と本番計画 | [比較試験](../packages/automation/test/trial.test.ts) で起点・期限の条件、対象消失、長い未参照値、Rule 入力と引数上限を同じサンプルで比較する |
 | 既存ホスト | [配布物試験](../scripts/package-check.mjs) で従来の5パッケージだけを空のホストに導入し実行。追加依存なし、従来の組み込み例2種のバンドルは追加機能の同居時とバイト単位で一致。[既存例](../examples/run-workflow.mjs) も標準ノードだけで実行 |

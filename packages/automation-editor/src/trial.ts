@@ -29,6 +29,10 @@ const reasons: Record<string, string> = {
   entry_changed: '別の入場回に変わりました。', subject_changed: '対象が変わりました。',
   different_subject: '取り消し対象が異なります。', cancel_condition_failed: '取り消し条件が成立しませんでした。',
   missing_operation_mock: '操作の模擬応答がありません。', unsupported_workflow: '指定されたワークフローの版に対応する模擬応答がありません。',
+  missing_state_mock: '期限時の状態を指定してください。', missing_state: '対象がなくなりました。',
+  invalid_mock: '模擬応答の形式を確認してください。', unsupported_step: '対応していない変更です。',
+  too_large: '試行データ全体を 512 KiB 以下にしてください。', string_too_long: '長い文字列を短くしてください。',
+  too_deep: '入れ子が深すぎます。', lone_surrogate: '不正な文字が含まれています。',
   mock_failed: '模擬応答が失敗を返しました。', invalid_timeline: '時刻の順序を確認してください。',
 };
 const condition = { true: '成立', false: '不成立', skipped: '未評価', invalid: '無効' };
@@ -233,7 +237,7 @@ export function openAutomationTrial(editor: AutomationEditorElement, options: Tr
     let initialState = true;
     for (const step of report.path) {
       // The first state fixture seeds the sample. Only later entries are user changes.
-      if (step.stage === 'state' && initialState) { initialState = false; continue; }
+      if (step.stage === 'state' && initialState && step.outcome === 'updated') { initialState = false; continue; }
       const row = el('li', '', el('small', '', time(step.at)), stage[step.stage] + ' · ' + (outcomes[step.outcome] ?? step.outcome));
       for (const item of step.conditions ?? []) {
         const fields = step.stage === 'cancel' && cancel ? cancel.fields : event.fields;
@@ -256,6 +260,11 @@ export function openAutomationTrial(editor: AutomationEditorElement, options: Tr
     }
     if (report.reason) {
       const note = el('p', '', (report.status === 'stopped' && report.planned ? '操作で停止　' : '') + (reasons[report.reason] ?? report.reason));
+      if (report.issue) {
+        const { path, reason } = report.issue;
+        if (reason !== report.reason) note.append(' ', reasons[reason] ?? reason);
+        if (path) note.append(' ', el('code', '', path));
+      }
       if (report.status === 'stopped') note.role = 'alert';
       result.append(note);
     }

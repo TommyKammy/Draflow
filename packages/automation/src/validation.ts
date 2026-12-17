@@ -1,6 +1,8 @@
 import { parseHostCommandWaitRequest } from '@draflow/host-command';
-import type { Scalar } from '@draflow/rules';
-import { matchesType, type AutomationCatalog, type AutomationEvent, type AutomationField, type WorkflowRef } from './types.js';
+import { DEFAULT_RULE_LIMITS, type Scalar } from '@draflow/rules';
+import {
+  matchesType, MAX_EPOCH_MS, wellFormed, type AutomationCatalog, type AutomationEvent, type AutomationField, type WorkflowRef,
+} from './types.js';
 
 export interface AutomationIssue {
   /** JSON Pointer into the candidate, including for absent properties. */
@@ -16,8 +18,8 @@ export interface AutomationCheck {
 }
 
 type Data = Record<string, unknown>;
-const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
-const positive = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && wellFormed(v);
+const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 const escape = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
 /** Walk only the fixed document shape. Never evaluate expressions, invoke getters or resolve "latest". */
@@ -83,7 +85,7 @@ export function checkAutomation(
     const field = fieldFor(event, id, path, true);
     if (!field) return;
     if (field.type !== 'string') fail(path, 'invalid_type');
-    else if (field.choices?.length === 0) fail(path, 'choice_mismatch');
+    else if (field.choices && !field.choices.some(c => text(c.value))) fail(path, 'choice_mismatch');
     else return field;
   }
 
@@ -93,7 +95,7 @@ export function checkAutomation(
   if (!doc) return { ok: false, issues };
   if (doc.schema !== 'draflow.automation') fail('/schema', 'invalid_value');
   if (doc.schemaVersion !== 1) fail('/schemaVersion', 'invalid_value');
-  if (!text(doc.id)) fail('/id', 'invalid_value');
+  if (!text(doc.id) || doc.id.length > DEFAULT_RULE_LIMITS.maxStringLength) fail('/id', 'invalid_value');
   if (!positive(doc.revision)) fail('/revision', 'invalid_value');
 
   const event = eventFor(doc.event, '/event');
@@ -101,7 +103,7 @@ export function checkAutomation(
   if (doc.wait !== undefined) {
     const wait = object(doc.wait, '/wait', ['afterMs', 'key', 'cancel', 'recheck']);
     if (wait) {
-      if (!positive(wait.afterMs)) fail('/wait/afterMs', 'invalid_value');
+      if (!positive(wait.afterMs) || wait.afterMs > MAX_EPOCH_MS) fail('/wait/afterMs', 'invalid_value');
       const subject = waitKey(event, wait.key, '/wait/key');
       pin(wait.recheck, '/wait/recheck', event?.rules, true);
       if (wait.cancel !== undefined) {
@@ -110,7 +112,7 @@ export function checkAutomation(
           const other = eventFor(cancel.event, '/wait/cancel/event');
           const cancellation = waitKey(other, cancel.key, '/wait/cancel/key');
           const allowedKeys = cancellation && choices.get(cancellation);
-          if (subject?.choices && allowedKeys && !subject.choices.some(c => allowedKeys.has(c.value)))
+          if (subject?.choices && allowedKeys && !subject.choices.some(c => text(c.value) && allowedKeys.has(c.value)))
             fail('/wait/cancel/key', 'choice_mismatch');
           pin(cancel.condition, '/wait/cancel/condition', other?.rules, true);
         }
@@ -123,7 +125,7 @@ export function checkAutomation(
   pin(doc.workflow, '/workflow', operation?.workflows, false);
   const args = object(doc.arguments, '/arguments');
   if (args && operation) {
-    const literals: Record<string, Scalar> = {};
+    const minimum: Record<string, Scalar> = {};
     const allowed = new Map(operation.arguments.map(arg => [arg.id, arg]));
     for (const arg of operation.arguments) {
       if (arg.required && !Object.hasOwn(args, arg.id)) fail('/arguments/' + arg.id, 'required');
@@ -141,17 +143,19 @@ export function checkAutomation(
       if (Object.hasOwn(binding, 'field') === Object.hasOwn(binding, 'value')) {
         fail(path, 'invalid_binding');
       } else if ('value' in binding) {
-        if (!matchesType(binding.value, target.type)) fail(path + '/value', 'invalid_type');
+        if (typeof binding.value === 'string' && !wellFormed(binding.value)) fail(path + '/value', 'invalid_value');
+        else if (!matchesType(binding.value, target.type)) fail(path + '/value', 'invalid_type');
         else if (values && !values.has(binding.value)) fail(path + '/value', 'choice_mismatch');
-        else literals[id] = binding.value;
+        else minimum[id] = binding.value;
       } else {
         const field = fieldFor(event, binding.field, path + '/field', target.required);
         if (field && field.type !== target.type) fail(path + '/field', 'invalid_type');
         else if (field && !compatibleChoices(field, values)) fail(path + '/field', 'choice_mismatch');
+        else if (field?.required) minimum[id] = field.type === 'string' ? '' : field.type === 'boolean' ? true : 0;
       }
     }
-    // Even the static portion must fit. The host checks the complete resolved command at execution.
-    if (!parseHostCommandWaitRequest({ type: operation.id, step: 'check', operationId: 'check', input: literals }).ok)
+    // Include mandatory keys even when their actual values are known only at delivery.
+    if (!parseHostCommandWaitRequest({ type: operation.id, step: 'check', operationId: 'check', input: minimum }).ok)
       fail('/arguments', 'command_too_large');
   }
   return { ok: issues.length === 0, issues };

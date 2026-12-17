@@ -55,7 +55,7 @@ test('run a browser publication, restore v1 and resume the original v2 wait afte
     page.off('request', observe);
     expect(requests).toEqual([]);
     expect(await stored()).toEqual(before);
-    for (const table of ['current_entries', 'reminders', 'notifications', 'reminder_audit']) {
+    for (const table of ['current_entries', 'reminders', 'reminder_stops', 'reminder_rejections', 'notifications', 'reminder_audit']) {
       expect(runtime.app.db.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n).toBe(0);
     }
 
@@ -99,9 +99,21 @@ test('run a browser publication, restore v1 and resume the original v2 wait afte
     runtime.app.setCurrent(fields.record, { entryId: 'two', fields: { ...fields, pending: false } });
     await restart(135);
     await expect.poll(() => state(next)).toBe('finished');
+    // An entry rejected at intake must not become eligible under a later publication.
+    const rejected = { ...entry, eventId: 'three', occurredAt: time, fields: { ...fields, pending: false } };
+    runtime.app.setCurrent(fields.record, { entryId: rejected.eventId, fields: rejected.fields });
+    const skipped = await deliver(v3, rejected);
+    expect(skipped).toMatchObject({ status: 'skipped', reason: 'condition_failed', revision: 3 });
+    await page.getByLabel('実行条件', { exact: true }).selectOption({ label: '条件なし' });
+    await page.getByLabel('期限時の再判定', { exact: true }).selectOption({ label: '条件なし' });
+    const v4 = await publish(4);
+    await restart(181);
+    expect(await deliver(v4, rejected)).toEqual(skipped);
+    expect(runtime.app.db.prepare('SELECT COUNT(*) AS n FROM reminders').get().n).toBe(2);
     expect(notifications()).toEqual(queued);
     expect(runtime.app.db.prepare('SELECT revision, outcome FROM reminder_audit ORDER BY rowid').all()).toEqual([
       { revision: 2, outcome: 'queued' }, { revision: 3, outcome: 'recheck_failed' },
+      { revision: 3, outcome: 'condition_failed' },
     ]);
   } finally {
     await runtime.close();

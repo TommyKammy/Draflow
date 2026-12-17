@@ -51,6 +51,19 @@ export interface AutomationDefinition {
   workflow?: WorkflowRef;
 }
 
+/** Epoch milliseconds representable by the editor's Date and virtual clock. */
+export const MAX_EPOCH_MS = 8_640_000_000_000_000;
+
+export function validTime(value: number): boolean {
+  return Number.isSafeInteger(value) && Math.abs(value) <= MAX_EPOCH_MS;
+}
+
+// In Unicode mode a valid surrogate pair is a single non-surrogate code point.
+export function wellFormed(value: string): boolean {
+  return !/[\uD800-\uDFFF]/u.test(value);
+}
+
 export function matchesType(value: unknown, type: FieldType): value is Scalar {
-  return typeof value === type && (type !== 'number' || Number.isFinite(value));
+  return typeof value === type && (type !== 'number' || Number.isFinite(value)) &&
+    (typeof value !== 'string' || wellFormed(value));
 }
