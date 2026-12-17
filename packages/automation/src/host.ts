@@ -34,8 +34,9 @@ export interface AutomationHostPorts {
     Awaitable<AutomationRecord | undefined>;
   /** Accept idempotently under schedule.plan.operationId, including after a lost response. */
   accept(schedule: AutomationSchedule): Awaitable<string>;
-  /** Persist the run ID once and check for a cancellation that raced delivery. */
+  /** Bind the run ID once. On replay return the existing binding and current durable cancellation state. */
   attach(key: AutomationKey, operationId: string, runId: string): Awaitable<{ runId: string; canceled: boolean }>;
+  /** Idempotent even when a previous cancellation succeeded but its response was lost. */
   cancel(runId: string): Awaitable<void>;
 }
 
@@ -95,6 +96,9 @@ export function createAutomationHostAdapter(ports: AutomationHostPorts) {
     if (runId === null && !settled) {
       runId = await ports.accept(schedule);
       if (!runId) throw Error('Missing automation run ID');
+    }
+    // A stored ID confirms attachment, not that cancellation reached the runtime.
+    if (runId !== null) {
       const attached = await ports.attach(key, operationId, runId);
       if (attached.runId !== runId) throw Error('idempotency_conflict');
       if (attached.canceled) await ports.cancel(runId);

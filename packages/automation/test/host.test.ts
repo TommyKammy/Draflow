@@ -66,6 +66,20 @@ describe('automation intake adapter', () => {
     expect(ports.cancel).toHaveBeenCalledWith('original');
   });
 
+  it('retries a failed cancellation on the attached run without accepting it again', async () => {
+    const { deliver, ports } = fixture();
+    const attach = ports.attach;
+    ports.attach = async (...args) => ({ ...await attach(...args), canceled: true });
+    const cancel = vi.fn(async (_runId: string) => {});
+    cancel.mockRejectedValueOnce(Error('host offline'));
+    ports.cancel = cancel;
+    await expect(deliver(reminder(), entry)).rejects.toThrow('host offline');
+    const restarted = createAutomationHostAdapter(ports);
+    await expect(restarted.deliver(reminder(), entry)).resolves.toMatchObject({ runId: 'run' });
+    expect(ports.accept).toHaveBeenCalledTimes(1);
+    expect(cancel.mock.calls).toEqual([['run'], ['run']]);
+  });
+
   it('never dispatches a missing commit or a mismatched winner', async () => {
     const { deliver, ports } = fixture();
     ports.commit = () => undefined;

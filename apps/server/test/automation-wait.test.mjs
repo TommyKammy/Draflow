@@ -129,6 +129,39 @@ test('a lost accept response and restart attach the original run to the durable 
   assert.deepEqual(f.audit(), []);
 });
 
+test('redelivery after a failed cancellation stops the attached run across restart', async t => {
+  const shared = !!process.env.DRAFLOW_TEST_POSTGRES;
+  const f = fixture(t, shared);
+  f.enter('one');
+  const event = {
+    organization: f.organization, project: 'p', event: 'entered', eventId: 'one',
+    fields, occurredAt: shared ? Date.now() : ten, parentRunId: null,
+  };
+  const interrupted = {
+    organization: f.organization,
+    accept(workflow, trigger, delivery, options) {
+      const id = f.host.accept(workflow, trigger, delivery, options);
+      // Commit cancellation before the business DB has the run ID.
+      assert.equal(f.app.cancel(f.host, delivery.key, signal).status, 'canceled');
+      return id;
+    },
+    cancel() { throw Error('host offline'); },
+  };
+  await assert.rejects(f.app.deliver(interrupted, source, event), /host offline/);
+  const row = f.app.db.prepare('SELECT runId,reason FROM reminders').get();
+  assert.equal(row.reason, 'canceled');
+  await f.state(row, 'waiting');
+  await f.restart(0);
+  const replay = await f.deliver('one', event.occurredAt);
+  assert.equal(replay.runId, row.runId);
+  await f.state(replay, 'finished');
+  assert.equal(f.host.receipt(row.runId).outcome, 'canceled');
+  await f.deliver('one', event.occurredAt);
+  assert.equal(f.host.historyPage({ workflowId: 'reminder' }).items.length, 1);
+  assert.deepEqual(f.audit(), ['canceled']);
+  assert.deepEqual(f.sent(), []);
+});
+
 test('a skipped event keeps its decision and revision across restart and replacement, without blocking re-entry', async t => {
   const f = fixture(t);
   f.enter('one');

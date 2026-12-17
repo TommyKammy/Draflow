@@ -101,7 +101,7 @@ export function openReminderHost(file, organization, project, now) {
     });
   }
 
-  // Redeliver the original outbox event until accept is acknowledged. Never reset the
+  // Redeliver the original outbox event until delivery (including cancellation) succeeds. Never reset the
   // current entry on delivery: a delayed old event must not undo a newer transition.
   async function deliver(host, source, event, parent) {
     if (host.organization !== organization) throw Error('Wrong scope');
@@ -118,7 +118,7 @@ export function openReminderHost(file, organization, project, now) {
         const row = find(operationId);
         return { runId: row.runId, canceled: row.reason === 'canceled' };
       },
-      cancel(runId) { host.cancel(runId); },
+      async cancel(runId) { await host.cancel(runId); },
     }).deliver(source, event, parent);
   }
 
