@@ -1,7 +1,10 @@
 import { evaluateRule, type DefinitionRef, type ResolvedRuleDefinition, type Scalar, type TraceEntry } from '@draflow/rules';
 import { createAutomationCatalog } from './catalog.js';
-import { planAutomationRun, type AutomationCause, type AutomationParent, type AutomationPlan } from './causality.js';
-import { matchesType, type AutomationCatalog, type AutomationDefinition } from './types.js';
+import {
+  extendTrace, operationKey, planAutomationRun, type AutomationCause, type AutomationParent, type AutomationPlan,
+  type AutomationTrace,
+} from './causality.js';
+import { matchesType, validTime, type AutomationCatalog, type AutomationDefinition } from './types.js';
 
 /** Trusted host snapshot, including the exact Rule revisions authorized for this definition. */
 export interface AutomationSource {
@@ -50,19 +53,31 @@ export type AutomationDecision = DeadlineDecision | CancellationDecision;
 export type AutomationPreparation = Evidence & (
   | Stop
   | { status: 'stopped'; reason: 'cycle'; plan: Extract<AutomationPlan, { status: 'stopped' }> }
-  | { status: 'skipped'; reason: 'condition_failed' }
+  | { status: 'skipped'; reason: 'condition_failed'; trace: AutomationTrace; operationId: string }
   | { status: 'scheduled'; schedule: AutomationSchedule }
 );
 
 function validateFields(source: AutomationSource, event: string, values: Record<string, Scalar>) {
   const schema = source.catalog.events.find(e => e.id === event);
-  if (!schema || !values || typeof values !== 'object' || Array.isArray(values)) return false;
-  return Object.keys(values).every(key => schema.fields.some(field => field.id === key)) &&
+  if (!schema || !values || typeof values !== 'object' || Array.isArray(values) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(values))) return false;
+  return Reflect.ownKeys(values).every(key => schema.fields.some(field => field.id === key)) &&
     schema.fields.every(field => {
-      if (!Object.hasOwn(values, field.id)) return !field.required;
-      const value = values[field.id];
+      const descriptor = Object.getOwnPropertyDescriptor(values, field.id);
+      if (!descriptor) return !field.required;
+      if (!descriptor.enumerable || !('value' in descriptor)) return false;
+      const value = descriptor.value;
       return matchesType(value, field.type) && (!field.choices || field.choices.some(c => c.value === value));
     });
+}
+
+/** Validate a snapshot without running a Rule or deciding whether this is the same entry. */
+export function validState(schedule: AutomationSchedule, current: AutomationState): boolean {
+  const { event, wait } = schedule.definition;
+  if (!validateFields(schedule, event, current.fields)) return false;
+  if (!wait) return true;
+  const subject = current.fields[wait.key];
+  return typeof subject === 'string' && subject.trim() !== '';
 }
 
 function evaluate(source: AutomationSource, ref: DefinitionRef | undefined, fields: Record<string, Scalar>) {
@@ -84,7 +99,7 @@ export async function prepareAutomation(
     return { status: 'stopped', reason: 'invalid_definition', conditions: [] };
   const { occurredAt, fields, event } = occurrence;
   const dueAt = occurredAt + (definition.wait?.afterMs ?? 0);
-  if (!Number.isSafeInteger(occurredAt) || !Number.isSafeInteger(dueAt))
+  if (!validTime(occurredAt) || !validTime(dueAt))
     return { status: 'stopped', reason: 'invalid_deadline', conditions: [] };
   if (event !== definition.event || !validateFields(source, event, fields))
     return { status: 'stopped', reason: 'invalid_input', conditions: [] };
@@ -92,7 +107,15 @@ export async function prepareAutomation(
   if (subject !== null && !subject.trim()) return { status: 'stopped', reason: 'invalid_input', conditions: [] };
   const { status, conditions } = evaluate(source, definition.condition, fields);
   if (status === 'invalid') return { status: 'stopped', reason: 'invalid_rule', conditions };
-  if (status === 'notMatched') return { status: 'skipped', reason: 'condition_failed', conditions };
+  if (status === 'notMatched') {
+    try {
+      const trace = extendTrace(occurrence, definition.id, definition.revision, parent);
+      return { status: 'skipped', reason: 'condition_failed', conditions, trace, operationId: await operationKey(trace) };
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return { status: 'stopped', reason: 'invalid_input', conditions };
+    }
+  }
   const input: Record<string, Scalar> = {};
   for (const [key, binding] of Object.entries(definition.arguments)) {
     if ('value' in binding) input[key] = binding.value;
@@ -119,7 +142,9 @@ export function checkCancellation(schedule: AutomationSchedule, signal: Automati
     return { status: 'ignored', reason: 'different_entry', conditions: [] };
   if (!validateFields(schedule, cancel.event, signal.fields))
     return { status: 'stopped', reason: 'invalid_input', conditions: [] };
-  if (signal.fields[cancel.key] !== schedule.subject)
+  const subject = signal.fields[cancel.key];
+  if (typeof subject !== 'string' || !subject.trim()) return { status: 'stopped', reason: 'invalid_input', conditions: [] };
+  if (subject !== schedule.subject)
     return { status: 'ignored', reason: 'different_subject', conditions: [] };
   const { status, conditions } = evaluate(schedule, cancel.condition, signal.fields);
   if (status === 'invalid') return { status: 'stopped', reason: 'invalid_rule', conditions };
@@ -129,13 +154,13 @@ export function checkCancellation(schedule: AutomationSchedule, signal: Automati
 
 /** Call inside the same host transaction as cancellation, authorization and business commit. */
 export function checkDeadline(schedule: AutomationSchedule, now: number, current: AutomationState | null): DeadlineDecision {
-  if (!Number.isSafeInteger(now)) return { status: 'stopped', reason: 'invalid_deadline', conditions: [] };
+  if (!validTime(now)) return { status: 'stopped', reason: 'invalid_deadline', conditions: [] };
   if (now < schedule.dueAt) return { status: 'waiting', conditions: [] };
   const { definition, plan, subject } = schedule;
   if (!definition.wait) return { status: 'ready', conditions: [] };
   if (!current) return { status: 'skipped', reason: 'missing_state', conditions: [] };
   if (current.entryId !== plan.trace.eventId) return { status: 'skipped', reason: 'entry_changed', conditions: [] };
-  if (!validateFields(schedule, definition.event, current.fields))
+  if (!validState(schedule, current))
     return { status: 'stopped', reason: 'invalid_input', conditions: [] };
   if (current.fields[definition.wait.key] !== subject)
     return { status: 'skipped', reason: 'subject_changed', conditions: [] };

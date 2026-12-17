@@ -1,8 +1,8 @@
 import type { JsonObject, TraceEntry } from '@draflow/rules';
-import type { WorkflowRef } from './types.js';
+import { validTime, type WorkflowRef } from './types.js';
 import { canonicalJson } from '@draflow/rules/manage';
 import {
-  checkCancellation, checkDeadline, prepareAutomation,
+  checkCancellation, checkDeadline, prepareAutomation, validState,
   type AutomationCancellation, type AutomationOccurrence, type AutomationSource, type AutomationState,
 } from './schedule.js';
 
@@ -32,10 +32,14 @@ export interface TrialResult {
   status: 'waiting' | 'skipped' | 'stopped' | 'simulated';
   path: TrialStep[];
   reason?: string;
+  /** First rejected location in the request, as a JSON Pointer. Never includes the value. */
+  issue?: { path: string; reason: string };
   dueAt?: number;
   planned?: { at: number; operation: string; input: JsonObject };
   response?: JsonObject;
 }
+
+const MAX_TRIAL_BYTES = 512 * 1024;
 
 /**
  * ADR 0007. Only a JSON tree enters the interpreter. No worker, port, timer,
@@ -43,27 +47,34 @@ export interface TrialResult {
  */
 export async function runAutomationTrial(request: AutomationTrial): Promise<TrialResult> {
   const result: TrialResult = { mode: 'trial', status: 'stopped', path: [] };
-  function stop(reason: string): TrialResult {
-    return { ...result, status: 'stopped', reason };
+  function stop(reason: string, path?: string, detail = reason): TrialResult {
+    return { ...result, status: 'stopped', reason, ...(path !== undefined && { issue: { path, reason: detail } }) };
   }
-  const checked = canonicalJson(request, { limits: { maxDefinitionBytes: 512 * 1024 } });
-  if (!checked.ok) return stop('invalid_sample');
+  // The envelope has a total byte budget. Only an actual Rule evaluation
+  // should impose the Rule scalar limit on event data.
+  const checked = canonicalJson(request, { limits: { maxDefinitionBytes: MAX_TRIAL_BYTES, maxStringLength: MAX_TRIAL_BYTES } });
+  if (!checked.ok) {
+    const issue = checked.issues[0];
+    return stop('invalid_sample', issue?.path ?? '', issue?.reason);
+  }
   try {
     // Own the sample across asynchronous hashing. Do not execute functions or getters.
     const { source, sample, until, changes, mock }: AutomationTrial = JSON.parse(checked.json);
-    if (typeof sample.eventId !== 'string' || !sample.eventId.trim() || !Number.isSafeInteger(sample.occurredAt) ||
-        !Number.isSafeInteger(until) || until < sample.occurredAt || !Array.isArray(changes))
-      return stop('invalid_sample');
+    if (typeof sample?.eventId !== 'string' || !sample.eventId.trim()) return stop('invalid_sample', '/sample/eventId');
+    if (!validTime(sample.occurredAt)) return stop('invalid_deadline', '/sample/occurredAt');
+    if (!validTime(until) || until < sample.occurredAt) return stop('invalid_sample', '/until');
+    if (!Array.isArray(changes)) return stop('invalid_sample', '/changes');
     let previous = sample.occurredAt;
-    for (const change of changes) {
-      if (!Number.isSafeInteger(change.at) || change.at < previous) return stop('invalid_timeline');
-      if (change.kind !== 'state' && change.kind !== 'cancel') return stop('unsupported_step');
+    for (const [index, change] of changes.entries()) {
+      const path = '/changes/' + index;
+      if (!validTime(change?.at) || change.at < previous) return stop('invalid_timeline', path + '/at');
+      if (change.kind !== 'state' && change.kind !== 'cancel') return stop('unsupported_step', path + '/kind');
       const state = change.kind === 'state' ? change.current : change.signal;
       if (change.kind === 'state' && state === null) { previous = change.at; continue; }
       if (!state || typeof state.entryId !== 'string' || !state.entryId.trim() ||
           !state.fields || typeof state.fields !== 'object' || Array.isArray(state.fields))
-        return stop('invalid_timeline');
-      if (change.kind === 'cancel' && typeof change.signal.event !== 'string') return stop('invalid_timeline');
+        return stop('invalid_timeline', path);
+      if (change.kind === 'cancel' && typeof change.signal.event !== 'string') return stop('invalid_timeline', path + '/signal/event');
       previous = change.at;
     }
 
@@ -81,10 +92,14 @@ export async function runAutomationTrial(request: AutomationTrial): Promise<Tria
     if (schedule.definition.wait) {
       result.path.push({ stage: 'wait', at: sample.occurredAt, outcome: 'scheduled' });
       let current: AutomationState | null | undefined;
-      for (const change of changes) {
+      for (const [index, change] of changes.entries()) {
         if (change.at > until || change.at > dueAt) break;
         if (change.kind === 'state') {
           current = change.current;
+          if (current && !validState(schedule, current)) {
+            result.path.push({ stage: 'state', at: change.at, outcome: 'stopped', reason: 'invalid_input' });
+            return stop('invalid_input', `/changes/${index}/current/fields`);
+          }
           result.path.push({ stage: 'state', at: change.at, outcome: current === null ? 'absent' : 'updated' });
           continue;
         }
@@ -94,7 +109,7 @@ export async function runAutomationTrial(request: AutomationTrial): Promise<Tria
           ...('reason' in cancel && { reason: cancel.reason }),
         });
         if (cancel.status === 'canceled') return { ...result, status: 'skipped', reason: 'canceled' };
-        if (cancel.status === 'stopped') return stop(cancel.reason);
+        if (cancel.status === 'stopped') return stop(cancel.reason, `/changes/${index}/signal`);
       }
       if (until < dueAt) return { ...result, status: 'waiting' };
       if (current === undefined) return stop('missing_state_mock');
@@ -109,12 +124,14 @@ export async function runAutomationTrial(request: AutomationTrial): Promise<Tria
     result.planned = { at: dueAt, operation: plan.operation, input: plan.input };
     const workflow = schedule.definition.workflow;
     if (workflow && (workflow.id !== mock?.workflow?.id || workflow.revision !== mock.workflow.revision))
-      return stop('unsupported_workflow');
-    if (mock?.workflow && !workflow) return stop('invalid_mock');
-    if (!mock || mock.operation !== plan.operation) return stop('missing_operation_mock');
+      return stop('unsupported_workflow', '/mock/workflow');
+    if (mock?.workflow !== undefined && !workflow) return stop('invalid_mock', '/mock/workflow');
+    if (mock === undefined) return stop('missing_operation_mock', '/mock');
+    if (!mock || typeof mock.operation !== 'string') return stop('invalid_mock', '/mock');
+    if (mock.operation !== plan.operation) return stop('missing_operation_mock', '/mock/operation');
     if ((mock.result !== 'succeeded' && mock.result !== 'failed') ||
         (mock.data !== undefined && (!mock.data || typeof mock.data !== 'object' || Array.isArray(mock.data))))
-      return stop('invalid_mock');
+      return stop('invalid_mock', '/mock');
     result.path.push({ stage: 'operation', at: dueAt, outcome: mock.result });
     if (mock.data) result.response = mock.data;
     if (mock.result === 'failed') return stop('mock_failed');

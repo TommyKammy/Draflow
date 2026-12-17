@@ -15,4 +15,7 @@ it('restores a deep copy of the selected pins and rejects stale or missing revis
   expect(() => restoreAutomationDraft(history, 1, current)).toThrow('revision_conflict');
   expect(() => restoreAutomationDraft(history, 3, next)).toThrow('unknown_revision');
   expect(() => restoreAutomationDraft(history, 1, { ...next, id: 'other' })).toThrow('revision_conflict');
+  expect(() => restoreAutomationDraft([current, first], 1, current)).toThrow('revision_conflict');
+  expect(() => restoreAutomationDraft([first, current, current], 1, next)).toThrow('revision_conflict');
+  expect(() => restoreAutomationDraft([{ ...first, id: 'other' }, current], 2, next)).toThrow('revision_conflict');
 });

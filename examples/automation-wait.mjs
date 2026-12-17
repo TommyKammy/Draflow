@@ -27,6 +27,14 @@ export function openReminderHost(file, organization, project, now) {
   const { db } = openAutomationHost(file, organization, project);
   db.exec(`
     CREATE TABLE IF NOT EXISTS current_entries(subject TEXT PRIMARY KEY, state TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS reminder_stops(
+      automation TEXT NOT NULL, entryId TEXT NOT NULL, occurrence TEXT NOT NULL,
+      decision TEXT NOT NULL, PRIMARY KEY(automation,entryId)
+    );
+    CREATE TABLE IF NOT EXISTS reminder_rejections(
+      automation TEXT NOT NULL, entryId TEXT NOT NULL, revision INTEGER NOT NULL,
+      reason TEXT NOT NULL, observedAt INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS reminders(
       operationId TEXT PRIMARY KEY, automation TEXT NOT NULL, entryId TEXT NOT NULL,
       occurrence TEXT NOT NULL, schedule TEXT NOT NULL, runId TEXT UNIQUE,
@@ -51,11 +59,13 @@ export function openReminderHost(file, organization, project, now) {
     }
   }
   const find = operationId => db.prepare('SELECT * FROM reminders WHERE operationId=?').get(operationId);
-  const lookup = (automation, entryId) =>
-    db.prepare('SELECT * FROM reminders WHERE automation=? AND entryId=?').get(automation, entryId);
-  function audit(row, schedule, outcome) {
+  function lookup(automation, entryId) {
+    return db.prepare('SELECT * FROM reminders WHERE automation=? AND entryId=?').get(automation, entryId)
+      ?? db.prepare('SELECT * FROM reminder_stops WHERE automation=? AND entryId=?').get(automation, entryId);
+  }
+  function audit(row, revision, outcome) {
     db.prepare('INSERT INTO reminder_audit VALUES (?,?,?,?,?)')
-      .run(row.operationId, row.automation, schedule.definition.revision, outcome, now());
+      .run(row.operationId, row.automation, revision, outcome, now());
   }
 
   // Redeliver the original outbox event until accept is acknowledged. Never reset the
@@ -63,20 +73,39 @@ export function openReminderHost(file, organization, project, now) {
   async function deliver(host, source, event, parent) {
     if (host.organization !== organization || event.organization !== organization || event.project !== project)
       throw Error('Wrong scope');
-    const { id, operation, wait, workflow } = source.definition;
+    const { id, revision, operation, wait, workflow } = source.definition;
     const occurrence = structuredClone(event);
     let row = lookup(id, occurrence.eventId);
     if (!row) {
       if (operation !== 'notify' || !wait || workflow) throw Error('Unsupported route');
       const result = await prepareAutomation(source, occurrence, parent);
-      if (result.status !== 'scheduled') return result;
-      const { schedule } = result;
-      db.prepare(`INSERT INTO reminders(operationId,automation,entryId,occurrence,schedule)
-        VALUES (?,?,?,?,?) ON CONFLICT(automation,entryId) DO NOTHING`)
-        .run(schedule.plan.operationId, id, occurrence.eventId, JSON.stringify(occurrence), JSON.stringify(schedule));
-      row = lookup(id, occurrence.eventId);
+      // Planning may yield. Serialize the choice between a reservation and a
+      // terminal decision, then return the winner even if this attempt disagreed.
+      row = atomic(() => {
+        const winner = lookup(id, occurrence.eventId);
+        if (winner) return winner;
+        if (result.status === 'scheduled') {
+          const { schedule } = result;
+          db.prepare('INSERT INTO reminders(operationId,automation,entryId,occurrence,schedule) VALUES (?,?,?,?,?)')
+            .run(schedule.plan.operationId, id, occurrence.eventId, JSON.stringify(occurrence), JSON.stringify(schedule));
+        } else if (result.status === 'skipped' || result.reason === 'cycle') {
+          const operationId = result.status === 'skipped' ? result.operationId : result.plan.operationId;
+          db.prepare('INSERT INTO reminder_stops(automation,entryId,occurrence,decision) VALUES (?,?,?,?)')
+            .run(id, occurrence.eventId, JSON.stringify(occurrence), JSON.stringify({ ...result, operationId, revision }));
+          audit({ operationId, automation: id }, revision, result.reason);
+        } else {
+          // A rejected attempt is diagnostic only. It cannot reserve the key or
+          // stand in for a committed decision when the host supplies missing data.
+          db.prepare('INSERT INTO reminder_rejections VALUES (?,?,?,?,?)')
+            .run(id, occurrence.eventId, revision, result.reason, now());
+          return undefined;
+        }
+        return lookup(id, occurrence.eventId);
+      });
+      if (!row) return result;
     }
     if (!isDeepStrictEqual(JSON.parse(row.occurrence), occurrence)) throw Error('idempotency_conflict');
+    if (row.decision) return JSON.parse(row.decision);
     const schedule = JSON.parse(row.schedule);
     const { operationId, input } = schedule.plan;
     if (!row.runId && !row.reason) {
@@ -102,7 +131,7 @@ export function openReminderHost(file, organization, project, now) {
       const result = checkCancellation(schedule, signal);
       if (result.status === 'canceled' && !row.reason) {
         db.prepare("UPDATE reminders SET reason='canceled' WHERE operationId=?").run(operationId);
-        audit(row, schedule, 'canceled');
+        audit(row, schedule.definition.revision, 'canceled');
       }
       return result;
     });
@@ -130,7 +159,7 @@ export function openReminderHost(file, organization, project, now) {
           db.prepare('INSERT INTO notifications VALUES (?,?)').run(operationId, JSON.stringify(input));
         } else reason = 'permission_denied';
       } else reason = decision.reason;
-      audit(row, schedule, reason ?? 'queued');
+      audit(row, schedule.definition.revision, reason ?? 'queued');
     }
     db.prepare('UPDATE reminders SET commandId=?,reason=? WHERE operationId=?').run(commandId, reason, operationId);
     return receipt(reason, false);

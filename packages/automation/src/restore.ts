@@ -4,11 +4,15 @@ import type { AutomationDefinition } from './types.js';
 export function restoreAutomationDraft(
   published: readonly AutomationDefinition[], revision: number, draft: Pick<AutomationDefinition, 'id' | 'revision'>,
 ): AutomationDefinition {
-  const current = published.at(-1);
-  if (!current || current.id !== draft.id || !Number.isSafeInteger(draft.revision) ||
-      current.revision + 1 !== draft.revision) throw Error('revision_conflict');
-  const source = published.find(p => p.revision === revision && p.id === draft.id);
-  if (!source || !Number.isSafeInteger(revision) || revision < 1 || source.schema !== 'draflow.automation' || source.schemaVersion !== 1 ||
-      revision > current.revision) throw Error('unknown_revision');
+  let latest = 0;
+  let source: AutomationDefinition | undefined;
+  for (const publication of published) {
+    if (publication.id !== draft.id || !Number.isSafeInteger(publication.revision) || publication.revision <= latest)
+      throw Error('revision_conflict');
+    latest = publication.revision;
+    if (latest === revision) source = publication;
+  }
+  if (!latest || !Number.isSafeInteger(draft.revision) || latest + 1 !== draft.revision) throw Error('revision_conflict');
+  if (!source || source.schema !== 'draflow.automation' || source.schemaVersion !== 1) throw Error('unknown_revision');
   return { ...structuredClone(source), revision: draft.revision };
 }

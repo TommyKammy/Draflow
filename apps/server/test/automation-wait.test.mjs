@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { restoreAutomationDraft } from '../../../packages/automation/dist/index.js';
-import { reminderWorkflow } from '../../../examples/automation-wait.mjs';
+import { planAutomationRun, restoreAutomationDraft } from '../../../packages/automation/dist/index.js';
+import { openReminderHost, reminderWorkflow } from '../../../examples/automation-wait.mjs';
 import { openReminderRuntime } from '../../../examples/automation-runtime.mjs';
 import { until } from './fixture.mjs';
 
@@ -57,6 +57,94 @@ function fixture(t, shared = false) {
     sent() { return runtime.app.db.prepare('SELECT operationId FROM notifications').all().map(row => row.operationId); },
   };
 }
+
+function conditional() {
+  const v7 = structuredClone(source);
+  const pin = { id: 'eligible', revision: 1, contentDigest: 'sha256:fixture' };
+  v7.definition.revision = 7;
+  v7.definition.condition = pin;
+  v7.catalog.events[0].rules = [pin];
+  v7.rules = [{
+    contentDigest: pin.contentDigest, dependencies: [],
+    definition: {
+      schema: 'draflow.rule', schemaVersion: 1, semanticsVersion: 'strict/1', id: pin.id, revision: 1,
+      inputSchema: { id: 'record', revision: 1, fields: { record: { type: 'string', required: true, nullable: false } } },
+      when: { op: 'eq', field: 'record', value: 'another' },
+    },
+  }];
+  return v7;
+}
+
+test('a skipped event keeps its decision and revision across restart and replacement, without blocking re-entry', async t => {
+  const f = fixture(t);
+  f.enter('one');
+  const original = await f.deliver('one', ten, conditional());
+  assert.equal(original.reason, 'condition_failed');
+  await f.restart(61);
+  const v8 = structuredClone(source);
+  v8.definition.revision = 8;
+  assert.deepEqual(await f.deliver('one', ten, v8), original);
+  assert.equal(original.revision, 7);
+  await assert.rejects(f.deliver('one', ten + 1, v8), /idempotency_conflict/);
+  assert.equal(f.app.db.prepare('SELECT count(*) n FROM reminders').get().n, 0);
+  assert.deepEqual(f.sent(), []);
+  assert.deepEqual(f.audit(), ['condition_failed']);
+  const audit = f.app.db.prepare('SELECT * FROM reminder_audit').get();
+  assert.equal(audit.revision, 7);
+  assert.equal(audit.operationId, original.operationId);
+  f.enter('two');
+  const next = await f.deliver('two', ten, v8);
+  await f.state(next, 'finished');
+  assert.deepEqual(f.sent(), [next.operationId]);
+  assert.deepEqual(f.audit(), ['condition_failed', 'queued']);
+});
+
+test('a missing parent can be supplied later and a committed cycle is replayed without resolving it again', async t => {
+  const f = fixture(t);
+  const cause = { organization: f.organization, project: 'p', eventId: 'root', parentRunId: null };
+  const parent = { runId: 'parent', trace: (await planAutomationRun(cause, source.definition, fields)).trace };
+  const event = { ...cause, parentRunId: parent.runId, eventId: 'child', event: 'entered', occurredAt: ten, fields };
+  assert.equal((await f.app.deliver(f.host, conditional(), event)).reason, 'invalid_input');
+  assert.deepEqual(f.audit(), []);
+  const cycle = await f.app.deliver(f.host, source, event, parent);
+  assert.equal(cycle.reason, 'cycle');
+  assert.deepEqual(cycle.plan.trace.path, ['remind', 'remind']);
+  await f.restart(61);
+  assert.deepEqual(await f.app.deliver(f.host, conditional(), event), cycle);
+  assert.deepEqual(f.audit(), ['cycle']);
+  assert.deepEqual(f.sent(), []);
+});
+
+test('a missing Rule and a failed intake audit do not consume the delivery', async t => {
+  const f = fixture(t);
+  assert.equal((await f.deliver('one', ten, { ...conditional(), rules: [] })).reason, 'invalid_rule');
+  assert.equal(f.app.db.prepare('SELECT reason FROM reminder_rejections').get().reason, 'invalid_rule');
+  assert.deepEqual(f.audit(), []);
+  f.app.db.exec("CREATE TRIGGER fail BEFORE INSERT ON reminder_audit BEGIN SELECT RAISE(ABORT,'audit failed'); END");
+  await assert.rejects(f.deliver('one', ten, conditional()), /audit failed/);
+  assert.deepEqual(f.audit(), []);
+  f.app.db.exec('DROP TRIGGER fail');
+  assert.equal((await f.deliver('one', ten, conditional())).reason, 'condition_failed');
+  assert.deepEqual(f.audit(), ['condition_failed']);
+});
+
+test('two connections racing to skip or schedule observe the same committed decision', async t => {
+  const f = fixture(t);
+  const peer = openReminderHost(f.file, f.organization, 'p', () => ten);
+  t.after(() => peer.db.close());
+  const event = { organization: f.organization, project: 'p', eventId: 'one', event: 'entered', occurredAt: ten, parentRunId: null, fields };
+  const [a, b] = await Promise.all([f.deliver('one', ten, conditional()), peer.deliver(f.host, source, event)]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(await f.deliver('one', ten), a);
+  if (a.runId) {
+    await f.state(a, 'waiting');
+    assert.deepEqual(f.audit(), []);
+  } else {
+    assert.equal(a.reason, 'condition_failed');
+    assert.deepEqual(f.audit(), ['condition_failed']);
+    assert.equal(f.app.db.prepare('SELECT count(*) n FROM reminders').get().n, 0);
+  }
+});
 
 test('10:00 entry, 10:30 reply, 10:40 re-entry survive restart, delayed reply and publication replacement', async t => {
   const f = fixture(t);

@@ -84,6 +84,20 @@ test('the trial accepts an empty required string but rejects an empty wait key',
   await expect(panel.locator('.plan')).toHaveCount(0);
 });
 
+test('points to the invalid intermediate state before the virtual deadline', async ({ page }) => {
+  await page.goto('/automation.html');
+  await page.getByRole('button', { name: '下書きを試す' }).click();
+  const panel = page.getByRole('dialog');
+  await panel.getByLabel('待機中のイベント').selectOption({ label: '状態を変更' });
+  await panel.getByLabel('変更後のレコード ID').fill('  ');
+  await panel.getByLabel('変更までの分数').fill('1');
+  await panel.getByLabel('仮想時計の経過分数').fill('2');
+  await panel.getByRole('button', { name: '指定時刻で試す' }).click();
+  await expect(panel.getByRole('alert')).toContainText('/changes/1/current/fields');
+  await expect(panel.locator('.result')).toContainText('状態変更 · 停止');
+  await expect(panel.locator('.plan')).toHaveCount(0);
+});
+
 test('an optional string can be omitted, explicitly empty or populated in a trial', async ({ page }) => {
   await page.goto('/automation.html');
   await page.locator('draflow-automation-editor').evaluate((el: AutomationEditorElement) => {

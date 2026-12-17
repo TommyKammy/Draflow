@@ -62,7 +62,7 @@ export const messages: Record<AutomationIssue['reason'], string> = {
   optional_field: '値が必ず入る項目を選んでください。',
   choice_mismatch: '選択肢が一致しません。現在使える値を選んでください。',
   invalid_binding: '固定値か入力項目のどちらかを指定してください。',
-  command_too_large: '固定値が合計で 4 KiB を超えています。',
+  command_too_large: '固定値と必ず含まれる引数だけで 4 KiB を超えています。',
 };
 
 /** Associate issues with their nearest visible control, including stale host references. */

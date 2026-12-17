@@ -151,6 +151,9 @@ describe('automation catalog', () => {
     [{ workflow: { ...workflow, revision: 4 } }, '/workflow', 'unknown_workflow'],
     [{ wait: { ...draft.wait, recheck: { ...rule, revision: 1 } } }, '/wait/recheck', 'unknown_rule'],
     [{ wait: { ...draft.wait, afterMs: -1 } }, '/wait/afterMs', 'invalid_value'],
+    [{ wait: { ...draft.wait, afterMs: Number.MAX_SAFE_INTEGER } }, '/wait/afterMs', 'invalid_value'],
+    [{ id: 'a'.repeat(4097) }, '/id', 'invalid_value'],
+    [{ id: 'broken\ud800' }, '/id', 'invalid_value'],
     [{ wait: { ...draft.wait, key: 'note' } }, '/wait/key', 'optional_field'],
     [{ wait: { ...draft.wait, key: 'count' } }, '/wait/key', 'invalid_type'],
     [{ wait: { ...draft.wait, cancel: { event: 'other', key: 'record' } } }, '/wait/cancel/event', 'unknown_event'],
@@ -177,6 +180,24 @@ describe('automation catalog', () => {
   ] as const)('checks each binding %j', (template, suffix, reason) => {
     const result = catalog.check({ ...draft, arguments: { ...draft.arguments, template } });
     expect(result.issues).toContainEqual({ path: '/arguments/template' + suffix, reason });
+  });
+
+  it('checks Unicode and the smallest possible resolved command before publication', () => {
+    const check = (value: string) => catalog.check({ ...draft, arguments: { ...draft.arguments, record: { value } } });
+    expect(check('🗓')).toEqual({ ok: true, issues: [] });
+    expect(check('\ud800').issues).toEqual([{ path: '/arguments/record/value', reason: 'invalid_value' }]);
+    // Fixed literals alone fit, but the required category reference also needs its key and quotes.
+    const base = JSON.stringify({ record: '', template: '', urgent: false, index: 0 }).length;
+    expect(check('a'.repeat(4096 - base + 1)).issues).toEqual([{ path: '/arguments', reason: 'command_too_large' }]);
+  });
+
+  it('rejects wait keys whose only common choice is blank', () => {
+    const restricted = createAutomationCatalog({ ...host, events: host.events.map(event => ({
+      ...event, fields: event.fields.map(field => field.id === 'record'
+        ? { ...field, choices: [{ value: ' ', label: 'Blank' }, { value: event.id, label: 'Other' }] }
+        : field),
+    })) });
+    expect(restricted.check(draft).issues).toContainEqual({ path: '/wait/cancel/key', reason: 'choice_mismatch' });
   });
 
   it('rejects non-finite numbers, unknown arguments and fixed inputs exceeding the command budget', () => {
