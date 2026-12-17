@@ -436,8 +436,8 @@ function triggerCondition(trigger) {
   const schedule = trigger.schedule;
   return schedule
     ? schedule.intervalMs ? (schedule.intervalMs / 1000) + ' 秒ごと'
-      : [schedule.minute, schedule.hour, schedule.day, schedule.month, schedule.weekday]
-          .map((value) => value ?? '*').join(' ') + ' ' + schedule.timezone
+      : (schedule.expression ?? [schedule.minute, schedule.hour, schedule.day, schedule.month, schedule.weekday]
+          .map((value) => value ?? '*').join(' ')) + ' ' + schedule.timezone
     : trigger.path ?? trigger.type;
 }
 

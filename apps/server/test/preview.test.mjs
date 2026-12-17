@@ -26,6 +26,26 @@ function setup(t, options = {}) {
   return { h, operate: (role, query) => h.operate({ organization, actor: role, role }, query) };
 }
 
+test('publication preview keeps the cron expression and follows Switch outputs through local transforms', t => {
+  const { h } = setup(t);
+  const flow = fixture('order-sync');
+  const cron = '*/15 9-17 * * MON-FRI';
+  const timer = flow.nodes.find(n => n.id === 'timer');
+  timer.parameters = { mode: 'cron', cron, timezone: 'Asia/Tokyo' };
+  const read = flow.nodes.find(n => n.id === 'read');
+  const local = ['switch', 'sort', 'removeDuplicates', 'limit'].map(id => ({
+    ...timer, id, name: id, type: 'draflow.' + id, parameters: {},
+  }));
+  flow.nodes = [timer, ...local, read];
+  flow.connections = flow.nodes.slice(1).map((node, i) => ({
+    id: 'c' + i, from: { node: flow.nodes[i].id, port: 'main', index: i === 1 ? 3 : 0 },
+    to: { node: node.id, port: 'main', index: 0 },
+  }));
+  const [trigger] = h.previewPublication(flow).triggers;
+  assert.equal(trigger.schedule.expression, cron);
+  assert.deepEqual(trigger.effects.map(e => [e.nodeId, e.kind]), [['read', 'read']]);
+});
+
 test('order sync preview predicts both entry points and the actual credential-scoped requests without dispatch', async (t) => {
   const flow = fixture('order-sync');
   const origin = 'https://orders.example.test';

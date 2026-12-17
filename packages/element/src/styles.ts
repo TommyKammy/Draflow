@@ -92,6 +92,7 @@ export const styles = `
   .edge-count { position:absolute; transform:translate(-50%,-50%); padding:0 6px; border-radius:9px; font-size:11px; line-height:16px;
     white-space:nowrap; pointer-events:none; background:var(--surface); color:color-mix(in srgb, var(--text) 78%, var(--surface)); border:1px solid var(--line-strong) }
   .port-count[data-count="0"] { border-color:color-mix(in srgb, var(--text) 25%, var(--surface)); color:color-mix(in srgb, var(--text) 60%, var(--surface)) }
+  .port-count.compact { line-height:12px; padding:0 4px; border-radius:4px }
   .marquee { position:absolute; box-sizing:border-box; border:1px solid var(--selection); background:color-mix(in srgb, var(--selection) 15%, transparent); pointer-events:none }
   .view-controls { position:absolute; left:12px; bottom:12px; z-index:2; display:flex; align-items:center; gap:2px; padding:4px;
     background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 2px 6px #1018280f }

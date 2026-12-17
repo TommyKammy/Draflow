@@ -17,6 +17,10 @@ const words = {
 const japaneseDescriptions: Record<string, string> = {
   'draflow.manualTrigger': '手動で開始',
   'draflow.if': '条件で分岐',
+  'draflow.switch': '最初に一致した条件で分岐し、一致しなければその他へ',
+  'draflow.sort': '複数のフィールドで並べ替え',
+  'draflow.limit': '先頭または末尾から指定した件数に制限',
+  'draflow.removeDuplicates': '重複除去で同じキーの最初の項目を残す',
   'draflow.filter': '条件に合う項目に絞り込み',
   'draflow.set': 'フィールドの値を設定・編集',
   'draflow.merge': '入力を結合',

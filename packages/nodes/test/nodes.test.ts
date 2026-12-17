@@ -69,6 +69,119 @@ async function run(
 }
 
 describe('standard nodes', () => {
+  it('routes by first match, skips empty cases and keeps the fallback at main[3]', async () => {
+    const route = node('s', 'draflow.switch', 'Switch', 0, {
+      case1: { combinator: 'and', conditions: [
+        { left: '={{ $json.score }}', operator: 'gte', right: '10' },
+        { left: '={{ $json.active }}', operator: 'isTrue' },
+      ] },
+      case3: { combinator: 'or', conditions: [
+        { left: '={{ $json.score }}', operator: 'gt', right: '3' },
+        { left: '={{ $json.other }}', operator: 'exists' },
+      ] },
+    });
+    const result = await run(workflow([route], []), seed(
+      { score: 12, active: true }, { score: 10 }, { score: 2 }, { other: false }, {},
+    ));
+    expect(result.status).toBe('success');
+    const task = result.runData.s![0]!;
+    expect(task.output!.main!.map(items => items!.map(i => i.pairedItem))).toEqual([
+      [{ item: 0, input: 0 }], [], [{ item: 1, input: 0 }, { item: 3, input: 0 }],
+      [{ item: 2, input: 0 }, { item: 4, input: 0 }],
+    ]);
+    expect(task.hints?.map(h => h.data)).toEqual(['Case 1', 'Case 3', 'Fallback', 'Case 3', 'Fallback'].map(branch => ({ branch })));
+  });
+
+  it('does not evaluate later cases after a match, even beyond the hint limit', async () => {
+    const route = node('s', 'draflow.switch', 'Switch', 0, {
+      case1: { conditions: [{ left: '={{ $json.ok }}', operator: 'isTrue' }] },
+      case2: { conditions: [{ left: '={{ $("Missing").item.json }}', operator: 'exists' }] },
+    });
+    const rows = Array.from({ length: MAX_TASK_HINTS + 2 }, () => ({ ok: true }));
+    const result = await run(workflow([route], []), seed(...rows));
+    expect(result.runData.s![0]!.output?.main?.[0]).toHaveLength(rows.length);
+    expect(result.runData.s![0]!.hints).toHaveLength(MAX_TASK_HINTS);
+  });
+
+  it('keeps source lineage across Sort, Remove Duplicates, Limit and a Switch branch', async () => {
+    const nodes = [
+      node('t', 'draflow.manualTrigger', 'Source', 0),
+      node('sort', 'draflow.sort', 'Sort', 1, {
+        fields: [{ field: "prices[0]['unit cost']", direction: 'desc' }, { field: 'user.id' }],
+      }),
+      node('unique', 'draflow.removeDuplicates', 'Unique', 2, { fields: [{ field: 'user.id' }] }),
+      node('limit', 'draflow.limit', 'Limit', 3, { count: 2, keep: 'last' }),
+      node('s', 'draflow.switch', 'Switch', 4, {
+        case2: { conditions: [{ left: '={{ $json.user.id }}', operator: 'equals', right: 'b' }] },
+      }),
+      node('out', 'draflow.set', 'Result', 5, { assignments: [{ name: 'origin', value: '={{ $("Source").item.json.index }}' }] }),
+    ];
+    const edges = nodes.slice(1).map((n, i) => connect(nodes[i]!.id, n.id, 'main', n.id === 'out' ? 1 : 0));
+    const row = (index: number, id: string, price: number | null) =>
+      ({ index, user: { id }, prices: [{ 'unit cost': price }] });
+    const result = await run(workflow(nodes, edges), seed(
+      row(0, 'b', 2), row(1, 'c', null), row(2, 'b', 10), row(3, 'a', 10), row(4, 'b', 10),
+    ));
+    expect(result.status).toBe('success');
+    const output = (id: string) => result.runData[id]![0]!.output!.main![0]!.map(i => i.json);
+    expect(output('sort').map(i => i.index)).toEqual([3, 2, 4, 0, 1]);
+    expect(output('unique').map(i => i.index)).toEqual([3, 2, 1]);
+    expect(output('limit').map(i => i.index)).toEqual([2, 1]);
+    expect(output('out').map(i => i.origin)).toEqual([2]);
+  });
+
+  it('sorts scalar types deterministically and puts null and missing values last', async () => {
+    const sort = node('s', 'draflow.sort', 'Sort', 0, { fields: [{ field: 'key' }] });
+    const result = await run(workflow([sort], []), seed(
+      { key: '2' }, { key: null }, { key: 10 }, { key: false }, {}, { key: '10' }, { key: 2 },
+    ));
+    expect(result.runData.s![0]!.output!.main![0]!.map(i => i.json.key)).toEqual([false, 2, 10, '10', '2', null, undefined]);
+  });
+
+  it('deduplicates nested JSON by content, not property insertion order, within one input only', async () => {
+    const unique = node('n', 'draflow.removeDuplicates', 'Unique', 0);
+    const input = seed({ data: { a: 1, b: [2, 3] } }, { data: { b: [2, 3], a: 1 } },
+      { data: { a: '1', b: [2, 3] } }, { data: { b: [3, 2], a: 1 } });
+    const engine = new ExecutionEngine({ registry });
+    for (let i = 0; i < 2; i++) {
+      const result = await engine.run(workflow([unique], []), input).done;
+      expect(result.runData.n![0]!.output!.main![0]!.map(item => item.pairedItem))
+        .toEqual([0, 2, 3].map(item => ({ item, input: 0 })));
+    }
+  });
+
+  it('compares typed composite keys, retaining the first item and its binary data', async () => {
+    const unique = node('n', 'draflow.removeDuplicates', 'Unique', 0, { fields: [{ field: 'a' }, { field: 'b' }] });
+    const binary = { file: { id: 'first', mimeType: 'text/plain', size: 10 } };
+    const result = await run(workflow([unique], []), { triggerData: { main: [[
+      { json: { a: 1, b: null }, binary }, { json: { a: 1, b: null, other: true } },
+      { json: { a: '1', b: null } }, { json: { a: 1, b: 'null' } },
+    ]] } });
+    const output = result.runData.n![0]!.output!.main![0]!;
+    expect(output).toHaveLength(3);
+    expect(output[0]?.binary).toEqual(binary);
+  });
+
+  it.each([
+    ['first', 0, []], ['last', 0, []], ['first', 1, [1]], ['last', 1, [2]], ['last', 10, [1, 2]],
+  ] as const)('limits %s to %i rows', async (keep, count, expected) => {
+    const limit = node('n', 'draflow.limit', 'Limit', 0, { count: '={{ $json.n }}', keep });
+    const result = await run(workflow([limit], []), seed({ id: 1, n: count }, { id: 2 }));
+    expect(result.runData.n![0]!.output!.main![0]!.map(i => i.json.id)).toEqual(expected);
+  });
+
+  it.each([
+    ['limit', { count: -1 }], ['limit', { count: 1.2 }], ['limit', { count: '={{ $json.missing }}' }],
+    ['sort', { fields: [] }], ['sort', { fields: [{ field: 'a', direction: 'bad' }] }],
+    ['sort', { fields: [{ field: 'a' }] }], ['sort', { fields: [{ field: 'a.fn()' }] }],
+    ['removeDuplicates', { fields: [{ field: 'x' }] }], ['removeDuplicates', { fields: [{ field: 'constructor' }] }],
+    ['switch', { case1: { conditions: [{ operator: 'unknown' }] } }],
+  ] as [string, Record<string, unknown>][])('rejects invalid %s configuration %j', async (type, params) => {
+    const result = await run(workflow([node('n', 'draflow.' + type, 'Test', 0, params)], []), seed({ a: {} }));
+    expect(result.status).toBe('error');
+    expect(result.failedNodeId).toBe('n');
+  });
+
   it.each([0, 1, 2])('preserves the filtered source across %i NoOp nodes', async (count) => {
     const source = node('source', 'draflow.manualTrigger', 'Source', 0);
     const filter = node('filter', 'draflow.filter', 'Filter', 1, {

@@ -6,7 +6,7 @@ import { standardNodes } from '@draflow/nodes';
 const editor = document.querySelector('draflow-editor')!;
 const picker = document.querySelector<HTMLSelectElement>('#example')!;
 const requested = new URLSearchParams(location.search).get('example');
-const id = requested === 'workspace' || requested === 'mock-http' ? requested : 'manual-set';
+const id = requested === 'workspace' || requested === 'mock-http' || requested === 'priority' ? requested : 'manual-set';
 picker.value = id;
 
 const mockUrl = 'https://example.test/items';
@@ -21,7 +21,7 @@ async function initialWorkflow() {
       createConnection({ node: manual.id, port: 'main', index: 0 }, { node: http.id, port: 'main', index: 0 }),
     ] });
   }
-  const response = await fetch('./workflow.json');
+  const response = await fetch(id === 'priority' ? './priority.json' : './workflow.json');
   if (!response.ok) throw new Error('HTTP ' + response.status);
   return parseWorkflow(await response.json());
 }

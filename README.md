@@ -11,7 +11,7 @@ The goal is not to reimplement n8n's 1,000 integrations. The goal is to port the
 any web app.
 
 The browser demo includes a persistent blank canvas, a Manual → Set example,
-and an HTTP example with a host-supplied mock. Follow the
+a priority routing example and an HTTP example with a host-supplied mock. Follow the
 [embedding guide](docs/embedding.md) to build Manual → Set → If and embed
 the editor using either the custom element or the vanilla API. Draflow is not on
 npm yet: `pnpm build && pnpm pack:packages` writes installable tarballs to
@@ -103,6 +103,26 @@ Embedded hosts can supply their own `ports.storage` or listen for `draflow-chang
 
 After building, run `pnpm bench:canvas` to measure rendering, panning, zooming and node dragging
 in the production embed. [M1 baseline and measurement conditions](docs/implementation.md#m1-canvas-baseline).
+
+## Route items by priority
+
+Select **優先度で振り分け（平日15分ごと）** in the demo, open the workflow and run it.
+The [sample workflow](apps/demo/public/priority.json) sorts six requests by score,
+keeps the highest score for each ID and routes the top four requests. Open Switch
+to inspect one item on each output. The browser runs once on demand. On the
+[Node host](apps/server/README.md#scheduled-triggers) the schedule fires every
+15 minutes on weekdays from 09:00 through 17:45 in Tokyo.
+
+| Standard node | Behavior |
+| --- | --- |
+| Switch | Tries Case 1 through Case 3 in order using If v2 comparisons. Empty cases are skipped. The first match wins. Fallback is always `main[3]`. |
+| Sort | Applies each field in order, ascending or descending. Ties keep input order. Null and missing values sort last in both directions. |
+| Remove Duplicates | Keeps the first row per combination of fields within this input. With no fields, compares the entire JSON object regardless of property order. A missing key stops the node. |
+| Limit | Keeps the first or last N items in their original order. N is a non-negative integer, evaluated once against the first item. |
+
+Map input fields into Sort and Remove Duplicates or type paths such as
+`customer.id` and `prices[0]['unit cost']`. The retained items keep their
+binary attachments and links to the original rows.
 
 ## Synchronize order lines
 

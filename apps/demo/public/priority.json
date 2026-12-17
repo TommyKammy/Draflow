@@ -1,0 +1,37 @@
+{
+  "schema": "draflow/v1",
+  "id": "priority",
+  "name": "優先度で振り分け",
+  "settings": {},
+  "nodes": [
+    { "id": "timer", "name": "平日の日中", "type": "draflow.schedule", "typeVersion": 1, "position": { "x": 0, "y": 0 },
+      "parameters": { "mode": "cron", "cron": "*/15 9-17 * * MON-FRI", "timezone": "Asia/Tokyo" } },
+    { "id": "sample", "name": "問い合わせ一覧", "type": "draflow.set", "typeVersion": 1, "position": { "x": 240, "y": 0 },
+      "parameters": { "mode": "json", "jsonOutput": { "data": [
+        { "id": "A", "score": 60 }, { "id": "B", "score": 92 }, { "id": "C", "score": 25 },
+        { "id": "A", "score": 98 }, { "id": "D", "score": 48 }, { "id": "E", "score": 76 }
+      ] } } },
+    { "id": "split", "name": "1件ずつに分割", "type": "draflow.splitOut", "typeVersion": 1,
+      "position": { "x": 480, "y": 0 }, "parameters": { "field": "data" } },
+    { "id": "sort", "name": "スコアの高い順", "type": "draflow.sort", "typeVersion": 1, "position": { "x": 720, "y": 0 },
+      "parameters": { "fields": [{ "field": "data.score", "direction": "desc" }] } },
+    { "id": "unique", "name": "IDごとに最高点を残す", "type": "draflow.removeDuplicates", "typeVersion": 1,
+      "position": { "x": 960, "y": 0 }, "parameters": { "fields": [{ "field": "data.id" }] } },
+    { "id": "limit", "name": "上位4件", "type": "draflow.limit", "typeVersion": 1, "position": { "x": 1200, "y": 0 },
+      "parameters": { "count": 4, "keep": "first" } },
+    { "id": "switch", "name": "優先度判定", "type": "draflow.switch", "typeVersion": 1, "position": { "x": 1440, "y": 0 },
+      "parameters": {
+        "case1": { "combinator": "and", "conditions": [{ "left": "={{ $json.data.score }}", "operator": "gte", "right": "95" }] },
+        "case2": { "combinator": "and", "conditions": [{ "left": "={{ $json.data.score }}", "operator": "gte", "right": "90" }] },
+        "case3": { "combinator": "and", "conditions": [{ "left": "={{ $json.data.score }}", "operator": "gte", "right": "70" }] }
+      } }
+  ],
+  "connections": [
+    { "id": "c1", "from": { "node": "timer", "port": "main", "index": 0 }, "to": { "node": "sample", "port": "main", "index": 0 } },
+    { "id": "c2", "from": { "node": "sample", "port": "main", "index": 0 }, "to": { "node": "split", "port": "main", "index": 0 } },
+    { "id": "c3", "from": { "node": "split", "port": "main", "index": 0 }, "to": { "node": "sort", "port": "main", "index": 0 } },
+    { "id": "c4", "from": { "node": "sort", "port": "main", "index": 0 }, "to": { "node": "unique", "port": "main", "index": 0 } },
+    { "id": "c5", "from": { "node": "unique", "port": "main", "index": 0 }, "to": { "node": "limit", "port": "main", "index": 0 } },
+    { "id": "c6", "from": { "node": "limit", "port": "main", "index": 0 }, "to": { "node": "switch", "port": "main", "index": 0 } }
+  ]
+}
