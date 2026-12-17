@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { checkDeadline, prepareAutomation, runAutomationTrial, type AutomationTrial, type TrialChange } from '../src/index.js';
+import { checkAutomationSource, checkCancellation, checkDeadline, prepareAutomation, runAutomationTrial, type AutomationTrial, type TrialChange } from '../src/index.js';
 import { entry, reminder } from './reminder.js';
 
 const hour = 3600000;
@@ -16,6 +16,54 @@ function trial(changes: TrialChange[] = [state]): AutomationTrial {
 }
 
 describe('isolated automation trial', () => {
+  it('projects catalog-validated fields on entry, recheck and cancellation without relaxing Rule limits', async () => {
+    const request = trial();
+    const { source, sample } = request;
+    source.definition.wait!.cancel!.condition = { ...source.definition.condition! };
+    for (const event of source.catalog.events)
+      event.fields = [...event.fields, { id: 'memo', type: 'string', label: 'Memo', required: false }];
+    const fields = { ...sample.fields, memo: 'x'.repeat(5000) };
+    sample.fields = fields;
+    const snapshot = { entryId: sample.eventId, fields: { ...fields } };
+    request.changes = [{ ...state, current: snapshot }];
+    expect(checkAutomationSource(source)).toEqual({ ok: true, issues: [] });
+    const live = await prepareAutomation(source, { ...entry, fields });
+    if (live.status !== 'scheduled') throw Error('Expected schedule');
+    expect(checkDeadline(live.schedule, hour, snapshot).status).toBe('ready');
+    expect(await runAutomationTrial(request)).toMatchObject({ status: 'simulated' });
+    const signal = { ...snapshot, event: 'reply' };
+    expect(checkCancellation(live.schedule, signal).status).toBe('canceled');
+    request.changes = [{ ...reply, signal }];
+    expect(await runAutomationTrial(request)).toMatchObject({ status: 'skipped', reason: 'canceled' });
+    for (const invalid of [{ ...fields, memo: 1 }, { ...fields, extra: 'unknown' }])
+      expect(await prepareAutomation(source, { ...entry, fields: invalid })).toMatchObject({ reason: 'invalid_input' });
+    source.rules[0]!.definition.inputSchema.fields.memo = { type: 'string', required: false, nullable: false };
+    expect(await runAutomationTrial(request)).toMatchObject({ reason: 'invalid_rule' });
+  });
+
+  it.each(['recheck', 'cancel'] as const)('validates a future %s before scheduling without running it', async phase => {
+    const request = trial([]);
+    request.until = 0;
+    const { source } = request;
+    const { wait } = source.definition;
+    delete source.definition.condition;
+    if (phase === 'cancel') {
+      wait!.cancel!.condition = wait!.recheck!;
+      delete wait!.recheck;
+    }
+    const path = phase === 'cancel' ? '/wait/cancel/condition' : '/wait/recheck';
+    const rule = source.rules[0]!;
+    expect(await runAutomationTrial(request)).toMatchObject({ status: 'waiting' });
+    for (const rules of [[], [rule, structuredClone(rule)], [{ ...rule, contentDigest: 'wrong' }], [{ ...rule, dependencies: [{}] }]]) {
+      const broken = { ...source, rules } as AutomationTrial['source'];
+      expect(checkAutomationSource(broken).issues).toEqual([{ path, reason: 'invalid_rule' }]);
+      expect(await prepareAutomation(broken, entry)).toMatchObject({ reason: 'invalid_rule', conditions: [] });
+      expect(await runAutomationTrial({ ...request, source: broken })).toMatchObject({ reason: 'invalid_rule' });
+    }
+    source.catalog.events[phase === 'cancel' ? 1 : 0]!.fields[1]!.type = 'string';
+    expect(checkAutomationSource(source).issues).toEqual([{ path, reason: 'incompatible_rule_input' }]);
+  });
+
   it.each([
     ['ready', true, true, 'simulated'],
     ['condition_failed', false, true, 'skipped'],

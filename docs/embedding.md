@@ -144,6 +144,19 @@ editor.addEventListener('draflow-toast', event => {
 - ホストの `limits.maxItemsPerNode` と `limits.executionTimeout`（ミリ秒）は上限になる。ワークフローの `settings` でさらに小さくできる。ホストが指定していない項目はワークフローで変更でき、両方で省略すると 10,000 件と 300,000 ミリ秒になる。上限には正の安全な整数を指定する。
 - 公開とテスト用 Webhook は、プレビューと同じく定義を読み込み、未指定の `settings` を空のオブジェクトとして扱う。
 
+## 公開前に判断材料を検査する
+
+`inspectDeterminism(workflow, registry)` は下書きを実行せず、通常のワークフローでも検査できる。`@draflow/core` から読み込み、`ValidationIssue[]` の `nodeId`、`connectionId`、`path`、`code` を編集画面に表示する。デモの「決定性を確認」からも試せる。
+
+公開を制限するホストでは、保存する文書に `settings.determinism = 'strict'` を指定する。利用者がこの指定を外せないよう、公開側でも設定を確かめる。`validateWorkflow`、`MemoryRuntime.publish` と実行時検証が同じ検査を行う。設定のない既存文書には適用しない。
+
+- 例として、期限を `={{ $now.toMillis() }}` と比較すると処理日により結果が変わる。ホストが判定基準時と期限を確定し、`={{ $json.dueAt < $json.asOf }}` のように同じ単位で比較する。失効や適用権限の再確認はホストが実際の適用時に行う。
+- `$now`、`$today`、`DateTime.now()`、`diffToNow`、`$vars`、`$env`、`$execution` を含む式は、入れ子の引数や既定値も含めて拒否する。分岐の片側だけで使う値も検査する。入力元を確定できるようノード名、項目名、メソッド名をリテラルで指定する。時刻は UTC、合流順は `id-v1` を使う。どちらも省略時の既定値でよい。
+- ホストは登録する `NodeType` に、例えば `determinism: { kind: 'pure', implementationId: 'invoice-rounding/2' }` を宣言する。起点は `input`、固定入力だけで決まる処理は `pure`、外部の応答を受ける処理は `external`。版と実装 ID は公開時に固定し、復元時に照合する。実装 ID はホストの宣言であり、コードを検証した証明にはならない。評価規則や上限を変えたら版または ID を更新する。
+- HTTP、承認、Wait、Host Command などの外部結果を後続処理に渡せない。エラー出力、別の枝からの式による参照も含む。外部操作は末尾に置き、応答に基づく次の判断はホストが確定した別のイベントから始める。未宣言ノード、子ワークフローの呼び出し、ページ取得は対象外。NodeHost は厳密なフローでの HTTP 補償設定も拒否する。
+
+この検査の範囲は、同じ公開版、入力、登録実装と評価上限に対する判断である。実行 ID、タイムアウト、外部での成功、障害時の一度だけの適用や過去の実行の再現は保証しない。受信側でも操作 ID による重複排除が必要になる。
+
 ## Rule Evaluate ノードをつなぐ
 
 Rule Evaluate ノード（`@draflow/rule-node`）は、公開済みのルールを `ruleId`・`revision`・`contentDigest` の3項目で固定する。ホストが公開済みのルールの一覧を `loadParameterSets` で渡すと、ノード詳細に「公開済みのルール」の選択欄が出る。1つを選ぶと3項目が一度に入る。

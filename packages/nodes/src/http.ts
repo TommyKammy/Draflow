@@ -39,6 +39,7 @@ function journalScope(ctx: NodeContext, itemCtx: ItemContext): JournalScope | un
 export const httpRequestNode: NodeType = {
   type: 'draflow.httpRequest',
   version: 1,
+  determinism: { kind: 'external', implementationId: 'draflow/v1' },
   meta: {
     label: 'HTTP Request',
     category: 'network',

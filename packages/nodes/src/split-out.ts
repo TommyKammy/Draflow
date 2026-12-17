@@ -4,6 +4,7 @@ import { pairing } from './helpers.js';
 export const splitOutNode: NodeType = {
   type: 'draflow.splitOut',
   version: 1,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'Split Out',
     category: 'transform',

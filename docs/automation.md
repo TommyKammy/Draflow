@@ -64,6 +64,8 @@ if (!result.issues.some(i => i.path === '/operation' && i.reason === 'unknown_op
 3. 条件と再判定には起点イベントに対応する Rule を登録する。再判定ではホストが同じ入力形式で最新状態を取得する。取り消し条件には取り消しイベントの Rule を使う。ホストは各入力に適合する公開版だけを登録し、[Rule Evaluate](embedding.md) の `ruleId`、`revision`、`contentDigest` に対応付ける。指定した Workflow は操作に登録された ID と revision で取得する。参照するグラフと引数・権限の整合はホストが検査する。
 4. 実行時にはホストがイベント入力と解決後の値、選択肢、最新の権限を再確認する。操作 ID を [Host Command](adr/0004-modes-commands-lifecycle.md) の `type` に、解決した引数を `input` に対応付け、固定の step とホストの operationId で送る。固定値だけで 4 KiB を超える場合は公開前に拒否する。参照値を含む全体の上限は実行時にも検査する。
 
+公開前に `checkAutomationSource({ definition, catalog, rules })` を呼ぶと、カタログで許可された版と Rule の実体を照合できる。開始条件、再判定、取り消し条件を検査し、欠損、同一 ID・版の重複、digest の不一致、不正な定義には `invalid_rule`、型の不一致や必須項目を保証できない場合には `incompatible_rule_input` と該当箇所の JSON Pointer を返す。ホストは本文と digest の対応も確認する。新しい規約の定義では [ADR 0005](adr/0005-decision-tables-publication.md) に従い `computeContentDigest` を使える。
+
 自動化 ID は4,096 UTF-16コード単位まで。固定値は正しい Unicode を使い、待機時間と期限には [ADR 0007 の上限](adr/0007-automation-trial.md) を適用する。固定値と必須の参照元から必ず生成される引数だけで4 KiB を超える定義は公開できない。入力はホストが確定した JSON データを渡す。
 
 このパッケージは保存、認可、Rule の取得、実際の予約やコマンド送信を行わない。

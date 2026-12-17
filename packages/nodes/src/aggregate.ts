@@ -4,6 +4,7 @@ import { getPath, pairing } from './helpers.js';
 export const aggregateNode: NodeType = {
   type: 'draflow.aggregate',
   version: 1,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'Aggregate',
     category: 'transform',

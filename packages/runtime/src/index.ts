@@ -70,6 +70,12 @@ export class MemoryRuntime {
     delete workflow.pinData;
     workflow.settings ??= {};
     workflow.settings.joinOrder ??= 'id-v1';
+    if (workflow.settings.determinism === 'strict') {
+      for (const node of workflow.nodes) {
+        if (!node.disabled)
+          node.implementationId = this.#engine.registry.require(node.type, node.typeVersion).determinism!.implementationId;
+      }
+    }
     const releases = this.#releases.get(id);
     let latest = 0;
     for (const revision of releases?.keys() ?? []) latest = Math.max(latest, revision);
@@ -88,6 +94,8 @@ export class MemoryRuntime {
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('Invalid publication revision');
     for (const node of workflow.nodes) {
       const installed = this.#engine.registry.get(node.type, node.typeVersion);
+      if (workflow.settings.determinism === 'strict' && !node.disabled && !node.implementationId)
+        throw new Error(`Missing implementation ID for node ${node.id}`);
       if (!installed || installed.version !== node.typeVersion) {
         throw new Error(`Node ${node.id} requires ${node.type}@${node.typeVersion}, resolved ${installed?.version ?? 'none'}`);
       }

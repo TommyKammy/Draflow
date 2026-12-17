@@ -286,3 +286,34 @@ test('Phase 8 business runs share the worker\'s ledger and lane with workflow ru
   assert.equal(prepared.length, 1);
   assert.equal(worker.host.receipt(runId).state, 'waiting', 'the workflow run still waits on its approval');
 });
+
+test('operation event IDs reject changed content even if the new type would start another workflow', async (t) => {
+  const receipts = [];
+  const operation = { operationId: 'op-1', operationType: 'task.dueChange' };
+  const queue = [
+    { ...operation, facts: { a: 1, b: [2, 3] } },
+    { facts: { b: [2, 3], a: 1 }, ...operation },
+    { ...operation, facts: { a: 1, b: [3, 2] } },
+    { ...operation, operationType: 'agent.taskChangeSet' },
+  ].map((payload, i) => ({
+    eventType: 'operation.requested', eventId: 'fixed', deliveryId: 'delivery-' + i, attempt: i + 1, payload,
+  }));
+  queue.push({ ...queue[0], eventId: '' });
+  const context = await setup(t, {
+    adapter: adapter => ({ ...adapter, delivery: {
+      claim: async () => queue.shift(),
+      confirm: async ({ receipt }) => { receipts.push(receipt); return true; },
+    } }),
+  });
+  const first = await context.worker.deliverNext();
+  assert.equal(first.status, 'started');
+  await until(() => context.worker.host.receipt(first.runId).state === 'finished');
+  await context.stop();
+  const worker = context.start();
+  assert.deepEqual(await worker.deliverNext(), first);
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await worker.deliverNext(), { status: 'invalid', reason: 'event_id_reused', confirmed: true });
+  assert.deepEqual(await worker.deliverNext(), { status: 'invalid', reason: 'missing_event_id', confirmed: true });
+  assert.deepEqual(receipts, ['run:' + first.runId, 'run:' + first.runId,
+    'invalid:event_id_reused', 'invalid:event_id_reused', 'invalid:missing_event_id']);
+});

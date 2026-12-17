@@ -6,6 +6,7 @@ export * from './node.js';
 export * from './registry.js';
 export * from './parameters.js';
 export * from './validate.js';
+export { inspectDeterminism } from './determinism.js';
 export * from './serialize.js';
 export * from './engine.js';
 export { ExpressionEngine } from './expression/index.js';

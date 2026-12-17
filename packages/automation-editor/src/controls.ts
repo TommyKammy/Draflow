@@ -57,6 +57,8 @@ export const messages: Record<AutomationIssue['reason'], string> = {
   unknown_operation: '利用できる操作を選んでください。',
   unknown_field: '利用できる入力項目を選んでください。',
   unknown_argument: 'この操作から削除された引数です。',
+  invalid_rule: '参照する条件の版と定義を確認してください。',
+  incompatible_rule_input: '条件が必要とする入力項目とイベントの型を確認してください。',
   unknown_rule: '条件の版が利用できません。選び直してください。',
   unknown_workflow: 'ワークフローの版を選び直してください。',
   optional_field: '値が必ず入る項目を選んでください。',

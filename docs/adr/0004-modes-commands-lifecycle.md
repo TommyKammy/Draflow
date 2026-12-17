@@ -214,6 +214,10 @@ commit と取消の勝者は、ホストの operation 行で決める（企画�
 
 ### 5. スキーマの更新
 
+版12では両 DB の `deliveries` に `fingerprint` と `operationEvent` を追加する。業務イベント `operation.requested` は組織内でイベント ID を永続的に予約する。経路を変えて再送しても新しい実行を作らない。通常の受付は従来のスコープを維持し、厳密な公開版または `verifyContent` の指定時に内容を比較する。
+
+照合には保存する items の JSON を使い、オブジェクトのキー順だけを揃えて SHA-256 を記録する。配列順は保持し、実行への入力、HTTP 本文、コマンドの既存の照合規則は変えない。異なる内容は `event_id_reused`、旧台帳などで元の内容を証明できない場合は `event_content_unverified` として停止する。元の受付を上書きせず、組織の台帳には衝突件数を記録する。旧台帳の未確認の配送は発行元と突き合わせてから移行する。
+
 - **PostgreSQL。** `ledger_version` 8 で `host_commands` を足す（I1a-01b の最初の変更）。9 で `operation_effects` と `effects.operationKey` を足す（§3）。10 で `runs.restoredAt` を足す（§7）。開くときの自動の段階更新は、今までどおりとする。SQLite も同じ表と列を足す。
 - **SQLite。**
   - `PRAGMA user_version` に台帳の版を記録し始める。I1a のバイナリは、表を作った後で 8 を書く。

@@ -92,6 +92,9 @@ export type JournalItem = (index: number, fingerprint: string,
   send: (key: string) => Promise<JsonObject>, scope?: JournalScope) => Promise<JsonObject>;
 
 export interface NodeType {
+  /** Trusted host declaration for strict workflows. Change the implementation ID when
+   * semantics change without a new typeVersion. External results cannot feed decisions. */
+  determinism?: { kind: 'input' | 'pure' | 'external'; implementationId: string };
   /**
    * The `settings.onError` modes this node type supports. Omitted means all of them.
    * `'stop'` is always allowed. Declare this when an error mode would misroute items,

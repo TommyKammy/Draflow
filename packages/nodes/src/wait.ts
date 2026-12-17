@@ -4,6 +4,7 @@ import { pairing } from './helpers.js';
 export const waitNode: NodeType = {
   type: 'draflow.wait',
   version: 1,
+  determinism: { kind: 'external', implementationId: 'draflow/v1' },
   meta: { label: 'Wait', category: 'flow', description: 'Resume at a time or on an authorized host event' },
   ports: { inputs: [{ type: 'main', required: true }], outputs: [{ type: 'main' }] },
   parameters: [

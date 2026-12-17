@@ -6,7 +6,7 @@ export { compatibleFields } from './validation.js';
 export { planAutomationRun } from './causality.js';
 export type { AutomationCause, AutomationParent, AutomationPlan, AutomationTrace } from './causality.js';
 export { createAutomationCatalog } from './catalog.js';
-export { prepareAutomation, checkCancellation, checkDeadline } from './schedule.js';
+export { checkAutomationSource, prepareAutomation, checkCancellation, checkDeadline } from './schedule.js';
 export type {
   AutomationSource, AutomationOccurrence, AutomationSchedule, AutomationState, AutomationCancellation,
   AutomationDecision, AutomationPreparation,

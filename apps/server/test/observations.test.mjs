@@ -16,7 +16,7 @@ import { approvalNode, approvalFlow, edge, node, trigger } from './operator-appr
 import { hostCommandNode } from '@draflow/host-command';
 import { NodeHost } from '../dist/host.js';
 import { OperatorStore } from '../dist/operator-store.js';
-import { SqliteLedger } from '../dist/sqlite.js';
+import { LEDGER_VERSION, SqliteLedger } from '../dist/sqlite.js';
 import { until } from './fixture.mjs';
 
 const postgres = process.env.DRAFLOW_TEST_POSTGRES;
@@ -299,13 +299,16 @@ test('the metrics read an overdue wait and an answered wait no worker has taken 
 });
 
 // ADR 0004 §5: the first binary of version 11 adds what the observations read, in place.
-test('a version 10 ledger is upgraded to 11 when it is opened', async (t) => {
+test('a version 10 ledger is upgraded to the current version when it is opened', async (t) => {
   const { ledger, path } = setup(t);
   const older = [
     'ALTER TABLE approval_bindings DROP COLUMN queryFailures',
     'DROP INDEX approvalCancelRequested',
     'DROP INDEX approvalQueryDue',
     'DROP TABLE ledger_counters',
+    'DROP INDEX operationDelivery',
+    'ALTER TABLE deliveries DROP COLUMN operationEvent',
+    'ALTER TABLE deliveries DROP COLUMN fingerprint',
   ];
   const before = ledger();
   if (postgres) {
@@ -321,13 +324,13 @@ test('a version 10 ledger is upgraded to 11 when it is opened', async (t) => {
   assert.equal(upgraded.operators.observations().approvalQueriesFailing, 0);
   assert.deepEqual(upgraded.operators.observations().versionConflicts, { hostCommands: 0, operator: 0 });
   if (postgres) {
-    assert.equal(Number(upgraded.shared.prepare('SELECT version FROM ledger_version').get().version), 11);
+    assert.equal(Number(upgraded.shared.prepare('SELECT version FROM ledger_version').get().version), LEDGER_VERSION);
     assert.ok(upgraded.shared.raw(`SELECT to_regclass('"approvalQueryDue"') AS idx`).rows[0].idx);
   }
   upgraded.close();
   if (!postgres) {
     const file = new DatabaseSync(path);
-    assert.equal(file.prepare('PRAGMA user_version').get().user_version, 11);
+    assert.equal(file.prepare('PRAGMA user_version').get().user_version, LEDGER_VERSION);
     assert.ok(file.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='approvalQueryDue'").get());
     assert.ok(file.prepare("SELECT 1 FROM pragma_table_info('approval_bindings') WHERE name='queryFailures'").get());
     file.close();
@@ -384,4 +387,31 @@ test('the observations read 10,000 approval waits through indexes', { skip: Bool
   // the few running totals are read whole.
   assert.deepEqual([...new Set(scanned)], ['SCAN ledger_counters'], plans.join('\n'));
   t.diagnostic(`observations of 10,000 approval waits: ${elapsed.toFixed(1)} ms`);
+});
+
+test('strict receipts keep their content check after restart and reject unverifiable legacy keys', async (t) => {
+  const { open, admin } = setup(t);
+  const doc = {
+    ...waitFlow, id: 'decide', nodes: [node('a', 'draflow.manualTrigger')], connections: [],
+  };
+  const event = { key: 'one', items: [{ json: { order: 1 } }] };
+  const changed = { ...event, items: [{ json: { order: 2 } }] };
+  const host = open();
+  host.activate(doc.id, host.publish(doc));
+  const legacy = host.accept(doc.id, 'a', event, { keepKey: true });
+  assert.equal(host.accept(doc.id, 'a', changed), legacy);
+  const verified = host.accept(doc.id, 'a', { ...event, key: 'opt' }, { verifyContent: true });
+  assert.throws(() => host.accept(doc.id, 'a', { ...changed, key: 'opt' }), /event_id_reused/);
+  doc.settings = { determinism: 'strict' };
+  host.activate(doc.id, host.publish(doc));
+  assert.throws(() => host.accept(doc.id, 'a', changed), /event_content_unverified/);
+  const runId = host.accept(doc.id, 'a', { ...event, key: 'two' }, { keepKey: true });
+  await until(() => [legacy, verified, runId].every(id => host.receipt(id).state === 'finished'));
+  await host.close();
+  const next = open();
+  assert.throws(() => next.accept(doc.id, 'a', { ...changed, key: 'two' }), /event_id_reused/);
+  assert.equal(next.accept(doc.id, 'a', { ...event, key: 'two' }), runId);
+  const metrics = next.operate(admin, { op: 'metrics' });
+  assert.equal(metrics.deliveryConflicts, 3);
+  assert.equal(metrics.duplicates.deliveries, 2);
 });

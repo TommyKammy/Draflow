@@ -43,3 +43,10 @@ draflow-editor::part(canvas) { flex-basis:clamp(260px, 38dvh, 440px) }
     box-shadow:none;
   }
 }
+
+#input-check { width: min(36rem, 94vw); border: 0; border-radius: 12px; padding: 22px; overflow-wrap: anywhere }
+#input-check::backdrop { background: #0b241e66 }
+#input-check h2 { font-size: 1.15rem; margin: 0 }
+#input-check ul { padding: 0; list-style: none }
+#input-check li { padding-block: 10px; border-top: 1px solid color-mix(in srgb, CanvasText 16%, Canvas) }
+#input-check form { justify-content: end; margin: 0 }

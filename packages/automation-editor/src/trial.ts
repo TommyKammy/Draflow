@@ -1,9 +1,9 @@
 import {
-  createAutomationCatalog, runAutomationTrial, type AutomationField, type AutomationSource,
+  checkAutomationSource, runAutomationTrial, type AutomationField, type AutomationSource,
   type AutomationTrial, type TrialResult, type TrialChange, type TrialStep,
 } from '@draflow/automation';
 import { parseScalar } from '@draflow/rule-designer';
-import { button, el, field } from './controls.js';
+import { button, el, field, messages } from './controls.js';
 import { openDialog } from './dialog.js';
 import type { AutomationEditorElement } from './index.js';
 
@@ -119,7 +119,14 @@ export function openAutomationTrial(editor: AutomationEditorElement, options: Tr
   if (!draft) return;
   const catalog = editor.catalog;
   const { content, dialog } = openDialog(editor, '下書きを試す', css);
-  if (editor.hasPendingInput || !createAutomationCatalog(catalog).check(draft).ok) {
+  const check = checkAutomationSource({ definition: draft, catalog, rules: options.rules });
+  if (!editor.hasPendingInput && check.issues.some(i => i.reason === 'invalid_rule' || i.reason === 'incompatible_rule_input')) {
+    const labels: Record<string, string> = { '/condition': '開始条件', '/wait/recheck': '再判定', '/wait/cancel/condition': '取り消し条件' };
+    for (const issue of check.issues)
+      content.append(el('p', '', (labels[issue.path] ?? issue.path) + '　' + messages[issue.reason]));
+    return;
+  }
+  if (editor.hasPendingInput || !check.ok) {
     content.append(el('p', '', '未確定の入力や設定エラーを修正してから試してください。'));
     return;
   }

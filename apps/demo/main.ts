@@ -1,5 +1,5 @@
 import '@draflow/element/define';
-import { createNode, createConnection, createWorkflow, parseWorkflow } from '@draflow/core';
+import { inspectDeterminism, NodeRegistry, createNode, createConnection, createWorkflow, parseWorkflow } from '@draflow/core';
 import { MemoryExecutionStore, LocalStorageWorkflowStore } from '@draflow/storage';
 import { standardNodes } from '@draflow/nodes';
 
@@ -55,6 +55,43 @@ async function loadExample() {
     editor.focusNode(original.nodes[0]?.id ?? '');
   };
   editor.hidden = false;
+  const check = document.querySelector<HTMLButtonElement>('#check-inputs')!;
+  const dialog = document.querySelector<HTMLDialogElement>('#input-check')!;
+  check.disabled = false;
+  check.onclick = () => {
+    const workflow = editor.workflow;
+    if (!workflow) return;
+    const issues = inspectDeterminism(workflow, new NodeRegistry().registerAll(editor.nodeTypes));
+    dialog.querySelector('p')!.textContent = issues.length
+      ? `厳密な実行には ${issues.length} 件の確認が必要です。ノード名を選ぶと該当箇所に移動します。`
+      : '現在の下書きに未固定の判断材料は見つかりませんでした。外部サービスの動作は検査の対象外です。';
+    const list = dialog.querySelector('ul')!;
+    list.replaceChildren();
+    const actions: Record<string, string> = {
+      CLOCK_INPUT: '判断の基準時刻をイベントに含めてください。',
+      HOST_INPUT: '環境や実行ごとに変わる値をイベントに含めてください。',
+      DYNAMIC_REFERENCE: '参照先のノード名、項目名、メソッド名を固定してください。',
+      EXTERNAL_RESULT: '外部応答を保存し、新しいイベントとして渡してください。',
+      IMPLEMENTATION_CHANGED: '公開時と異なる実装です。版を確認してください。',
+      UNDECLARED_NODE: 'このノードの決定性を検査できません。',
+      UNSTABLE_ORDER: '合流順を id-v1 に設定してください。',
+      HOST_TIMEZONE: 'タイムゾーンを UTC に設定してください。',
+      INVALID_EXPRESSION: '式の構文を確認してください。',
+    };
+    for (const issue of issues) {
+      const item = document.createElement('li');
+      const node = workflow.nodes.find(n => n.id === issue.nodeId);
+      if (node) {
+        const button = document.createElement('button');
+        button.textContent = node.name;
+        button.onclick = () => { dialog.close(); editor.focusNode(node.id); };
+        item.append(button, ' ');
+      }
+      item.append(issue.path ?? '', ' ', actions[issue.code] ?? issue.message);
+      list.append(item);
+    }
+    dialog.showModal();
+  };
 }
 
 void loadExample().catch((error: unknown) => {

@@ -107,7 +107,23 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
  * binary is refused.
  */
-export const LEDGER_VERSION = 11;
+export const LEDGER_VERSION = 12;
+
+export class EventConflict extends Error {
+  constructor(readonly reason: 'event_id_reused' | 'event_content_unverified') {
+    super(reason);
+  }
+}
+
+/** Hash the persisted JSON, ignoring object insertion order but preserving item and array order.
+ * Never rewrite the payload the workflow receives. */
+function eventFingerprint(payload: string) {
+  const canonical = JSON.stringify(JSON.parse(payload), (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value);
+  return createHash('sha256').update(canonical).digest('hex');
+}
 
 /** Run states that have not ended: a run in one may still send its effects. */
 const unfinishedRunStates = ['queued', 'running', 'waiting', 'review'];
@@ -215,6 +231,11 @@ export class ExecutionLedger {
           FROM legacy_deliveries d JOIN runs r USING(runId);
           DROP TABLE legacy_deliveries;`);
         }
+        if (!this.#prepare("SELECT 1 FROM pragma_table_info('deliveries') WHERE name='fingerprint'").get())
+          this.#db.exec('ALTER TABLE deliveries ADD COLUMN fingerprint TEXT');
+        if (!this.#prepare("SELECT 1 FROM pragma_table_info('deliveries') WHERE name='operationEvent'").get())
+          this.#db.exec('ALTER TABLE deliveries ADD COLUMN operationEvent TEXT');
+        this.#db.exec('CREATE UNIQUE INDEX IF NOT EXISTS operationDelivery ON deliveries(operationEvent) WHERE operationEvent IS NOT NULL');
         this.#db.exec(
           'CREATE TABLE IF NOT EXISTS ledgerOrganization(singleton INTEGER PRIMARY KEY CHECK(singleton=1), organization TEXT NOT NULL)',
         );
@@ -389,6 +410,8 @@ export class ExecutionLedger {
   }
 
   validateTargets(root: Workflow) {
+    if (root.settings?.determinism === 'strict' && root.nodes.some(n => !n.disabled && compensationSpec(n)))
+      throw Error('External compensation results require a separate event in strict workflows');
     validateCompensations(root, (id, rev) => this.publication(id, rev).workflow);
     const visit = (workflow: Workflow, ancestors: string[]) => {
       for (const node of workflow.nodes) {
@@ -1336,15 +1359,34 @@ export class ExecutionLedger {
      * scheduled instant and `'forever'` a key that never expires; both are kept for good.
      */
     ttl: number | null | 'forever',
-    validate: (revision: number) => void,
+    validate: (revision: number) => void | boolean,
     pinnedRevision?: number,
+    operation = false,
   ): string {
-    return this.#transaction(() => {
+    const result = this.#transaction(() => {
+      const conflict = (reason: EventConflict['reason']) => {
+        this.#count('conflict:delivery');
+        return new EventConflict(reason);
+      };
+      // An operation event belongs to this organization even if the route changes.
+      // Check inside the same admission lock as the queue insert and its receipt.
+      // Materialize JSON once, only for a new run or a content comparison.
+      let encoded: string | undefined;
+      const payload = () => encoded ??= JSON.stringify(event.items);
+      if (operation) {
+        if (ttl !== 'forever' || !event.key) throw Error('Expected a permanent operation event key');
+        const prior = this.#prepare('SELECT runId,fingerprint FROM deliveries WHERE operationEvent=?').get(event.key);
+        if (prior) {
+          if (prior.fingerprint !== eventFingerprint(payload())) return conflict('event_id_reused');
+          this.#count('duplicate:delivery');
+          return String(prior.runId);
+        }
+      }
       const selected =
         pinnedRevision ?? this.#prepare('SELECT revision FROM active WHERE workflowId=?').get(id)?.revision;
       if (selected == null) throw new Error(`Inactive workflow: ${id}`);
       const revision = Number(selected);
-      validate(revision);
+      const verify = validate(revision) === true || operation;
       const source: DeliverySource =
         ttl === null ? 'schedule' : event.mode === 'webhook' ? 'webhook' : 'trigger';
       // Use one ledger timestamp for expiry and admission. A duplicate succeeds
@@ -1352,15 +1394,20 @@ export class ExecutionLedger {
       const admission = this.#prepare(
         `WITH tick AS MATERIALIZED (SELECT ${this.shared?.clockSql ?? '?'} AS stamp),
          candidate AS MATERIALIZED (
-           SELECT stamp, (SELECT d.runId FROM deliveries d JOIN runs USING(runId)
-             WHERE d.workflowId=? AND d.triggerNodeId=? AND d.eventKey=? AND d.source=?
-             AND (d.expiresAt=? OR d.expiresAt>tick.stamp
-                  OR runs.state IN ('queued','running','waiting','review','interrupted'))) AS existing FROM tick
+           SELECT stamp, matching.runId AS existing, matching.fingerprint FROM tick
+           LEFT JOIN (SELECT d.runId,d.fingerprint,d.expiresAt,runs.state FROM deliveries d JOIN runs USING(runId)
+             WHERE d.workflowId=? AND d.triggerNodeId=? AND d.eventKey=? AND d.source=?) matching
+           ON matching.expiresAt=? OR matching.expiresAt>tick.stamp
+              OR matching.state IN ('queued','running','waiting','review','interrupted')
          )
-         SELECT stamp,existing,CASE WHEN existing IS NULL THEN
+         SELECT stamp,existing,fingerprint,CASE WHEN existing IS NULL THEN
            (SELECT COUNT(*) FROM runs WHERE state='queued') END AS queued FROM candidate`,
       ).get(...(this.shared ? [] : [Date.now()]), id, trigger, event.key ?? null, source, noExpiry)!;
       if (admission.existing != null) {
+        // Never infer the original content from a retry after the payload was erased.
+        if (operation || (verify && admission.fingerprint == null)) return conflict('event_content_unverified');
+        if (admission.fingerprint != null && admission.fingerprint !== eventFingerprint(payload()))
+          return conflict('event_id_reused');
         this.#count('duplicate:delivery');
         return String(admission.existing);
       }
@@ -1378,16 +1425,20 @@ export class ExecutionLedger {
         trigger,
         event.key ?? null,
         event.mode ?? 'trigger',
-        JSON.stringify(event.items),
+        payload(),
         now,
       );
       if (event.key !== undefined) {
         this.#prepare(
-          'INSERT OR REPLACE INTO deliveries(workflowId,triggerNodeId,eventKey,source,expiresAt,runId) VALUES(?,?,?,?,?,?)',
-        ).run(id, trigger, event.key, source, typeof ttl === 'number' ? now + ttl : noExpiry, runId);
+          'INSERT OR REPLACE INTO deliveries(workflowId,triggerNodeId,eventKey,source,expiresAt,runId,fingerprint,operationEvent) VALUES(?,?,?,?,?,?,?,?)',
+        ).run(id, trigger, event.key, source, typeof ttl === 'number' ? now + ttl : noExpiry, runId,
+          verify ? eventFingerprint(payload()) : null, operation ? event.key : null);
       }
       return runId;
     });
+    // Commit the conflict counter without changing the original receipt.
+    if (result instanceof EventConflict) throw result;
+    return result;
   }
 
   get(run: string): Receipt | undefined {

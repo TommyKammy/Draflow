@@ -52,6 +52,7 @@ function paired(item: Item, index: number): Item {
 
 export const sortNode: NodeType = {
   type: 'draflow.sort', version: 1, ports,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: { label: 'Sort', category: 'transform', description: 'Order items by one or more fields' },
   parameters: [{
     name: 'fields', label: 'Sort fields', type: 'fixedCollection', multiple: true, min: 1,
@@ -90,6 +91,7 @@ export const sortNode: NodeType = {
 
 export const limitNode: NodeType = {
   type: 'draflow.limit', version: 1, ports,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: { label: 'Limit', category: 'transform', description: 'Keep the first or last items' },
   parameters: [
     { name: 'count', label: 'Max items', type: 'number', min: 0, precision: 0, default: 1, required: true },
@@ -108,6 +110,7 @@ export const limitNode: NodeType = {
 
 export const removeDuplicatesNode: NodeType = {
   type: 'draflow.removeDuplicates', version: 1, ports,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: { label: 'Remove Duplicates', category: 'transform', description: 'Keep the first item for each key in this input' },
   parameters: [{
     name: 'fields', label: 'Key fields (empty = entire JSON)', type: 'fixedCollection', multiple: true,

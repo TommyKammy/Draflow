@@ -11,6 +11,7 @@ import { fixedValues, pairing, setPath, toJsonObject } from './helpers.js';
 export const setNode: NodeType = {
   type: 'draflow.set',
   version: 1,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'Edit Fields (Set)',
     category: 'transform',

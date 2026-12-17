@@ -84,6 +84,7 @@ function waitRequest(ctx: NodeContext): HostCommandWaitRequest {
 export const hostCommandNode: NodeType = {
   type: HOST_COMMAND_NODE_TYPE,
   version: 1,
+  determinism: { kind: 'external', implementationId: 'draflow/v1' },
   meta: {
     label: 'Host command',
     category: 'network',

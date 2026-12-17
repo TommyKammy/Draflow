@@ -307,3 +307,22 @@ test('sticky edits retain pins, the current result and cached HTTP output', asyn
   expect(await runStep()).toBe('success');
   expect(await state.evaluate(s => s.calls)).toBe(1);
 });
+
+test('checks the current draft for unstable inputs without executing or modifying it', async ({ page }) => {
+  const state = await mockHttp(page, 'success');
+  await page.evaluate(() => {
+    const editor = document.querySelector('draflow-editor')!;
+    const draft = editor.workflow!;
+    draft.nodes.find(n => n.id === 'http')!.parameters.url = '={{ $env.API }}';
+    editor.workflow = draft;
+  });
+  const before = await page.evaluate(() => document.querySelector('draflow-editor')!.workflow);
+  await page.getByRole('button', { name: '決定性を確認' }).click();
+  const report = page.getByRole('dialog', { name: '決定性の確認' });
+  await expect(report).toContainText('parameters.url');
+  await expect(report).toContainText('外部応答を保存');
+  await report.getByRole('button', { name: 'Fetch' }).click();
+  await expect(report).toBeHidden();
+  expect(await state.evaluate(s => s.calls)).toBe(0);
+  expect(await page.evaluate(() => document.querySelector('draflow-editor')!.workflow)).toEqual(before);
+});

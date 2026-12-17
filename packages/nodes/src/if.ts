@@ -4,6 +4,7 @@ import { decideWithHint, pairing } from './helpers.js';
 const createIf = (version: 1 | 2): NodeType => ({
   type: 'draflow.if',
   version,
+  determinism: { kind: 'pure', implementationId: 'draflow/v1' },
   meta: {
     label: 'If',
     category: 'flow',
