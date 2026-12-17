@@ -50,6 +50,10 @@ test('maps the second filtered item back to its numeric ancestor by keyboard and
   await amount.dragTo(value);
   await expect(value).toHaveValue(expression);
   await expect(dialog.locator('small[data-type=number]')).toHaveText('42');
+  await dialog.getByRole('button', { name: 'Value · Fixed' }).click();
+  await expect(value).toHaveValue('before drag');
+  await dialog.getByRole('button', { name: 'Value · Expression' }).click();
+  await expect(value).toHaveValue(expression);
   await dialog.getByRole('button', { name: 'Execute step' }).click();
   const output = dialog.locator('section').filter({ has: page.getByRole('heading', { name: 'Output', exact: true }) });
   await expect(output.locator('pre')).toContainText('"mapped": 42');
@@ -70,6 +74,22 @@ test.describe('touch mapping', () => {
     await expect(dialog.getByLabel('Value', { exact: true })).toHaveValue("={{ $('Source').item.json.amount }}");
     await expect(dialog.locator('small[data-type=number]')).toHaveText('42');
   });
+});
+
+test('keeps pinning disabled for a node that must always execute', async ({ page }) => {
+  await openEnglishDemo(page);
+  const card = page.locator('[data-node-id="set"]');
+  await expect(card).toBeVisible();
+  await page.evaluate(async () => {
+    const el = document.querySelector('draflow-editor')!;
+    el.nodeTypes = el.nodeTypes.map(type => type.type === 'draflow.set' ? { ...type, pinnable: false } : type);
+    await el.run().done;
+  });
+  await card.dblclick();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.details-output pre')).toContainText('message');
+  await expect(dialog.getByRole('button', { name: 'Pin output' })).toBeDisabled();
+  await expect(dialog.locator('.pin-controls')).toContainText('cannot be pinned');
 });
 
 test('pins an empty output, unpins, and undoes before executing the step again', async ({ page }) => {

@@ -1,6 +1,6 @@
 import type { Translate } from '../locale.js';
 import { getVisibleParameters, isErrorModeSupported, isParameterVisible, resolveNodeSettings, type ExecutionEngine, type NodeRegistry, type NodeSettings,
-  type ParamSchema, type ParamValue, type Item, type TaskData, type WorkflowNode } from '@draflow/core';
+  type ParamSchema, type ParamValue, type JsonValue, type Item, type TaskData, type WorkflowNode } from '@draflow/core';
 import { choice, dataPanel, entries } from './data.js';
 import { portLabels } from '../ports.js';
 import { renderHints } from './hints.js';
@@ -9,11 +9,13 @@ import { button, renderFields } from './fields.js';
 import { labelButton, nodeIcon } from '../icons.js';
 import { parameterSetLists, renderParameterSet, type ParameterSetLoader } from './sets.js';
 
+export type PreviewEntry = Pick<TaskData, 'runIndex' | 'input'> & Partial<TaskData>;
+
 interface Actions {
   registry: NodeRegistry;
   engine: ExecutionEngine;
   get(id: string): WorkflowNode | undefined;
-  tasks(id: string): TaskData[];
+  tasks(id: string): PreviewEntry[];
   hasOutput(id: string): boolean;
   ancestors(id: string): string[];
   pinned(id: string): Item[] | undefined;
@@ -26,7 +28,7 @@ interface Actions {
   execute(id: string): void;
   previous(id: string): void;
   running(): boolean;
-  failure(): string | undefined;
+  failure(id: string): string | undefined;
   stop(): void;
   parameterSets(): ParameterSetLoader | undefined;
 }
@@ -62,7 +64,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
   identity.append(tile, names);
   const header = document.createElement('header');
   const step = button(t('Execute step'), () => {
-    if (!draft || !flush(true)) return;
+    if (!draft || !flush(true, true)) return;
     try { actions.execute(draft.id); } catch (e) { feedback.textContent = String(e); }
   });
   const previous = button(t('Execute previous nodes'), () => {
@@ -176,7 +178,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
   header.append(identity, mode, spacer, runChoice, previous, step, stop, duplicate, rename, discard, dismiss);
   let ancestor = '', append = false, dragging = false;
   let mapping: Mapping | undefined;
-  let mappingTask: TaskData | undefined;
+  let mappingTask: PreviewEntry | undefined;
   const mappingControls = document.createElement('div');
   mappingControls.className = 'mapping-controls';
   const pinControls = document.createElement('div');
@@ -259,10 +261,13 @@ export function nodeDetails(actions: Actions, t: Translate) {
   }
   let editingControl: HTMLElement | undefined;
 
-  function flush(report = false) {
+  function flush(report = false, requireComplete = false) {
     if (!draft || !actions.canEdit()) return true;
-    if (!form.checkValidity()) {
-      if (report) { discard.hidden = false; form.reportValidity(); }
+    // A missing value can be saved in a draft. A malformed value exists only in the control.
+    const invalid = [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:invalid,select:invalid,textarea:invalid')]
+      .find(el => requireComplete || !el.validity.valueMissing || el.validity.badInput || el.validity.customError);
+    if (invalid) {
+      if (report) { discard.hidden = !invalid.hasAttribute('aria-invalid'); invalid.reportValidity(); }
       return false;
     }
     discard.hidden = true;
@@ -319,7 +324,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
     switches[1]!.setAttribute('aria-pressed', String(settingsMode));
     if (!type) { fields.textContent = node.type; return; }
     let names: string[] | undefined;
-    let linkedTask: TaskData | undefined, linkedKey = '', linked: Item | undefined;
+    let linkedTask: PreviewEntry | undefined, linkedKey = '', linked: Item | undefined;
     const context = { t, modes, canRedraw, previews, expression: actions.engine.expression, type, node, changed,
       completion() {
         const selected = inputPanel.selection(), current = task();
@@ -338,7 +343,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
           },
         };
       },
-      preview(value: string) {
+      preview(value: JsonValue) {
         const currentTask = task(), selected = inputPanel.selection();
         if (!currentTask || !selected.item) return { text: t('No preview input') };
         try {
@@ -408,7 +413,7 @@ export function nodeDetails(actions: Actions, t: Translate) {
       renderMapping();
     }
     pinControls.replaceChildren();
-    const pinnable = ports.length === 1 && ports[0]?.type === 'main' && draft.settings?.onError !== 'errorOutput' &&
+    const pinnable = type?.pinnable !== false && ports.length === 1 && ports[0]?.type === 'main' && draft.settings?.onError !== 'errorOutput' &&
       (!output || (Object.keys(output).every(k => k === 'main') && (output.main?.length ?? 0) <= 1));
     const items = output?.main?.[0];
     const pin = button(t(pinned !== undefined ? 'Unpin' : 'Pin output'), () => {
@@ -418,11 +423,11 @@ export function nodeDetails(actions: Actions, t: Translate) {
     pinControls.append(pin);
     if (!pinnable) {
       const note = document.createElement('small');
-      note.textContent = t('Pinning requires a single main[0] output.');
+      note.textContent = t(type?.pinnable === false ? 'This node must run and cannot be pinned.' : 'Pinning requires a single main[0] output.');
       pinControls.append(note);
     }
     for (const update of previews) update();
-    feedback.textContent = currentTask?.error?.message ?? actions.failure() ?? '';
+    feedback.textContent = (actions.hasOutput(id) && currentTask?.error?.message) || actions.failure(id) || '';
     renderHints(reasons, actions.hasOutput(id) ? currentTask?.hints : undefined, draft, t);
   }
   function refresh() { refreshData(); renderForm(); }

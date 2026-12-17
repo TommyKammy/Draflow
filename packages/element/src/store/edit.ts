@@ -120,7 +120,8 @@ export function applyEdit(w: Workflow, edit: Edit): Workflow {
     case 'add': {
       const type = edit.nodeType;
       const name = uniqueName(type.meta.label, new Set(w.nodes.map(n => n.name)));
-      const node = createNode({ name, type: type.type, typeVersion: type.version, position: edit.position });
+      const node = createNode({ name, type: type.type, typeVersion: type.version, position: edit.position,
+        parameters: structuredClone(type.initialParameters ?? {}) });
       const nodes = [...w.nodes, node];
       const placement = edit.placement;
       if (!placement) return { ...w, nodes };

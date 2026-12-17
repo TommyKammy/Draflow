@@ -727,6 +727,18 @@ describe('ExecutionEngine', () => {
     expect(engine.preview(cachedTask, '={{ $json.amount }}')).toBe(42);
     expect(engine.preview(cachedTask, '={{ $json.amount }}', 1)).toBe(73);
     expect(engine.preview(cachedTask, '={{ $input.all().length }}')).toBe(2);
+    const previous = engine.run(wf, { destinationNodeId: 'a', destinationMode: 'exclusive',
+      dirtyNodeIds: ['a'], runData: first.runData });
+    const starts: string[] = [];
+    previous.on('node:start', ({ nodeId }) => starts.push(nodeId));
+    const result = await previous.done;
+    expect(starts).toEqual(['t']);
+    expect(Object.keys(result.runData)).toEqual(['t']);
+    const [input] = engine.destinationInputs(result);
+    expect(engine.preview(input!, { amount: '={{ $json.amount }}' }, 1)).toEqual({ amount: 73 });
+    expect(engine.previewAncestor(input!, 'Trigger', 1)?.json).toEqual({ amount: 73 });
+    expect(engine.destinationInputs(second)).toEqual([]);
+    expect(triggerCalls).toBe(1);
   });
 
   it('emits node:start for each actual execution', async () => {

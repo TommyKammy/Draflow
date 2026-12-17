@@ -158,7 +158,23 @@ test('changes Merge mode without losing a hidden key and validates HTTP paramete
       await dialog.getByLabel('Mode', { exact: true }).selectOption('mergeByKey');
       await expect(dialog.getByRole('textbox', { name: 'Key Field', exact: true })).toHaveValue('customer');
     } else {
+      const method = dialog.getByLabel('Method', { exact: true });
+      await expect(dialog.getByLabel('Body', { exact: true })).toHaveCount(0);
+      await method.selectOption('DELETE');
+      const send = dialog.getByRole('checkbox', { name: 'Send body on DELETE' });
+      await expect(send).not.toBeChecked();
+      await send.check();
+      await method.selectOption('HEAD');
+      await expect(send).toHaveCount(0);
+      await method.selectOption('DELETE');
+      await expect(send).toBeChecked();
+      await send.uncheck();
       await dialog.getByRole('button', { name: 'Close' }).click();
+      await expect(dialog).toBeHidden();
+      await page.locator('.node-card[aria-pressed=true]').dblclick();
+      await expect(method).toHaveValue('DELETE');
+      await expect(send).not.toBeChecked();
+      await dialog.getByRole('button', { name: 'Execute step' }).click();
       await expect(dialog.getByLabel('URL', { exact: true })).toBeFocused();
       await dialog.getByLabel('URL', { exact: true }).fill('https://example.invalid/items');
       const timeout = dialog.getByRole('spinbutton', { name: 'Timeout (ms)' });

@@ -1,7 +1,7 @@
 import { bindCompletion } from './completion-view.js';
 import type { CompletionData } from './completion.js';
 import type { Translate } from '../locale.js';
-import { insertMapping, type Mapping } from './mapping.js';
+import { insertJsonMapping, insertMapping, type Mapping } from './mapping.js';
 import { isPlainObject, isParameterVisible, type ExpressionEngine, type JsonObject, type JsonValue,
   type NodeType, type ParamSchema, type ParamValue, type WorkflowNode } from '@draflow/core';
 
@@ -25,7 +25,7 @@ interface Context {
   expression: ExpressionEngine;
   completion(): CompletionData;
   previews: (() => void)[];
-  preview(value: string): { text: string; type?: string };
+  preview(value: JsonValue): { text: string; type?: string };
   node: WorkflowNode;
   type: NodeType;
   modes: Map<string, { fixed: ParamValue; expression: ParamValue }>;
@@ -46,7 +46,8 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     const key = [...path, field.name];
     const currentValue = () => values[field.name] === undefined ? field.default : values[field.name];
     const value = currentValue();
-    const expressionValue = !field.noExpression && typeof value === 'string' && value.startsWith('=');
+    const expressions = !field.noExpression && !field.literal;
+    const expressionValue = expressions && typeof value === 'string' && value.startsWith('=');
     function write(next: ParamValue, redraw = false, control?: HTMLElement) {
       if (next === undefined) delete values[field.name];
       else values[field.name] = next;
@@ -124,15 +125,17 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     tools.className = 'field-tools';
     wrapper.append(label, tools);
     const constrained = ['select', 'multiSelect', 'number', 'boolean'].includes(field.type);
-    if (constrained && !field.noExpression) {
+    const stringMode = expressions && (field.type === 'text' ||
+      (field.type === 'string' && !field.password && !field.requiresDataPath));
+    const modeKey = JSON.stringify(key);
+    if (constrained && expressions) {
       const toggle = button(ctx.t(expressionValue ? 'Fixed' : 'Expression'), () => {
         if (!ctx.canRedraw()) return;
-        const id = JSON.stringify(key);
-        const saved = ctx.modes.get(id) ?? { fixed: field.default, expression: undefined };
+        const saved = ctx.modes.get(modeKey) ?? { fixed: field.default, expression: undefined };
         const current = currentValue();
         if (expressionValue) saved.expression = current;
         else saved.fixed = current;
-        ctx.modes.set(id, saved);
+        ctx.modes.set(modeKey, saved);
         write(expressionValue ? saved.fixed : saved.expression ?? '={{ ' + JSON.stringify(current ?? '') + ' }}', true);
       });
       toggle.setAttribute('aria-label', ctx.t(field.label) + ' · ' + toggle.textContent);
@@ -141,26 +144,37 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     }
     function bindMapping(control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
       const dataPath = field.type === 'string' ? field.requiresDataPath : undefined;
-      if (!ctx.mapping || (field.noExpression && !dataPath)) return;
+      if (!ctx.mapping || (!expressions && !dataPath)) return;
       function insert() {
         const source = ctx.mapping?.();
         if (!source || !ctx.canRedraw()) return;
         const current = currentValue();
-        const text = typeof current === 'string' ? current : current === undefined ? '' : JSON.stringify(current);
+        const text = control.value;
         let range: [number, number] | undefined;
         if (ctx.insertAtCursor?.()) {
           const start = 'selectionStart' in control ? control.selectionStart : null;
           const end = 'selectionEnd' in control ? control.selectionEnd : null;
           range = [start ?? text.length, end ?? text.length];
         }
-        const next = insertMapping(source, text, range, dataPath);
+        if (field.type === 'json' && range && !text.startsWith('=')) {
+          const json = insertJsonMapping(source, text, range);
+          if (json === undefined || jsonIssue(JSON.parse(json), ctx.expression)) {
+            control.setCustomValidity(ctx.t('Select a JSON value or place the cursor inside a string or empty container.'));
+            control.reportValidity(); control.setCustomValidity('');
+            return;
+          }
+          control.value = json;
+          control.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        const next = insertMapping(source, text, constrained && !expressionValue ? undefined : range, dataPath);
         if (!dataPath && ctx.expression.validate(next).length) {
           control.setCustomValidity(ctx.t('Choose an insertion point outside the expression.'));
           control.reportValidity(); control.setCustomValidity('');
           return;
         }
-        if (constrained && !expressionValue) {
-          ctx.modes.set(JSON.stringify(key), { fixed: current, expression: next });
+        if ((constrained && !expressionValue) || (stringMode && !text.startsWith('='))) {
+          ctx.modes.set(modeKey, { fixed: current, expression: next });
         }
         write(next, true);
       }
@@ -168,6 +182,25 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
       apply.className = 'insert-mapping';
       apply.setAttribute('aria-label', ctx.t('Insert into') + ' ' + ctx.t(field.label));
       wrapper.append(apply);
+      if (field.type === 'json') {
+        const add = button(ctx.t('Add property'), () => {
+          const source = ctx.mapping?.();
+          if (!source || !ctx.canRedraw()) return;
+          const object = currentValue() ?? {};
+          const name = String(source.path.at(-1));
+          const expression = insertMapping(source, '');
+          if (!isPlainObject(object) || Object.hasOwn(object, name) || ctx.expression.validate(expression).length) {
+            control.setCustomValidity(ctx.t('Choose a JSON object without a property of this name.'));
+            control.reportValidity(); control.setCustomValidity('');
+            return;
+          }
+          control.value = JSON.stringify({ ...object, [name]: expression }, null, 2);
+          control.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        add.className = 'insert-mapping';
+        add.setAttribute('aria-label', ctx.t(field.label) + ' · ' + ctx.t('Add property'));
+        tools.append(add);
+      }
       control.ondragover = e => { if (ctx.dragging?.()) e.preventDefault(); };
       control.ondrop = e => {
         if (ctx.dragging?.()) { e.preventDefault(); insert(); }
@@ -207,16 +240,20 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     text.required = (field.required ?? false) && text.type !== 'checkbox';
     text.placeholder = field.placeholder ?? '';
     text.value = field.type === 'json' && !expressionValue ? JSON.stringify(value, null, 2) ?? '' : String(value ?? '');
+    let jsonPreview = field.type === 'json' && !expressionValue ? value : undefined;
     const preview = document.createElement('small');
-    function updatePreview(source: string) {
+    function updatePreview(source: JsonValue) {
       const result = ctx.preview(source);
       preview.textContent = result.text;
       if (result.type) preview.dataset.type = result.type;
       else delete preview.dataset.type;
     }
-    ctx.previews.push(() => {
-      if (text.validity.valid && text.value.startsWith('=') && !field.noExpression) { updatePreview(text.value); literalNote(text.value); }
-    });
+    function refreshPreview() {
+      if (!text.validity.valid || !expressions) return;
+      if (text.value.startsWith('=')) { updatePreview(text.value); literalNote(text.value); }
+      else if (jsonPreview !== undefined && text.value.includes('"=')) updatePreview(jsonPreview);
+    }
+    ctx.previews.push(refreshPreview);
     function read() {
       delete preview.dataset.type;
       delete preview.dataset.hint;
@@ -227,13 +264,19 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
         let next: ParamValue = source;
         if (text instanceof HTMLInputElement && text.type === 'checkbox') next = text.checked;
         else if (text instanceof HTMLInputElement && text.type === 'number') next = source ? text.valueAsNumber : undefined;
-        else if (source.startsWith('=') && !field.noExpression) {
+        else if (source.startsWith('=') && expressions) {
           const issue = ctx.expression.validate(source)[0];
           if (issue) throw new Error(issue.message);
           updatePreview(source);
-        } else if (field.type === 'json') next = source ? JSON.parse(source) as JsonValue : undefined;
+        } else if (field.type === 'json') {
+          next = source ? JSON.parse(source) as JsonValue : undefined;
+          const issue = expressions && jsonIssue(next, ctx.expression);
+          if (issue) throw new Error(issue);
+          jsonPreview = next;
+        }
         literalNote(source);
-        if (text.validity.valid) write(next, false, text);
+        if (field.type === 'json' && !source.startsWith('=')) refreshPreview();
+        if (text.validity.valid || (text.validity.valueMissing && !text.validity.badInput)) write(next, false, text);
         else text.setAttribute('aria-invalid', 'true');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -244,7 +287,7 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
     }
     // Replaces the preview with advice when the value would be used as literal text.
     function literalNote(source: string) {
-      const note = field.noExpression ? undefined : literalExpression(source);
+      const note = expressions && field.type !== 'json' ? literalExpression(source) : undefined;
       if (note) {
         preview.textContent = literalExpressionMessage(ctx.t, note);
         preview.dataset.hint = 'literal-expression';
@@ -254,23 +297,63 @@ export function renderFields(parent: HTMLElement, schemas: ParamSchema[], values
       delete preview.dataset.hint;
       if (!source.startsWith('=')) preview.textContent = '';
     }
-    if (expressionValue) {
-      const issue = ctx.expression.validate(value)[0];
-      if (issue) { text.setCustomValidity(issue.message); text.setAttribute('aria-invalid', 'true'); }
-      if (issue) preview.textContent = issue.message;
-      else updatePreview(value);
+    const issue = expressions && (expressionValue || field.type === 'json') && jsonIssue(value, ctx.expression);
+    if (issue) {
+      text.setCustomValidity(issue); text.setAttribute('aria-invalid', 'true');
+      preview.textContent = issue;
+    } else {
+      if (typeof value === 'string') literalNote(value);
+      refreshPreview();
     }
-    if (typeof value === 'string') literalNote(value);
-    const markExpression = () => wrapper.classList.toggle('expression', !field.noExpression && text.value.startsWith('='));
+    const toggle = stringMode ? button('', () => {
+      if (!ctx.canRedraw()) return;
+      const saved = ctx.modes.get(modeKey) ?? { fixed: field.default, expression: undefined };
+      const source = text.value;
+      const note = literalExpression(source);
+      const fixed = source.startsWith('=') && !note;
+      if (fixed) {
+        saved.expression = source;
+        text.value = String(saved.fixed ?? '');
+      } else {
+        const restore = saved.fixed === source ? saved.expression : undefined;
+        saved.fixed = source;
+        const converted = note?.kind === 'wrap' ? note.suggestion : note ? '=' + source : '={{ ' + JSON.stringify(source) + ' }}';
+        text.value = String(restore ?? converted);
+      }
+      ctx.modes.set(modeKey, saved);
+      text.focus();
+      if (!fixed && text.value.startsWith('={{ ') && text.value.endsWith(' }}')) text.setSelectionRange(4, text.value.length - 3);
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    }) : undefined;
+    if (toggle) { toggle.className = 'mode-toggle'; tools.append(toggle); }
+    const markExpression = () => {
+      const active = expressions && text.value.startsWith('=');
+      wrapper.classList.toggle('expression', active);
+      if (toggle) {
+        toggle.textContent = ctx.t(active && !literalExpression(text.value) ? 'Fixed' : 'Expression');
+        toggle.setAttribute('aria-label', ctx.t(field.label) + ' · ' + toggle.textContent);
+      }
+    };
     markExpression();
     text.oninput = () => { read(); markExpression(); };
     label.append(text);
-    if (!field.noExpression && (text instanceof HTMLTextAreaElement || text.type === 'text')) {
+    if (expressions && (text instanceof HTMLTextAreaElement || text.type === 'text')) {
       bindCompletion(text, wrapper, ctx.completion, ctx.t, tools);
     }
     wrapper.append(preview);
     bindMapping(text);
   }
+}
+
+function jsonIssue(value: ParamValue, expression: ExpressionEngine): string | undefined {
+  if (typeof value === 'string') return expression.validate(value)[0]?.message;
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) {
+      const issue = jsonIssue(child, expression);
+      if (issue) return issue;
+    }
+  }
+  return undefined;
 }
 
 export type LiteralExpression = { kind: 'prefix' } | { kind: 'wrap'; suggestion: string };

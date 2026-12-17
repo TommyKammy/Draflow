@@ -125,6 +125,8 @@ export interface NodeType {
   /** At a join, treat connected branches skipped due to empty output as empty inputs. */
   acceptSkippedInputs?: boolean;
   parameters: ParamSchema[];
+  /** Values written when adding a new node in the editor. Existing documents keep their schema defaults. */
+  initialParameters?: WorkflowNode['parameters'];
   credentials?: CredentialSlot[];
   execute?: (ctx: NodeContext) => Promise<NodeOutput> | NodeOutput;
   trigger?: (ctx: TriggerContext) => Promise<TriggerHandle> | TriggerHandle;

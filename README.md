@@ -61,9 +61,14 @@ original logic. Choose **Execute step** to run through that node. Input and Outp
 show each port separately. Choose a run, port, and item to inspect its data in
 Schema, Table, or JSON. Table pages contain up to 100 rows.
 
-Use **Execute previous nodes** to run only the selected node’s ancestors. Both
-partial execution actions reuse clean upstream results. **Run workflow** starts
-fresh. Open a row in **Execution log** to inspect its input and output by node
+Use **Execute previous nodes** to run the selected node’s ancestors and preview
+the input they route to it. You can leave a required field such as URL empty
+while collecting input. Fix or discard malformed JSON or expressions first.
+The destination has no execution log entry or new output until it runs.
+Both partial execution actions reuse successful upstream results, even after a
+later step fails. Editing a node invalidates its result and downstream results.
+Nodes that prohibit pinning always run again. **Run workflow** starts fresh.
+Open a row in **Execution log** to inspect its input and output by node
 and run index. **Stop** cancels the active run. **Clear execution** removes
 displayed results and the partial execution cache while preserving edits and pins.
 
@@ -75,10 +80,23 @@ On narrow screens, use the Input, Node and Output buttons to switch panes.
 
 In **Map from**, choose the current input or an upstream node. Select a field,
 then use **Insert** at the destination parameter, or drag the field onto it.
-**Insert at cursor** embeds a value in text. **Replace value** preserves the
-source type. For example, `={{ $('Source').item.json.amount }}` follows the
+For a JSON object, **Add property** maps the selected field under its own name
+and leaves existing keys intact. **Insert at cursor** embeds a value in text.
+In JSON, select a value such as
+`null` or put the cursor inside a string, `{}` or `[]`. Mapping `amount` onto
+the selected `null` in `{"total": null}` produces `{"total": "={{ $json.amount }}"}`
+and keeps numbers numeric at runtime. **Replace value** replaces the entire
+parameter. Use **Expression** to convert a reference such as `$json.amount`
+or a template such as `Hi {{ $json.name }}`. **Fixed** restores the previous
+text while the dialog is open. For example, `={{ $('Source').item.json.amount }}` follows the
 selected item's lineage through a Filter. **Pin output** saves a single main
 output (including an empty array) in the workflow for subsequent runs.
+
+New HTTP Request nodes in the editor omit the DELETE body. Enable **Send body
+on DELETE** if the endpoint expects one. Existing v1/v2 nodes without
+`sendDeleteBody` retain their previous behavior, including the default `{}`.
+HTTP timeouts must resolve to an integer between 1 and 300000 milliseconds
+before sending a request.
 
 The demo saves edits in localStorage after 500 ms and restores them on reload.
 Embedded hosts can supply their own `ports.storage` or listen for `draflow-change`.

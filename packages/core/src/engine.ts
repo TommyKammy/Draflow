@@ -195,16 +195,22 @@ export class ExecutionEngine {
   readonly #limits: Partial<ExecutionLimits>;
 
   readonly #hints = new WeakMap<NodeContext, TaskHint[]>();
-  readonly #previews?: WeakMap<TaskData, (itemIndex: number, port: string, slot: number) => ExpressionContext>;
+  readonly #previews?: WeakMap<Pick<TaskData, 'input'>, (itemIndex: number, port: string, slot: number) => ExpressionContext>;
+  readonly #destinations = new WeakMap<RunResult, Pick<TaskData, 'input' | 'runIndex'>[]>();
 
-  preview(task: TaskData, value: string, itemIndex = 0, params?: WorkflowNode['parameters'], port = 'main', slot = 0): unknown {
+  /** Routed inputs of an exclusive preview. These are not executions or reusable outputs. */
+  destinationInputs(result: RunResult): Pick<TaskData, 'input' | 'runIndex'>[] {
+    return this.#destinations.get(result) ?? [];
+  }
+
+  preview(task: Pick<TaskData, 'input'>, value: JsonValue, itemIndex = 0, params?: WorkflowNode['parameters'], port = 'main', slot = 0): unknown {
     const context = this.#previews?.get(task)?.(itemIndex, port, slot);
     if (!context || !task.input?.[port]?.[slot]?.[itemIndex]) throw new Error('No preview input');
     if (params) context.params = params;
-    return this.expression.resolveString(value, context);
+    return this.expression.resolve(value, context);
   }
 
-  previewAncestor(task: TaskData, name: string, itemIndex: number, port = 'main', slot = 0): Item | undefined {
+  previewAncestor(task: Pick<TaskData, 'input'>, name: string, itemIndex: number, port = 'main', slot = 0): Item | undefined {
     if (!task.input?.[port]?.[slot]?.[itemIndex]) return undefined;
     const item = this.#previews?.get(task)?.(itemIndex, port, slot).resolveItem?.(name);
     return item && structuredClone(item);
@@ -333,6 +339,9 @@ export class ExecutionEngine {
     }
 
     const stack = saved?.stack.slice() ?? buildStartStack(workflow, graph, options, allowed, this.registry);
+    // Route through the normal fan-in and item pairing logic, without starting the destination.
+    const inputs: Pick<TaskData, 'input' | 'runIndex'>[] = [];
+    if (this.#previews && destination !== undefined && options.destinationMode === 'exclusive') allowed?.add(destination);
     const waiting = new Map<string, ExecEntry>();
     const queued = new Set<ExecEntry>();
     // JSON loses shared identity between the ready queue and the pending fan-in.
@@ -348,7 +357,7 @@ export class ExecutionEngine {
     if (!saved) for (const entry of stack) nextRunIndices.set(entry.nodeId, 1);
     let resume = persistence?.resume;
     let replayable = Boolean(saved);
-    const rememberPreview = (task: TaskData, node: WorkflowNode, entry: ExecEntry) => {
+    const rememberPreview = (task: Pick<TaskData, 'input'>, node: WorkflowNode, entry: ExecEntry) => {
       this.#previews?.set(task, (index, port, slot) => this.#expressionContext({
         node, entry, workflow, graph, runData, currentRunIndices, itemSourcesByRun: runItemSources,
         runId: run.runId, mode: run.mode, timezone,
@@ -415,6 +424,9 @@ export class ExecutionEngine {
           options.destinationMode === 'exclusive' &&
           entry.nodeId === destination
         ) {
+          const preview = { input: entry.input, runIndex: entry.runIndex };
+          rememberPreview(preview, graph.nodes.get(destination)!, entry);
+          inputs.push(preview);
           continue;
         }
 
@@ -629,6 +641,7 @@ export class ExecutionEngine {
     };
     if (error !== undefined) result.error = error;
     if (failedNodeId !== undefined) result.failedNodeId = failedNodeId;
+    if (inputs.length && status === 'success') this.#destinations.set(result, inputs);
     run.bus.emit('run:finish', { runId: run.runId, result });
     return result;
   }
