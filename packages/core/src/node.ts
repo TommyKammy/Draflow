@@ -122,6 +122,8 @@ export interface NodeType {
   version: number;
   meta: NodeMeta;
   ports: { inputs: PortDef[]; outputs: PortDef[] };
+  /** At a join, treat connected branches skipped due to empty output as empty inputs. */
+  acceptSkippedInputs?: boolean;
   parameters: ParamSchema[];
   credentials?: CredentialSlot[];
   execute?: (ctx: NodeContext) => Promise<NodeOutput> | NodeOutput;

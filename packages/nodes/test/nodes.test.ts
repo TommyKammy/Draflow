@@ -99,6 +99,46 @@ describe('standard nodes', () => {
     expect(result.runData.n?.[0]?.output?.main?.[0]?.map(item => item.json)).toEqual([{ value: null }]);
   });
 
+  it.each(['filter', 'if'])('uses v2 ordering and identical decisions beyond the hint cap in %s', async type => {
+    const branch = node('n', 'draflow.' + type, 'Compare', 1, {
+      conditions: { conditions: [{ left: '={{ $json.value }}', operator: 'gte', right: '3' }] },
+    });
+    branch.typeVersion = registry.require(branch.type).version;
+    expect(branch.typeVersion).toBe(2);
+    const wf = workflow([node('s', 'draflow.manualTrigger', 'Source', 0), branch], [connect('s', 'n')]);
+    const values = [16, '10', '3', 2, null, '', 'bad', false, {}, [], undefined];
+    const items = [...values.map(value => value === undefined ? {} : { value }),
+      ...Array.from({ length: MAX_TASK_HINTS }, () => ({})), { value: 16 }];
+    const result = await run(wf, seed(...items));
+    expect(result.status).toBe('success');
+    const task = result.runData.n![0]!;
+    expect(task.output!.main![0]!.map(item => item.json.value)).toEqual([16, '10', '3', 16]);
+    expect(task.hints![0]!.data).toMatchObject({ passed: true, conditions: [{ left: 16, right: '3', passed: true }] });
+    if (type === 'if') expect(task.output!.main![1]).toHaveLength(items.length - 4);
+  });
+
+  it.each([
+    ['gt', '={{ $json.absent }}', 100, false],
+    ['lte', '={{ null }}', 100, false],
+    ['lt', 2, '10', true],
+    ['lt', 'apple', 'pear', true],
+    ['gte', 0, ' ', false],
+    ['gte', true, 0, false],
+    ['gte', '1e999', '1', false],
+    ['exists', '={{ $json.absent }}', true, false],
+    ['notExists', '={{ $json.absent }}', true, true],
+    ['isEmpty', '', true, true],
+    ['equals', '={{ null }}', 'null', false],
+  ])('v2 loose %s with %j and %j', async (operator, left, right, passed) => {
+    const branch = node('n', 'draflow.if', 'Compare', 1, {
+      looseTypeValidation: true, conditions: { conditions: [{ left, operator, right }] },
+    });
+    branch.typeVersion = 2;
+    const wf = workflow([node('s', 'draflow.manualTrigger', 'Source', 0), branch], [connect('s', 'n')]);
+    const result = await run(wf, seed({}));
+    expect(result.runData.n![0]!.hints![0]!.data).toMatchObject({ passed });
+  });
+
   it('edits fields with expressions', async () => {
     const wf = workflow(
       [
@@ -478,6 +518,76 @@ describe('standard nodes', () => {
     expect(result.status).toBe('success');
     expect(result.runData.f?.[0]?.output?.main?.[0]?.[0]?.binary).toEqual(binary);
     expect(result.runData.i?.[0]?.output?.main?.[0]?.[0]?.binary).toEqual(binary);
+  });
+
+  it.each([[1], [-1], [1, -1]].map(values => ({ values })))(
+    'delivers $values through If, intermediate nodes and a single append', async ({ values }) => {
+      const tag = (id: string) => node(id, 'draflow.set', id, 2, {
+        assignments: [{ name: 'side', value: id }], includeOtherFields: true,
+      });
+      const wf = workflow([
+        node('s', 'draflow.manualTrigger', 'Source', 0),
+        node('i', 'draflow.if', 'If', 1, {
+          conditions: { conditions: [{ left: '={{ $json.id }}', operator: 'gt', right: 0 }] },
+        }),
+        tag('yes'), tag('no'), node('pass', 'draflow.noOp', 'Pass', 3),
+        node('join', 'draflow.merge', 'Merge', 4), node('out', 'draflow.noOp', 'Out', 5),
+      ], [
+        connect('s', 'i'), connect('i', 'yes'), connect('i', 'no', 'main', 1),
+        connect('yes', 'join'), connect('no', 'pass'), connect('pass', 'join', 'main', 0, 1),
+        connect('join', 'out'),
+      ]);
+      const result = await run(wf, seed(...values.map(id => ({ id }))));
+      expect(result.status).toBe('success');
+      expect(result.runData.join).toHaveLength(1);
+      expect(result.runData.out).toHaveLength(1);
+      expect(result.runData.out![0]!.output!.main![0]!.map(item => item.json))
+        .toEqual(values.map(id => ({ id, side: id > 0 ? 'yes' : 'no' })));
+      if (!values.includes(1)) expect(result.runData.yes).toBeUndefined();
+      if (!values.includes(-1)) expect(result.runData.no).toBeUndefined();
+    },
+  );
+
+  it('does not invent missing Merge inputs for disconnected ports or inactive triggers', async () => {
+    const wf = workflow([
+      node('s', 'draflow.manualTrigger', 'Source', 0),
+      node('other', 'draflow.manualTrigger', 'Other', 0),
+      node('pass', 'draflow.noOp', 'Pass', 1),
+      node('join', 'draflow.merge', 'Merge', 2),
+    ], [connect('s', 'join'), connect('other', 'pass')]);
+    for (const connected of [false, true]) {
+      if (connected) wf.connections.push(connect('pass', 'join', 'main', 0, 1));
+      const result = await run(wf, { ...seed({ id: 1 }), startNodeId: 's' });
+      expect(result.status).toBe('success');
+      expect(result.runData.join).toBeUndefined();
+    }
+  });
+
+  it.each([false, true])('propagates an empty path through a nested Merge only when fully connected (%s)', async connected => {
+    const wf = workflow([
+      node('s', 'draflow.manualTrigger', 'Source', 0),
+      node('i', 'draflow.if', 'If', 1, {
+        conditions: { conditions: [{ left: '={{ $json.id }}', operator: 'equals', right: 1 }] },
+      }),
+      node('pass', 'draflow.noOp', 'Pass', 2),
+      node('inner', 'draflow.merge', 'Inner', 3),
+      node('outer', 'draflow.merge', 'Outer', 4),
+      node('out', 'draflow.noOp', 'Out', 5),
+    ], [
+      connect('s', 'i'), connect('i', 'pass', 'main', 1), connect('pass', 'inner'),
+      connect('i', 'outer'), connect('inner', 'outer', 'main', 0, 1), connect('outer', 'out'),
+    ]);
+    if (connected) wf.connections.push(connect('pass', 'inner', 'main', 0, 1));
+    const result = await run(wf, seed({ id: 1 }));
+    expect(result.status).toBe('success');
+    expect(result.runData.inner).toBeUndefined();
+    if (connected) {
+      expect(result.runData.outer).toHaveLength(1);
+      expect(result.runData.out?.[0]?.output?.main?.[0]?.map(item => item.json)).toEqual([{ id: 1 }]);
+    } else {
+      expect(result.runData.outer).toBeUndefined();
+      expect(result.runData.out).toBeUndefined();
+    }
   });
 
   it('runs a merge when one input branch is empty', async () => {

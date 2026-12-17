@@ -174,7 +174,10 @@ test('activation rejects conflicting routes atomically and unpublished or deacti
 test('test URL runs its draft with independent deduplication; expiry and restart do not fall through', async (t) => {
   const f = await setup(t);
   f.host.activate('flow', f.host.publish(document()));
-  const temp = f.host.listenTest(document('draft'), 'a', 60_000);
+  const draft = document('draft');
+  assert.throws(() => f.host.listenTest({ ...draft, settings: null }, 'a'), /settings/);
+  delete draft.settings;
+  const temp = f.host.listenTest(draft, 'a', 60_000);
   const testId = (await (await f.post(temp.path)).json()).runId;
   assert.throws(() => f.host.activate(temp.workflowId, 1), /test snapshot/);
   const prodId = (await (await f.post()).json()).runId;

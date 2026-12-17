@@ -303,7 +303,11 @@ export class ExecutionLedger {
       revision,
     );
     if (!row) throw new Error(`Unknown publication ${id}@${revision}`);
-    return { revision, workflow: JSON.parse(String(row.document)) };
+    const workflow: Workflow = JSON.parse(String(row.document));
+    // Older publications could omit settings. Apply the same default on read
+    // so pause and completion can both record history without rewriting the row.
+    if (workflow.settings === undefined) workflow.settings = {};
+    return { revision, workflow };
   }
 
   validateTargets(root: Workflow) {

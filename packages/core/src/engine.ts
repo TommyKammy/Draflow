@@ -112,6 +112,7 @@ export interface ExecutionEngineOptions {
   logger?: Logger;
   vars?: Record<string, JsonValue>;
   env?: Record<string, string>;
+  /** Explicit limits are ceilings. Workflows can override only the built-in defaults. */
   limits?: Partial<ExecutionLimits>;
 }
 
@@ -173,6 +174,11 @@ const DEFAULT_LIMITS: ExecutionLimits = {
   executionTimeout: 300_000,
 };
 
+function effectiveLimit(requested: number | undefined, ceiling: number | undefined, fallback: number) {
+  if (requested === undefined) return ceiling ?? fallback;
+  return ceiling === undefined ? requested : Math.min(requested, ceiling);
+}
+
 export class ExecutionEngine {
   readonly registry: NodeRegistry;
   readonly expression: ExpressionEngine;
@@ -186,7 +192,7 @@ export class ExecutionEngine {
   readonly #logger: Logger;
   readonly #vars: Record<string, JsonValue>;
   readonly #env: Record<string, string>;
-  readonly #limits: ExecutionLimits;
+  readonly #limits: Partial<ExecutionLimits>;
 
   readonly #hints = new WeakMap<NodeContext, TaskHint[]>();
   readonly #previews?: WeakMap<TaskData, (itemIndex: number, port: string, slot: number) => ExpressionContext>;
@@ -228,7 +234,12 @@ export class ExecutionEngine {
     this.#logger = options.logger ?? noopLogger;
     this.#vars = options.vars ?? {};
     this.#env = options.env ?? {};
-    this.#limits = { ...DEFAULT_LIMITS, ...options.limits };
+    this.#limits = { ...options.limits };
+    for (const [name, value] of Object.entries(this.#limits)) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+        throw new RangeError(`Invalid execution limit: ${name}`);
+      }
+    }
   }
 
   run(workflow: Workflow, options: RunOptions = {}): RunHandle {
@@ -296,10 +307,12 @@ export class ExecutionEngine {
     // Let callers attach event listeners before execution starts.
     await Promise.resolve();
 
-    const timezone = workflow.settings.timezone ?? 'UTC';
-    const timeout =
-      workflow.settings.executionTimeout ?? this.#limits.executionTimeout;
-    const maxItems = workflow.settings.maxItemsPerNode ?? this.#limits.maxItemsPerNode;
+    // Older publications may predate normalization at the host boundary.
+    const settings = workflow.settings ?? {};
+    const timezone = settings.timezone ?? 'UTC';
+    const timeout = effectiveLimit(settings.executionTimeout, this.#limits.executionTimeout, DEFAULT_LIMITS.executionTimeout);
+    const maxItems = effectiveLimit(settings.maxItemsPerNode, this.#limits.maxItemsPerNode, DEFAULT_LIMITS.maxItemsPerNode);
+    const maxExecutions = this.#limits.maxNodeExecutions ?? DEFAULT_LIMITS.maxNodeExecutions;
     const pinData = options.pinData ?? workflow.pinData ?? {};
     const persistence = this.#persistence;
     const saved = persistence?.checkpoint;
@@ -387,7 +400,7 @@ export class ExecutionEngine {
         }
 
         if (stack.length === 0) {
-          if (!promoteWaiting(waiting, queued, graph, this.registry, stack)) break;
+          if (!promoteWaiting(waiting, queued, graph, this.registry, stack, currentRunIndices)) break;
         }
 
         const entry = stack.shift();
@@ -417,9 +430,9 @@ export class ExecutionEngine {
         lastKey = key;
 
         executions += 1;
-        if (executions > this.#limits.maxNodeExecutions) {
+        if (executions > maxExecutions) {
           throw new ExecutionLimitError(
-            `Execution exceeded ${this.#limits.maxNodeExecutions} node executions`,
+            `Execution exceeded ${maxExecutions} node executions`,
           );
         }
 
@@ -1191,14 +1204,37 @@ function promoteWaiting(
   graph: WorkflowGraph,
   registry: NodeRegistry,
   stack: ExecEntry[],
+  completed: ReadonlyMap<string, number>,
 ): boolean {
   if (waiting.size === 0) return false;
+  const skipped = new Set<string>();
   // Drain the earliest ready join and its outgoing work before releasing later
   // joins. An intermediate node may not have received its first input yet.
   for (const nodeId of graph.topologicalOrder) {
     const entry = waiting.get(nodeId);
-    const node = graph.nodes.get(nodeId);
-    if (entry === undefined || node === undefined || !isReady(node, registry, entry.input)) continue;
+    const node = graph.nodes.get(nodeId)!;
+    if (!entry) {
+      // With the queue drained, a node with all predecessors settled but no
+      // delivery was skipped. Inactive roots, blocked joins and cycles stay unknown.
+      if (completed.has(nodeId)) continue;
+      const incoming = graph.incoming.get(nodeId);
+      if (!incoming?.length || !incoming.every(({ from }) =>
+        (from.port === 'main' || from.port === 'error') && (completed.has(from.node) || skipped.has(from.node)),
+      )) continue;
+      // Settled predecessors cannot account for an unconnected required port.
+      if (hasRequiredInputs(node, registry, (type, index) =>
+        incoming.some(({ to }) => to.port === type && to.index === index),
+      )) skipped.add(nodeId);
+      continue;
+    }
+    if (skipped.size && registry.get(node.type, node.typeVersion)?.acceptSkippedInputs) {
+      for (const { from, to } of graph.incoming.get(nodeId) ?? []) {
+        if (from.port === 'main' && to.port === 'main' && skipped.has(from.node)) {
+          (entry.input.main ??= [])[to.index] ??= [];
+        }
+      }
+    }
+    if (!isReady(node, registry, entry.input)) continue;
     fillOptionalInputs(node, registry, entry.input);
     queued.add(entry);
     stack.push(entry);
@@ -1225,16 +1261,20 @@ function promoteWaiting(
 }
 
 function isReady(node: WorkflowNode, registry: NodeRegistry, input: PortData): boolean {
+  return hasRequiredInputs(node, registry, (type, index) => input[type]?.[index] != null);
+}
+
+function hasRequiredInputs(
+  node: WorkflowNode,
+  registry: NodeRegistry,
+  present: (type: string, index: number) => boolean,
+): boolean {
   const nodeType = registry.get(node.type, node.typeVersion);
   if (nodeType === undefined) return false;
 
   for (const [type, definitions] of groupInputs(nodeType)) {
     for (let index = 0; index < definitions.length; index += 1) {
-      const definition = definitions[index];
-      const items = input[type]?.[index];
-      if ((items === undefined || items === null) && definition?.required !== false) {
-        return false;
-      }
+      if (definitions[index]?.required !== false && !present(type, index)) return false;
     }
   }
   return true;

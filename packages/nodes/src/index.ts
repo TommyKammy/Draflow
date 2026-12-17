@@ -5,9 +5,9 @@ import { aggregateNode } from './aggregate.js';
 import { splitOutNode } from './split-out.js';
 import { scheduleNode } from './schedule.js';
 import { webhookNode } from './webhook.js';
-import { filterNode } from './filter.js';
+import { filterNode, filterNodeV2 } from './filter.js';
 import { httpRequestNode, httpRequestNodeV2 } from './http.js';
-import { ifNode } from './if.js';
+import { ifNode, ifNodeV2 } from './if.js';
 import { manualTriggerNode } from './manual.js';
 import { mergeNode } from './merge.js';
 import { noOpNode } from './noop.js';
@@ -17,9 +17,9 @@ export { aggregateNode } from './aggregate.js';
 export { splitOutNode } from './split-out.js';
 export { scheduleNode } from './schedule.js';
 export { webhookNode } from './webhook.js';
-export { filterNode } from './filter.js';
+export { filterNode, filterNodeV2 } from './filter.js';
 export { httpRequestNode, httpRequestNodeV2 } from './http.js';
-export { ifNode } from './if.js';
+export { ifNode, ifNodeV2 } from './if.js';
 export { manualTriggerNode } from './manual.js';
 export { mergeNode } from './merge.js';
 export { noOpNode } from './noop.js';
@@ -37,7 +37,9 @@ export const standardNodes: NodeType[] = [
   noOpNode,
   setNode,
   ifNode,
+  ifNodeV2,
   filterNode,
+  filterNodeV2,
   aggregateNode,
   splitOutNode,
   mergeNode,

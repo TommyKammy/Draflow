@@ -43,17 +43,12 @@ export class NodeRegistry {
     return this;
   }
 
+  /** Omit version for the latest implementation. Stored versions must match exactly. */
   get(type: string, version?: number): NodeType | undefined {
     const versions = this.#versions.get(type);
     if (versions === undefined || versions.length === 0) return undefined;
     if (version === undefined) return versions[versions.length - 1];
-    const exact = versions.find((entry) => entry.version === version);
-    if (exact !== undefined) return exact;
-    for (let index = versions.length - 1; index >= 0; index -= 1) {
-      const entry = versions[index];
-      if (entry !== undefined && entry.version < version) return entry;
-    }
-    return undefined;
+    return versions.find((entry) => entry.version === version);
   }
 
   require(type: string, version?: number): NodeType {

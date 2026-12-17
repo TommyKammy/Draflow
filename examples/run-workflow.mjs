@@ -41,6 +41,7 @@ const set = createNode({
 const branch = createNode({
   id: 'branch',
   type: 'draflow.if',
+  typeVersion: 2,
   name: 'If',
   position: { x: 440, y: 0 },
   parameters: {

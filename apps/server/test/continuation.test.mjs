@@ -85,6 +85,28 @@ function submit(host, doc, key) {
   return host.accept(doc.id, 'a', { ...event, key });
 }
 
+test('a skipped branch stays empty across a checkpoint and the live branch reaches Merge once', async (t) => {
+  const db = setup(t);
+  let host = db.open();
+  const doc = branch(db.now + 86400000);
+  doc.nodes.push(node('branch', 'draflow.if', {
+    conditions: { conditions: [{ left: '={{ $json.order }}', operator: 'equals', right: 42 }] },
+  }), node('skipped', 'draflow.noOp'));
+  const no = edge('branch', 'skipped');
+  no.from.index = 1;
+  doc.connections = [edge('a', 'branch'), edge('branch', 'wait'), no,
+    edge('skipped', 'join'), edge('wait', 'join', 1), edge('join', 'sink')];
+  const id = submit(host, doc, 'resume');
+  await state(host, id, 'waiting');
+  await host.close();
+  host = db.open();
+  host.resolveWait(id, host.waitInfo(id).token, 'event', { value: 1 });
+  await state(host, id, 'finished');
+  const { tasks } = await host.history.get('flow', id);
+  assert.deepEqual(tasks.map(({ task }) => task.nodeId), ['a', 'branch', 'wait', 'join', 'sink']);
+  assert.equal(tasks.at(-1).task.output.main[0][0].json.value, 42);
+});
+
 test('4.1 retains a pending join, expressions and item sources across replacement, restart and history deletion', async (t) => {
   const db = setup(t);
   let host = db.open();
