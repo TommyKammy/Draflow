@@ -8,9 +8,10 @@ async function mockHttp(page: Page, mode: 'success' | 'slow' | 'error') {
   return page.evaluateHandle(mode => {
     const editor = document.querySelector('draflow-editor')!;
     const original = editor.workflow!;
-    const state = { calls: 0, aborted: false, release() {}, switchDocument() { editor.workflow = original; } };
+    const state = { calls: 0, body: '', aborted: false, release() {}, switchDocument() { editor.workflow = original; } };
     editor.ports = { fetch: async (_url, init) => {
       const call = ++state.calls;
+      state.body = String(init?.body ?? '');
       if (mode === 'slow' && call === 1) {
         init?.signal?.addEventListener('abort', () => { state.aborted = true; });
         await new Promise<void>(resolve => { state.release = resolve; });
@@ -26,6 +27,100 @@ async function mockHttp(page: Page, mode: 'success' | 'slow' | 'error') {
     return state;
   }, mode);
 }
+
+test('an unfinished request can preview and map upstream data without executing or losing invalid drafts', async ({ page }) => {
+  const state = await mockHttp(page, 'success');
+  await page.evaluate(() => {
+    const editor = document.querySelector('draflow-editor')!;
+    const w = editor.workflow!;
+    const target = w.nodes.find(n => n.id === 'set')!;
+    target.type = 'draflow.httpRequest';
+    target.typeVersion = 2;
+    target.parameters = { method: 'POST', url: '', body: { nested: [{ count: null }], keep: true } };
+    editor.workflow = w;
+  });
+  const card = page.locator('[data-node-id=set]');
+  await card.dblclick();
+  const dialog = page.getByRole('dialog');
+  const previous = dialog.getByRole('button', { name: 'Execute previous nodes' });
+  const close = dialog.getByRole('button', { name: 'Close' });
+  const url = dialog.getByLabel('URL', { exact: true });
+  const body = dialog.getByLabel('Body', { exact: true });
+  await body.fill('{');
+  await previous.click();
+  await expect(body).toBeFocused();
+  await close.click();
+  await expect(body).toHaveValue('{');
+  expect(await state.evaluate(s => s.calls)).toBe(0);
+  await body.fill('{\n  "nested": [{ "count": null }],\n  "keep": true\n}');
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await card.dblclick();
+  await previous.click();
+  await expect(dialog.locator('.details-input pre')).toContainText('"call": 1');
+  await expect(dialog.getByRole('button', { name: 'Pin output' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Execute step' }).click();
+  await expect(url).toBeFocused();
+  expect(await state.evaluate(s => s.calls)).toBe(1);
+  await dialog.getByLabel('Mapping insertion').selectOption('cursor');
+  await dialog.getByRole('button', { name: 'call', exact: true }).click();
+  await body.evaluate((el: HTMLTextAreaElement) => {
+    const start = el.value.indexOf('null');
+    el.setSelectionRange(start, start + 4);
+  });
+  await dialog.getByRole('button', { name: 'Insert into Body' }).click();
+  expect(JSON.parse(await body.inputValue())).toEqual({ nested: [{ count: '={{ $json.call }}' }], keep: true });
+  await expect(dialog.locator('small[data-type=object]')).toContainText('"count":1');
+  const add = dialog.getByRole('button', { name: 'Body · Add property' });
+  await add.click();
+  const mapped = await body.inputValue();
+  expect(JSON.parse(mapped)).toMatchObject({ call: '={{ $json.call }}', keep: true });
+  await add.click();
+  await expect(body).toHaveValue(mapped);
+  await url.fill('https://example.test/{{ $json.call }}');
+  await dialog.getByRole('button', { name: 'URL · Expression' }).click();
+  await expect(url).toHaveValue('=https://example.test/{{ $json.call }}');
+  await expect(dialog.locator('small[data-type=string]')).toContainText('https://example.test/1');
+  await dialog.getByRole('button', { name: 'URL · Fixed' }).click();
+  await expect(url).toHaveValue('https://example.test/{{ $json.call }}');
+  await dialog.getByRole('button', { name: 'URL · Expression' }).click();
+  await dialog.getByRole('button', { name: 'Execute step' }).click();
+  await expect(dialog.locator('.details-output pre')).toContainText('"call": 2');
+  expect(await state.evaluate(s => s.calls)).toBe(2);
+  expect(await state.evaluate(s => JSON.parse(s.body))).toEqual({ nested: [{ count: 1 }], keep: true, call: 1 });
+});
+
+test('a repaired step reuses successful sends after failure and invalidates them on upstream edits', async ({ page }) => {
+  const state = await mockHttp(page, 'success');
+  await page.evaluate(async () => {
+    const editor = document.querySelector('draflow-editor')!;
+    const w = editor.workflow!;
+    w.nodes.find(n => n.id === 'http')!.parameters.method = 'POST';
+    const target = w.nodes.find(n => n.id === 'set')!;
+    target.type = 'draflow.httpRequest';
+    target.parameters = { url: 'https://example.test', timeout: '={{ $json.missing }}' };
+    editor.workflow = w;
+    await editor.run().done;
+  });
+  expect(await state.evaluate(s => s.calls)).toBe(1);
+  const dialog = page.getByRole('dialog');
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await page.locator('[data-node-id=http]').dblclick();
+  await expect(dialog.locator('.details-feedback')).toBeEmpty();
+  await close.click();
+  await page.locator('[data-node-id=set]').dblclick();
+  await expect(dialog.locator('.details-feedback')).toContainText('Timeout must be');
+  await dialog.getByRole('button', { name: 'Timeout (ms) · Fixed' }).click();
+  await expect(dialog.locator('.details-feedback')).toBeEmpty();
+  await dialog.getByRole('button', { name: 'Execute step' }).click();
+  await expect(dialog.locator('.details-output pre')).toContainText('"call": 2');
+  await close.click();
+  await page.locator('[data-node-id=http]').dblclick();
+  await dialog.getByLabel('URL', { exact: true }).fill('https://example.test/changed');
+  await close.click();
+  await page.evaluate(() => document.querySelector('draflow-editor')!.runNode('set').done);
+  expect(await state.evaluate(s => s.calls)).toBe(4);
+});
 
 test('previous nodes exclude the target and subsequent steps reuse HTTP until clear or full run', async ({ page }) => {
   const state = await mockHttp(page, 'success');
@@ -107,6 +202,31 @@ test('upstream HTTP failure is visible inside the destination dialog and in its 
   await expect(page.getByRole('status')).toContainText('503');
   const row = page.locator('summary').filter({ hasText: 'Fetch · Run 0' });
   await expect(row).toContainText(/error · In 1 · Out 0 · [\d.]+ ms.*mock error/);
+});
+
+test('a handled failure invalidates downstream results when the request succeeds on retry', async ({ page }) => {
+  await openEnglishDemo(page);
+  await expect(page.locator('[data-node-id=set]')).toBeVisible();
+  const values = await page.evaluate(async () => {
+    const editor = document.querySelector('draflow-editor')!;
+    let calls = 0;
+    editor.ports = { fetch: async () => ++calls === 1 ? new Response('unavailable', { status: 503 }) : Response.json({ ok: true }) };
+    const w = editor.workflow!;
+    const set = w.nodes.find(n => n.id === 'set')!;
+    set.parameters = { assignments: [{ name: 'received', value: '={{ $json.ok === true }}' }] };
+    w.nodes.push({ ...set, id: 'fetch', type: 'draflow.httpRequest', name: 'Fetch',
+      parameters: { url: 'https://example.test' }, settings: { onError: 'continue' } },
+      { ...set, id: 'last', name: 'Last', parameters: {} });
+    const edge = w.connections[0]!;
+    w.connections = ['manual', 'fetch', 'set'].map((node, i) => ({
+      id: String(i), from: { ...edge.from, node }, to: { ...edge.to, node: ['fetch', 'set', 'last'][i]! },
+    }));
+    editor.workflow = w;
+    const first = await editor.run().done;
+    const second = await editor.runNode('last').done;
+    return [first, second].map(result => result.runData.set?.[0]?.output?.main?.[0]?.[0]?.json.received);
+  });
+  expect(values).toEqual([false, true]);
 });
 
 test('opens the node that stopped the run after an earlier HTTP failure was handled', async ({ page }) => {

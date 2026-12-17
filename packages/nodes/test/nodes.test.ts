@@ -814,6 +814,39 @@ describe('standard nodes', () => {
     });
   });
 
+  it.each([1, 2])('supports bodyless DELETE while preserving stored HTTP v%i requests', async typeVersion => {
+    const requests: RequestInit[] = [];
+    async function send(parameters: WorkflowNode['parameters']) {
+      const http = node('h', 'draflow.httpRequest', 'HTTP', 0, { method: 'DELETE', url: 'https://example.test', ...parameters });
+      http.typeVersion = typeVersion;
+      const result = await run(workflow([http], []), seed({ amount: 42 }), async (_, init) => {
+        requests.push(init!);
+        return Response.json({});
+      });
+      expect(result.status).toBe('success');
+    }
+    await send({});
+    await send({ body: { id: 1 } });
+    await send({ sendDeleteBody: false, body: '={{ $json.missing.value }}' });
+    await send({ sendDeleteBody: true, body: { amount: '={{ $json.amount }}' } });
+    await send({ method: 'POST', sendDeleteBody: false, body: { id: 2 } });
+    expect(requests.map(r => r.body)).toEqual(['{}', '{"id":1}', undefined, '{"amount":42}', '{"id":2}']);
+    expect(requests[2]!.headers).toEqual({});
+  });
+
+  it.each([undefined, null, 0, -1, 1.5, '1000', 300001])('rejects timeout expression result %j before sending', async ms => {
+    let calls = 0;
+    const http = node('h', 'draflow.httpRequest', 'HTTP', 0, {
+      url: 'https://example.test', timeout: '={{ $json.ms }}',
+    });
+    const result = await run(workflow([http], []), seed(ms === undefined ? {} : { ms }), async () => {
+      calls++;
+      return Response.json({});
+    });
+    expect(result.error?.message).toContain('Timeout must be an integer');
+    expect(calls).toBe(0);
+  });
+
   it('handles successful bodyless responses', async () => {
     const wf = workflow(
       [

@@ -14,7 +14,7 @@ import { itemCount, portLabels, portSlots, slotName } from './ports.js';
 import { labelButton } from './icons.js';
 import { connectionDialog } from './connect.js';
 import { executionLog } from './execution-log.js';
-import { nodeDetails } from './details/view.js';
+import { nodeDetails, type PreviewEntry } from './details/view.js';
 import { fragment, type Placement } from './store/edit.js';
 import { createNodeCreator } from './creator.js';
 import { tidyPositions } from './canvas/tidy.js';
@@ -56,6 +56,21 @@ const messages = {
 
 // A remount on the same host and storage can outlive an in-flight or failed write.
 const detachedSaves = new WeakMap<HTMLElement, WeakMap<WorkflowStore, Autosave>>();
+
+function reusableTasks(workflow: Workflow, result: RunResult): RunData | undefined {
+  if (result.status !== 'success' && !result.failedNodeId) return;
+  // A handled error can also produce output. Its consumers must see the new result on retry.
+  const entries = Object.entries(result.runData);
+  const invalid = new Set(entries.filter(([, tasks]) =>
+    !tasks.length || tasks.some(task => task.status !== 'success' || !task.output)).map(([id]) => id));
+  if (invalid.size) {
+    const graph = buildGraph(workflow);
+    for (const id of [...invalid]) {
+      for (const downstream of downstreamOf(graph, id)) invalid.add(downstream);
+    }
+  }
+  return Object.fromEntries(entries.filter(([id]) => !invalid.has(id)));
+}
 
 export function createWorkflowEditor(host: HTMLElement, options: EditorOptions = {}) {
   const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
@@ -136,7 +151,8 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   let cached: RunData | undefined;
   const dirty = new Set<string>();
   const displayed = new Map<string, TaskData>();
-  const previewInputs = new Map<string, TaskData[]>();
+  const previewInputs = new Map<string, PreviewEntry[]>();
+  let failedDestination: string | undefined;
   const makeDetails = () => nodeDetails({ registry, engine, canEdit,
     get: id => workflow.nodes.find(n => n.id === id),
     rename: (id, name) => commit({ type: 'rename', id, name }),
@@ -157,7 +173,9 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
       const removePin = node.settings?.onError === 'errorOutput' && before?.settings?.onError !== 'errorOutput';
       commit({ type: 'configure', node, removeErrorOutput, removePin }, control);
     },
-    execute: runNode, previous: runPreviousNodes, stop, running: () => !!active, failure: () => failure,
+    execute: runNode, previous: runPreviousNodes, stop, running: () => !!active,
+    failure: id => !failedNode || id === failedNode.id ? failure :
+      id === failedDestination ? failedNode.name + ' · ' + failure : undefined,
     duplicate: id => commit({ type: 'paste', fragment: fragment(workflow, new Set([id])) }),
     parameterSets: () => loadParameterSets,
   }, translator(locale()));
@@ -395,11 +413,11 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
       staleOutput = staleOutput || !!summary;
       log.reset(staleOutput || !!cached || previewInputs.size > 0);
       displayed.clear();
-      details.refreshData();
       canvas.scene.resetRun();
       summary = undefined;
       failedNode = undefined;
       failure = undefined;
+      details.refreshData();
     }
     if (source === 'undo' || source === 'redo') details.close();
     saves.changed(next);
@@ -549,7 +567,7 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
   function stop() { active?.cancel(); }
 
   function runPartial(id: string, destinationMode: 'exclusive' | 'inclusive') {
-    if (!details.flush(true)) throw new Error('Invalid node parameters');
+    if (!details.flush(true, destinationMode !== 'exclusive')) throw new Error('Invalid node parameters');
     return run({ destinationNodeId: id, destinationMode, ...(cached && { runData: cached }), dirtyNodeIds: [...dirty, id] });
   }
   function runNode(id: string) { return runPartial(id, 'inclusive'); }
@@ -557,13 +575,14 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
 
   function run(runOptions: RunOptions = {}): RunHandle {
     if (disposed || readonly || active) throw new Error('Editor cannot start a run');
-    if (!details.flush(true)) throw new Error('Invalid node parameters');
+    if (!details.flush(true, runOptions.destinationMode !== 'exclusive')) throw new Error('Invalid node parameters');
     const snapshot = structuredClone(workflow);
     let handle: RunHandle;
     try {
       handle = engine.run(snapshot, runOptions);
     } catch (error) {
-      clearExecution();
+      // Validation failed before anything ran. Keep previously completed upstream work.
+      failedNode = undefined;
       failure = String(error);
       log.fail(failure, snapshot.name);
       details.refreshData();
@@ -624,7 +643,12 @@ export function createWorkflowEditor(host: HTMLElement, options: EditorOptions =
         detach();
         const result = detail.result;
         log.finish(result, snapshot.name);
-        cached = result.status === 'success' ? Object.fromEntries([...displayed.keys()].map(id => [id, result.runData[id]!])) : undefined;
+        // The engine already removed dirty tasks and their descendants. Preserve clean branches
+        // across partial runs, including successful sends before a downstream failure.
+        cached = reusableTasks(snapshot, result);
+        const inputs = engine.destinationInputs(result);
+        if (runOptions.destinationNodeId && inputs.length) previewInputs.set(runOptions.destinationNodeId, inputs);
+        failedDestination = runOptions.destinationNodeId;
         dirty.clear();
         showResult(result);
         details.refresh();

@@ -36,3 +36,33 @@ export function insertMapping(mapping: Mapping, original: string, range?: [numbe
   const prefix = original.startsWith('=') ? 1 : 0;
   return '=' + original.slice(prefix, Math.max(prefix, start)) + token + original.slice(Math.max(prefix, end));
 }
+
+/** Work in the textarea's coordinates, including indentation and JSON escapes. */
+export function insertJsonMapping(mapping: Mapping, source: string, [start, end]: [number, number]) {
+  const before = source.slice(0, start);
+  const after = source.slice(end);
+  const token = JSON.stringify(insertMapping(mapping, ''));
+  try {
+    for (const match of source.matchAll(/"(?:\\.|[^"\\])*"/g)) {
+      const left = match.index, right = left + match[0].length;
+      if (left >= start) break;
+      if (right <= start) continue;
+      // Do not rewrite object keys, cross string boundaries or split an escape sequence.
+      if (end >= right || /^\s*:/.test(source.slice(right))) return;
+      const prefix: string = JSON.parse(before.slice(left) + '"');
+      const suffix: string = JSON.parse('"' + source.slice(end, right));
+      const value = insertMapping(mapping, prefix + suffix, [prefix.length, prefix.length]);
+      return source.slice(0, left) + JSON.stringify(value) + source.slice(right);
+    }
+    if (start === end && /\{\s*$/.test(before) && /^\s*}/.test(after)) {
+      return before + JSON.stringify(String(mapping.path.at(-1))) + ': ' + token + after;
+    }
+    if (start !== end) JSON.parse(source.slice(start, end));
+    if (/^\s*:/.test(after)) return;
+    const next = before + token + after;
+    JSON.parse(next);
+    return next;
+  } catch {
+    return;
+  }
+}

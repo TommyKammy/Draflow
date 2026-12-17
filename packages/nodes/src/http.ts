@@ -49,6 +49,8 @@ export const httpRequestNode: NodeType = {
     inputs: [{ type: 'main', required: true }],
     outputs: [{ type: 'main' }],
   },
+  // Existing documents (including recorded deliveries) keep their original request bytes.
+  initialParameters: { sendDeleteBody: false },
   parameters: [
     {
       name: 'method',
@@ -76,9 +78,15 @@ export const httpRequestNode: NodeType = {
       description: 'JSON object of request headers',
     },
     {
+      name: 'sendDeleteBody', label: 'Send body on DELETE', type: 'boolean', default: true,
+      noExpression: true, literal: true,
+      displayOptions: { show: { method: ['DELETE', { startsWith: '=' }] } },
+    },
+    {
       name: 'body',
       label: 'Body',
       type: 'json',
+      displayOptions: { hide: { method: ['GET', 'HEAD'] } },
       default: {},
       description: 'JSON object or string sent as the request body',
     },
@@ -97,6 +105,7 @@ export const httpRequestNode: NodeType = {
       label: 'Timeout (ms)',
       type: 'number',
       default: 30_000,
+      precision: 0,
       min: 1,
       max: 300_000,
     },
@@ -105,20 +114,27 @@ export const httpRequestNode: NodeType = {
     const output: Item[] = [];
 
     await ctx.each(async (input, itemCtx, index) => {
-      const method = itemCtx.param<string>('method', 'GET').toUpperCase();
-      const url = itemCtx.param<string>('url', '');
-      if (url === '') throw new Error('URL is required');
+      const verb = itemCtx.param<unknown>('method', 'GET');
+      if (typeof verb !== 'string' || !verb.trim()) throw new Error('HTTP method is required');
+      const method = verb.toUpperCase();
+      const url = itemCtx.param<unknown>('url', '');
+      if (typeof url !== 'string' || !url.trim()) throw new Error('URL is required');
 
       const headers = normalizeHeaders(itemCtx.param<unknown>('headers', {}));
-      const bodyValue = itemCtx.param<unknown>('body', {});
+      const sendBody = method !== 'GET' && method !== 'HEAD' &&
+        (method !== 'DELETE' || itemCtx.param<unknown>('sendDeleteBody', true) === true);
+      const bodyValue = sendBody ? itemCtx.param<unknown>('body', {}) : undefined;
       const responseFormat = itemCtx.param<string>('responseFormat', 'json');
-      const timeout = itemCtx.param<number>('timeout', 30_000);
+      const timeout = itemCtx.param<unknown>('timeout', 30_000);
+      if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) {
+        throw new Error('Timeout must be an integer from 1 to 300000 ms');
+      }
 
       const init: RequestInit = {
         method,
         headers,
       };
-      if (method !== 'GET' && method !== 'HEAD' && bodyValue !== undefined && bodyValue !== null) {
+      if (bodyValue !== undefined && bodyValue !== null) {
         if (typeof bodyValue === 'string') {
           init.body = bodyValue;
         } else {
@@ -195,9 +211,12 @@ export const httpRequestNodeV2: NodeType = {
   },
   credentials: [{ name: 'httpAuth', label: 'HTTP authentication' }],
   parameters: [
-    { name: 'compensation', label: 'Compensation workflow', type: 'json', noExpression: true },
-    { name: 'allowRedrive', label: 'Retain failed recorded step for redrive', type: 'boolean', default: false, noExpression: true },
-    { name: 'redriveRetentionMs', label: 'Redrive retention (ms)', type: 'number', min: 1, noExpression: true },
+    ...httpRequestNode.parameters,
+    {
+      name: 'authentication', label: 'Authentication', type: 'select', default: 'none',
+      options: [{ label: 'None', value: 'none' }, { label: 'Server credential', value: 'credential' }],
+      noExpression: true,
+    },
     {
       name: 'delivery', label: 'Recorded delivery', type: 'select', default: 'none', noExpression: true,
       options: [{ label: 'Off', value: 'none' }, { label: 'Receiver supports idempotency keys', value: 'keyed' },
@@ -212,12 +231,9 @@ export const httpRequestNodeV2: NodeType = {
       name: 'effectStep', label: 'Effect step', type: 'string', default: '', literal: true, noExpression: true,
       description: 'Names this send within the workflow when an operation key is set. Empty: the node ID',
     },
-    {
-      name: 'authentication', label: 'Authentication', type: 'select', default: 'none',
-      options: [{ label: 'None', value: 'none' }, { label: 'Server credential', value: 'credential' }],
-      noExpression: true,
-    },
-    ...httpRequestNode.parameters,
+    { name: 'compensation', label: 'Compensation workflow', type: 'json', noExpression: true },
+    { name: 'allowRedrive', label: 'Retain failed recorded step for redrive', type: 'boolean', default: false, noExpression: true },
+    { name: 'redriveRetentionMs', label: 'Redrive retention (ms)', type: 'number', min: 1, noExpression: true },
   ],
 };
 
