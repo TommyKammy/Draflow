@@ -253,7 +253,12 @@ test('reconciliation and compensation requests are durable and apply once', asyn
   assert.equal(invoke(compensate), invoke(compensate));
   await until(() => h.compensationInfo(root).state === 'compensated');
   assert.deepEqual(sends, ['/unknown', '/reserve', '/charge', '/refund', '/release']);
-  await h.history.delete('unknown', run);
+  const retention = { workflowId: 'unknown', retentionMs: 1 };
+  await until(() => h.pruneHistory(retention).ids.includes(run));
+  assert.equal(h.pruneHistory({ ...retention, apply: true }).deleted, 1);
+  assert.equal(await h.history.get('unknown', run), null);
+  assert.equal(h.receipt(run).outcome, 'success');
+  assert.ok(invoke(action), 'replaying a recorded operator request still returns its original result');
   const audit = invoke({ op: 'audit' });
   assert.equal(audit.filter((x) => x.action === 'reconcile' && JSON.parse(x.result) === true).length, 1);
   assert.equal(audit.filter((x) => x.action === 'compensate').length, 1);

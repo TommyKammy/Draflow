@@ -21,7 +21,7 @@ import { HOST_COMMAND_BATCH, hostCommandFingerprint, hostCommandId, hostCommandS
 import { hasOperationKey, operationEffectKey, operationEffectSchema } from './operation-effects.js';
 import { operatorSchema, sqliteReviewClock, seedReviewClock } from './operator-schema.js';
 import { OperatorStore } from './operator-store.js';
-import { deliverySchema, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
+import { deliverySchema, historyIndexes, inactiveRegistrationTable, ledgerTables, rememberRegistration, sqliteTriggers } from './ledger-schema.js';
 import { PostgresDatabase, validateOrganization, type SharedOptions } from './postgres.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -45,6 +45,26 @@ import { recordedTransport, UnsentCredentialError } from './http-auth.js';
 import { compensationSpec, validateCompensations, type CompensationSpec } from './compensation.js';
 import { retryTime, pageConfig, type readPage } from './pages.js';
 import type { Schedule } from './schedule.js';
+
+export interface HistoryQuery {
+  workflowId: string;
+  status?: ExecutionSummary['status'];
+  before?: Pick<ExecutionSummary, 'startedAt' | 'id'>;
+  limit?: number;
+}
+
+export interface HistoryRetention {
+  workflowId: string;
+  retentionMs: number;
+  apply?: boolean;
+  limit?: number;
+}
+
+function historyLimit(workflowId: string, limit = 100) {
+  if (typeof workflowId !== 'string' || !workflowId.trim()) throw Error('Expected a workflow ID');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw Error('Invalid history limit');
+  return limit;
+}
 
 export class QueueFull extends Error {
   constructor() {
@@ -157,6 +177,7 @@ export class ExecutionLedger {
         if (version > LEDGER_VERSION) throw Error('Unsupported SQLite ledger version ' + version);
         this.#db.exec(`
         ${ledgerTables}
+        ${historyIndexes}
         ${sqliteTriggers}`);
         // Version 9 (ADR 0004 §3): a run's effect row may point at an operation-scoped effect.
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('effects') WHERE name='operationKey'").get())
@@ -238,6 +259,58 @@ export class ExecutionLedger {
         this.#prepare('DELETE FROM history WHERE workflowId=? AND id=?').run(id, run);
       },
     };
+  }
+
+  historyPage({ workflowId, limit, status, before }: HistoryQuery) {
+    const size = historyLimit(workflowId, limit);
+    const values: (string | number)[] = [workflowId];
+    let where = 'workflowId=?';
+    if (status !== undefined) {
+      if (!['success', 'error', 'canceled', 'waiting'].includes(status)) throw Error('Invalid history status');
+      where += ' AND status=?';
+      values.push(status);
+    }
+    if (before !== undefined) {
+      if (!before || !Number.isSafeInteger(before.startedAt) || typeof before.id !== 'string' || !before.id)
+        throw Error('Invalid history cursor');
+      where += ' AND (startedAt,id)<(?,?)';
+      values.push(before.startedAt, before.id);
+    }
+    const rows = this.#prepare(
+      `SELECT summary, detail IS NOT NULL AS hasDetail FROM history WHERE ${where}
+      ORDER BY startedAt DESC,id DESC LIMIT ?`,
+    ).all(...values, size + 1);
+    const items = rows.slice(0, size).map(row => ({
+      ...(JSON.parse(String(row.summary)) as ExecutionSummary),
+      hasDetail: Boolean(row.hasDetail),
+    }));
+    const last = items.at(-1);
+    return { items, next: rows.length > size && last ? { startedAt: last.startedAt, id: last.id } : null };
+  }
+
+  // Only browsing data expires. A worker's receipt, including the ledger completion time,
+  // remains authoritative even when the engine has a different clock.
+  pruneHistory({ workflowId, retentionMs, limit, apply = false }: HistoryRetention) {
+    const size = historyLimit(workflowId, limit);
+    if (!Number.isSafeInteger(retentionMs) || retentionMs < 1 || typeof apply !== 'boolean')
+      throw Error('Invalid history retention policy');
+    return this.#transaction(() => {
+      const cutoff = this.#now() - retentionMs;
+      const rows = this.#prepare(
+        `SELECT r.runId FROM runs r JOIN history h ON h.workflowId=r.workflowId AND h.id=r.runId
+        WHERE r.workflowId=? AND r.state='finished' AND r.stoppedAt<=?
+        ORDER BY r.stoppedAt,r.runId LIMIT ?`,
+      ).all(workflowId, cutoff, size + 1);
+      const ids = rows.slice(0, size).map(row => String(row.runId));
+      let deleted = 0;
+      if (apply && ids.length) {
+        const placeholders = ids.map(() => '?').join(',');
+        deleted = Number(this.#prepare(
+          `DELETE FROM history WHERE workflowId=? AND id IN (${placeholders})`,
+        ).run(workflowId, ...ids).changes);
+      }
+      return { cutoff, ids, deleted, hasMore: rows.length > size };
+    });
   }
 
   // Node 22 types leave SELECT results unknown. Every projection here uses SQLite column names.

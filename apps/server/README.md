@@ -16,6 +16,34 @@ For `byEvent`, pass `source` (`trigger`, `webhook`, or `schedule`) to look up a 
 
 Use `receipt` with a run ID, `detail` with workflow and run IDs, and `deactivate` with a workflow ID. The CLI loads the standard nodes. An embedding Node application can construct `NodeHost(path, { registry, ...engineOptions })` to use its own node implementations or injected services. The host's `history` implements the P6 ExecutionStore interface used by P7.
 
+## History pages and retention
+
+Use `host.historyPage({ workflowId, status, before, limit })` for bounded queries.
+The trusted CLI accepts the same fields. Only `workflowId` is required. The result contains
+`items` and `next`. Pass a non-null `next` as `before` with the same workflow and status
+to read older rows. Ordering is descending by engine start time and run ID, including ties.
+Each page reflects the current ledger. Both page and maintenance requests default to 100
+rows and accept limits from 1 through 500. Use `historyPage` for large workflows.
+The original CLI `history` and programmatic `host.history.list` still return the full list.
+
+```jsonl
+{"op":"historyPage","workflowId":"orders","status":"success","limit":25}
+{"op":"pruneHistory","workflowId":"orders","retentionMs":2592000000,"limit":100}
+```
+
+History has no automatic expiry. The second request previews up to 100 rows at least
+30 days old. It returns the ledger-clock `cutoff`, candidate `ids`, `deleted` (zero in
+preview) and `hasMore`. Only a positive integer age in milliseconds is accepted. To
+delete one batch, back up the ledger and send the policy with `"apply":true`, or call
+`host.pruneHistory({ workflowId: 'orders', retentionMs: 2592000000, apply: true })`.
+Each invocation recalculates eligibility. Schedule calls on the owning host and repeat
+while `hasMore` is true. This operation is unavailable through the operator HTTP API.
+
+Only summary and detail rows for finished runs with a receipt completion time at or
+before the cutoff are removed. Waiting, interrupted and review runs remain visible.
+Receipts, deduplication keys, audit rows, approvals, recovery data and publications keep
+their existing lifetimes. Pruning browsing history alone cannot erase all business data.
+
 ## Delivery and recovery
 
 - A successful accept returns the run ID after the SQLite commit. A queued receipt contains its own work item, payload and publication revision. Switching or deactivating the publication affects subsequent intake. Active and queued publications must have their exact node versions installed on restart.
@@ -549,12 +577,17 @@ operation and tenant, which are not labels of the values.
 | --- | --- |
 | `approvalWaits` | Runs waiting on an approval request |
 | `oldestApprovalWaitMs`, `oldestApprovalRun` | The approval wait that began longest ago |
-| `approvalQueriesFailing` | Approval waits whose last query to the host failed |
-| `approvalCancelsPending` | Approval cancels the host has not confirmed yet |
+| `approvalQueriesFailing`, `approvalQueryFailingRun` | Approval waits whose last query failed, with one affected run |
+| `approvalCancelsPending`, `approvalCancelPendingRun` | Approval cancels awaiting confirmation, with one affected run |
 | `overdueWaits`, `overdueWaitMs`, `overdueWaitRun` | Event and timer waits past their due time that no scheduler has answered, and the oldest of them. A canceled run's wait is not counted: no scheduler answers it |
 | `resumeLagMs`, `resumeLagRun` | The answered wait that has waited longest for a worker to take its run up again |
 | `duplicates` | Running totals of what was turned away as a repeat: `deliveries` (an event key the ledger has), `businessDeliveries` (a Prood delivery it has) and `approvalDecisions` (a redelivered decision event, or the same decision again) |
 | `versionConflicts` | Running totals of `hostCommands` the host refused as stale (`stale_version`, `stale_subject`) and `operator` decisions refused with HTTP 409 |
+
+Follow the console links to inspect an affected run. Each approval shows the operation,
+step, occurrence, request ID, creation state, successive query failures, next query when
+applicable, cancellation progress and decision outcome. Refresh the detail to see updates.
+Answers, decision reasons and upstream error bodies stay out of this view.
 
 The totals count from the ledger's upgrade to version 11. What the business host owns is
 observed there: its undelivered outbox, authorization refusals and refused stale evidence.

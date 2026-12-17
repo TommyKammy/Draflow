@@ -219,12 +219,17 @@ try {
   writeFileSync(join(host, 'rules.ts'), snippet('Rule Evaluate ノードをつなぐ'));
   writeFileSync(join(host, 'rule-designer.ts'), snippet('ホストに置く', 'docs/rule-designer.md'));
   writeFileSync(join(host, 'automation.ts'), snippet('登録と検証', 'docs/automation.md'));
+  writeFileSync(join(host, 'automation-host.ts'), snippet('共通アダプターと適合性試験', 'docs/automation-conformance.md'));
   writeFileSync(join(host, 'automation-editor.ts'), snippet('ホストに置く', 'docs/automation-editor.md'));
   // Plain JS so Node resolves the installed packages' exports itself; type-checked with checkJs.
   writeFileSync(join(host, 'headless.mjs'), `
 import { ExecutionEngine, NodeRegistry, createConnection, createNode, createWorkflow } from '@draflow/core';
 import { ifNode, manualTriggerNode, setNode, standardNodes } from '@draflow/nodes';
 import { MemoryRuntime } from '@draflow/runtime';
+import { createAutomationHostAdapter } from '@draflow/automation';
+import { runAutomationConformance } from '@draflow/automation/conformance';
+if (typeof createAutomationHostAdapter !== 'function' || typeof runAutomationConformance !== 'function')
+  throw Error('Missing automation host exports');
 import { MemoryWorkflowStore } from '@draflow/storage';
 import { RULE_EVALUATE_NODE_TYPE, createRuleEvaluateNode } from '@draflow/rule-node';
 import { APPROVAL_NODE_TYPE, approvalNode } from '@draflow/human-task';
@@ -359,7 +364,7 @@ console.log('headless: Manual → Set → If routed 1 item to True; Rule Evaluat
       target: 'ES2022', lib: ['ES2022', 'DOM', 'DOM.Iterable'], module: 'ESNext', moduleResolution: 'Bundler',
       strict: true, noEmit: true, skipLibCheck: false, types: [], allowJs: true, checkJs: true,
     },
-    files: ['element.ts', 'vanilla.ts', 'rules.ts', 'rule-designer.ts', 'automation.ts', 'automation-editor.ts', 'headless.mjs'],
+    files: ['element.ts', 'vanilla.ts', 'rules.ts', 'rule-designer.ts', 'automation.ts', 'automation-host.ts', 'automation-editor.ts', 'headless.mjs'],
   }, null, 2));
   try {
     run(join(root, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.json'], host);

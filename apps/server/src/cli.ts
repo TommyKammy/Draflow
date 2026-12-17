@@ -180,6 +180,12 @@ try {
         case 'history':
           result = await host.history.list(q.workflowId);
           break;
+        case 'historyPage':
+          result = host.historyPage(q);
+          break;
+        case 'pruneHistory':
+          result = host.pruneHistory(q);
+          break;
         case 'detail':
           result = await host.history.get(q.workflowId, q.runId);
           break;

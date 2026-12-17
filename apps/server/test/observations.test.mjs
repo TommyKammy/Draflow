@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { NodeRegistry } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
-import { approvalNode } from '@draflow/human-task';
+import { approvalNode, approvalFlow, edge, node, trigger } from './operator-approval-fixture.mjs';
 import { hostCommandNode } from '@draflow/host-command';
 import { NodeHost } from '../dist/host.js';
 import { OperatorStore } from '../dist/operator-store.js';
@@ -20,32 +20,9 @@ import { SqliteLedger } from '../dist/sqlite.js';
 import { until } from './fixture.mjs';
 
 const postgres = process.env.DRAFLOW_TEST_POSTGRES;
-const trigger = {
-  type: 'event',
-  version: 1,
-  meta: { category: 'trigger', label: 'Event' },
-  ports: { inputs: [], outputs: [{ type: 'main' }] },
-  parameters: [],
-};
 const registry = new NodeRegistry().registerAll([...standardNodes, trigger, approvalNode, hostCommandNode]);
-const at = (x, y = 0) => ({ x, y });
-const node = (id, type, parameters = {}, x = 400) => ({ id, name: id, type, typeVersion: 1, parameters, position: at(x) });
-const edge = (from, to, index = 0) => ({ id: from + '-' + to + index, from: { node: from, port: 'main', index }, to: { node: to, port: 'main', index: 0 } });
 const QUERY_MS = 60_000;
 
-const branches = ['approved', 'rejected', 'expired', 'canceled'];
-const approvalFlow = {
-  schema: 'draflow/v1',
-  id: 'approval',
-  name: 'Approval',
-  settings: {},
-  nodes: [
-    node('a', 'event', {}, 0),
-    node('approve', 'draflow.approval', { operationId: '={{ $json.operationId }}', approvalStepId: 'manager', policyId: 'due-change', policyRevision: 3 }, 200),
-    ...branches.map((id) => node(id, 'draflow.noOp')),
-  ],
-  connections: [edge('a', 'approve'), ...branches.map((id, index) => edge('approve', id, index))],
-};
 const commandFlow = {
   schema: 'draflow/v1',
   id: 'command',
@@ -203,20 +180,24 @@ test('the metrics count approval waits, failing queries and cancels on their way
   clock.advance(QUERY_MS);
   await until(() => Number(host.approvalBinding(firstRun).queryFailures) === 1);
   assert.equal(metrics().approvalQueriesFailing, 1);
+  assert.equal(metrics().approvalQueryFailingRun, firstRun);
   assert.equal(detail(firstRun)[0].queryFailures, 1);
   clock.advance(1_000); // the backoff after the failed query; the host answers pending
   await until(() => Number(host.approvalBinding(firstRun).queryFailures) === 0);
   assert.equal(metrics().approvalQueriesFailing, 0);
+  assert.equal(metrics().approvalQueryFailingRun, null);
 
   // A cancel the host does not confirm stays on its way, and is counted.
   ports.script.cancel.push(new Error('host busy'));
   host.cancel(secondRun);
   await until(() => host.approvalBinding(secondRun)?.cancelState === 'requested');
   assert.equal(metrics().approvalCancelsPending, 1);
+  assert.equal(metrics().approvalCancelPendingRun, secondRun);
   assert.equal(detail(secondRun)[0].cancelState, 'requested');
   clock.advance(1_000);
   await until(() => host.approvalBinding(secondRun)?.cancelState === 'confirmed');
   assert.equal(metrics().approvalCancelsPending, 0);
+  assert.equal(metrics().approvalCancelPendingRun, null);
 
   // A decision ends the wait; the detail keeps its result, never its answers.
   host.acceptApprovalDecision({ organization, eventId: 'event-1', decision: decisionFor(first) });
@@ -286,12 +267,13 @@ test('the metrics read an overdue wait and an answered wait no worker has taken 
   const canceled = host.accept('wait', 'a', { key: randomUUID(), items: [{ json: { dueAt: soon - 100 } }] });
   await until(() => [overdue, later, canceled].every((id) => host.receipt(id).state === 'waiting'));
   await host.close();
-  await new Promise((resolve) => setTimeout(resolve, Math.max(0, soon + 100 - Date.now())));
 
   // No host runs: the ledger alone, as the operator API reads it.
   const db = ledger();
   t.after(() => db.close());
   const now = () => db.shared?.now() ?? Date.now();
+  // The shared ledger uses the database clock, which can lag behind the test process.
+  await until(() => now() >= soon + 100);
   assert.equal(db.operators.observations().overdueWaitRun, canceled);
   db.cancelTree(canceled);
   let seen = db.operators.observations();
@@ -303,7 +285,8 @@ test('the metrics read an overdue wait and an answered wait no worker has taken 
 
   // The answer to the later wait queues its run; until a worker takes it, it lags.
   assert.equal(db.resolveWait(later, String(db.waitInfo(later).token), 'event', {}, now()), true);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const afterAnswer = now();
+  await until(() => now() >= afterAnswer + 50);
   seen = db.operators.observations();
   assert.equal(seen.resumeLagRun, later);
   assert.ok(seen.resumeLagMs >= 50, 'since the answer');

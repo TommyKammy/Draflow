@@ -19,6 +19,14 @@ const labels = {
   success: '成功',
   error: '失敗',
   canceled: '取消済み',
+  approved: '承認',
+  rejected: '却下',
+  expired: '期限切れ',
+  unsent: '未送信',
+  sent: '送信済み',
+  confirmed: '確認済み',
+  requested: '伝播中',
+  conflict: '競合',
 };
 const name = (v) => labels[v] ?? v;
 const actions = {
@@ -196,26 +204,36 @@ async function list(next = false) {
 async function monitor() {
   const m = await api({ op: 'metrics' });
   const age = (n) => Math.floor(n / 1000) + ' 秒';
-  $('metrics').replaceChildren(
-    ...[
-      ['最長キュー待ち', age(m.queueAgeMs)],
-      [
-        '最終ハートビート',
-        m.lastHeartbeat ? new Date(m.lastHeartbeat).toLocaleTimeString('ja-JP') : '未受信',
-      ],
-      ['最長照合待ち', age(m.reviewAgeMs)],
-      ['補償失敗', m.compensationFailures + ' 件'],
-      // The approval values (C1-07, H-A10); the totals and run IDs are in the API's answer.
-      ['承認待ち', m.approvalWaits + ' 件'],
-      ['最長承認待ち', age(m.oldestApprovalWaitMs)],
-      ['承認の照会の失敗', m.approvalQueriesFailing + ' 件'],
-      ['承認の取消の伝播中', m.approvalCancelsPending + ' 件'],
-    ].map(([label, value]) => {
-      const d = node('div', label);
-      d.append(node('strong', value));
-      return d;
-    }),
-  );
+  const cards = [
+    ['最長キュー待ち', age(m.queueAgeMs)],
+    [
+      '最終ハートビート',
+      m.lastHeartbeat ? new Date(m.lastHeartbeat).toLocaleTimeString('ja-JP') : '未受信',
+    ],
+    ['最長照合待ち', age(m.reviewAgeMs)],
+    ['補償失敗', m.compensationFailures + ' 件'],
+    ['承認待ち', m.approvalWaits + ' 件'],
+    ['最長承認待ち', age(m.oldestApprovalWaitMs), m.oldestApprovalRun, '承認待ちの実行'],
+    ['承認照会の失敗', m.approvalQueriesFailing + ' 件', m.approvalQueryFailingRun, '照会に失敗した実行'],
+    ['承認取消の伝播中', m.approvalCancelsPending + ' 件', m.approvalCancelPendingRun, '取消を伝播中の実行'],
+    ['期限超過の待機', m.overdueWaits + ' 件'],
+    ['最長の期限超過', age(m.overdueWaitMs), m.overdueWaitRun, '期限を過ぎた実行'],
+    ['再開待ちの最長時間', age(m.resumeLagMs), m.resumeLagRun, '再開待ちの実行'],
+  ];
+  // Keep the focused link in place when only the clock or count changes.
+  cards.forEach(([label, value, run, title], index) => {
+    let card = $('metrics').children[index];
+    if (!card) {
+      card = node('div', label);
+      card.append(node('strong'));
+      $('metrics').append(card);
+    }
+    card.querySelector('strong').textContent = value;
+    if (card.dataset.run === (run ?? '')) return;
+    card.dataset.run = run ?? '';
+    card.querySelector('a')?.remove();
+    if (run) card.append(link(run, title));
+  });
   const signature = JSON.stringify([m.alerts, m.recovered]);
   if (lastAlerts === signature) return m.thresholdMs;
   lastAlerts = signature;
@@ -330,6 +348,17 @@ async function detail(id) {
       name(d.history.status) + ' · ' + new Date(d.history.startedAt).toLocaleString('ja-JP'),
     );
   if (r.outcome) line(box, '元の実行結果', name(r.outcome));
+  entries(box, '承認依頼', d.approvals, (li, b) => {
+    li.append(node('strong', b.approvalStepId + ' · ' + b.occurrence + ' 回目'));
+    line(li, '操作 ID', b.operationId);
+    if (b.requestId) line(li, '依頼 ID', b.requestId);
+    line(li, '依頼の作成', name(b.createState));
+    line(li, '連続照会失敗', b.queryFailures + ' 回');
+    if (b.queryAt != null && !b.result && !b.cancelState && b.createState === 'confirmed')
+      line(li, '次回照会', new Date(Number(b.queryAt)).toLocaleString('ja-JP'));
+    if (b.cancelState) line(li, '取消の伝播', name(b.cancelState));
+    if (b.result) line(li, '決定', name(b.result));
+  });
   line(box, '補償', name(d.compensation.state));
   entries(box, '親子の実行', d.calls, (li, c) =>
     li.append(

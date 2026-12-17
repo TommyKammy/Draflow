@@ -1,6 +1,6 @@
 // A single "notify" route. The host owns permissions, entries and the outbox. Draflow owns the timer.
 import { isDeepStrictEqual } from 'node:util';
-import { checkCancellation, checkDeadline, prepareAutomation } from '../packages/automation/dist/index.js';
+import { checkCancellation, checkDeadline, createAutomationHostAdapter } from '../packages/automation/dist/index.js';
 import { openAutomationHost } from './automation-host.mjs';
 
 export function reminderWorkflow() {
@@ -68,55 +68,58 @@ export function openReminderHost(file, organization, project, now) {
       .run(row.operationId, row.automation, revision, outcome, now());
   }
 
-  // Redeliver the original outbox event until accept is acknowledged. Never reset the
+  function read({ automationId, eventId }) {
+    const row = lookup(automationId, eventId);
+    if (!row) return undefined;
+    const occurrence = JSON.parse(row.occurrence);
+    if (row.decision) return { occurrence, decision: JSON.parse(row.decision) };
+    return { occurrence, schedule: JSON.parse(row.schedule), runId: row.runId, settled: row.reason !== null };
+  }
+
+  function commit(key, candidate) {
+    return atomic(() => {
+      const winner = read(key);
+      if (winner) return winner;
+      const { automationId: automation, eventId } = key;
+      if ('rejection' in candidate) {
+        db.prepare('INSERT INTO reminder_rejections VALUES (?,?,?,?,?)')
+          .run(automation, eventId, candidate.revision, candidate.rejection.reason, now());
+        return undefined;
+      }
+      const occurrence = JSON.stringify(candidate.occurrence);
+      if ('schedule' in candidate) {
+        const { schedule } = candidate;
+        db.prepare('INSERT INTO reminders(operationId,automation,entryId,occurrence,schedule) VALUES (?,?,?,?,?)')
+          .run(schedule.plan.operationId, automation, eventId, occurrence, JSON.stringify(schedule));
+      } else {
+        const { decision } = candidate;
+        db.prepare('INSERT INTO reminder_stops(automation,entryId,occurrence,decision) VALUES (?,?,?,?)')
+          .run(automation, eventId, occurrence, JSON.stringify(decision));
+        audit({ operationId: decision.operationId, automation }, decision.revision, decision.reason);
+      }
+      return read(key);
+    });
+  }
+
+  // Redeliver the original outbox event until delivery (including cancellation) succeeds. Never reset the
   // current entry on delivery: a delayed old event must not undo a newer transition.
   async function deliver(host, source, event, parent) {
-    if (host.organization !== organization || event.organization !== organization || event.project !== project)
-      throw Error('Wrong scope');
-    const { id, revision, operation, wait, workflow } = source.definition;
-    const occurrence = structuredClone(event);
-    let row = lookup(id, occurrence.eventId);
-    if (!row) {
-      if (operation !== 'notify' || !wait || workflow) throw Error('Unsupported route');
-      const result = await prepareAutomation(source, occurrence, parent);
-      // Planning may yield. Serialize the choice between a reservation and a
-      // terminal decision, then return the winner even if this attempt disagreed.
-      row = atomic(() => {
-        const winner = lookup(id, occurrence.eventId);
-        if (winner) return winner;
-        if (result.status === 'scheduled') {
-          const { schedule } = result;
-          db.prepare('INSERT INTO reminders(operationId,automation,entryId,occurrence,schedule) VALUES (?,?,?,?,?)')
-            .run(schedule.plan.operationId, id, occurrence.eventId, JSON.stringify(occurrence), JSON.stringify(schedule));
-        } else if (result.status === 'skipped' || result.reason === 'cycle') {
-          const operationId = result.status === 'skipped' ? result.operationId : result.plan.operationId;
-          db.prepare('INSERT INTO reminder_stops(automation,entryId,occurrence,decision) VALUES (?,?,?,?)')
-            .run(id, occurrence.eventId, JSON.stringify(occurrence), JSON.stringify({ ...result, operationId, revision }));
-          audit({ operationId, automation: id }, revision, result.reason);
-        } else {
-          // A rejected attempt is diagnostic only. It cannot reserve the key or
-          // stand in for a committed decision when the host supplies missing data.
-          db.prepare('INSERT INTO reminder_rejections VALUES (?,?,?,?,?)')
-            .run(id, occurrence.eventId, revision, result.reason, now());
-          return undefined;
-        }
-        return lookup(id, occurrence.eventId);
-      });
-      if (!row) return result;
-    }
-    if (!isDeepStrictEqual(JSON.parse(row.occurrence), occurrence)) throw Error('idempotency_conflict');
-    if (row.decision) return JSON.parse(row.decision);
-    const schedule = JSON.parse(row.schedule);
-    const { operationId, input } = schedule.plan;
-    if (!row.runId && !row.reason) {
-      const runId = host.accept('reminder', 'event', {
-        key: operationId, items: [{ json: { operationId, input, dueAt: schedule.dueAt } }],
-      }, { keepKey: true });
-      db.prepare('UPDATE reminders SET runId=? WHERE operationId=? AND runId IS NULL').run(runId, operationId);
-      row = find(operationId);
-      if (row.reason === 'canceled') host.cancel(row.runId);
-    }
-    return { schedule, operationId, runId: row.runId };
+    if (host.organization !== organization) throw Error('Wrong scope');
+    return createAutomationHostAdapter({
+      organization, project, read, commit,
+      supports({ definition: d }) { return d.operation === 'notify' && !!d.wait && !d.workflow; },
+      accept({ plan: { operationId, input }, dueAt }) {
+        return host.accept('reminder', 'event', {
+          key: operationId, items: [{ json: { operationId, input, dueAt } }],
+        }, { keepKey: true });
+      },
+      attach(_key, operationId, runId) {
+        db.prepare('UPDATE reminders SET runId=? WHERE operationId=? AND runId IS NULL').run(runId, operationId);
+        const row = find(operationId);
+        return { runId: row.runId, canceled: row.reason === 'canceled' };
+      },
+      async cancel(runId) { await host.cancel(runId); },
+    }).deliver(source, event, parent);
   }
 
   // Both this decision and apply take the same write lock. Canceling the timer is

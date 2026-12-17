@@ -120,6 +120,11 @@ export const ledgerTables = `CREATE TABLE IF NOT EXISTS publications (
           summary TEXT NOT NULL, detail TEXT, PRIMARY KEY(workflowId, id)
         );`;
 
+export const historyIndexes = `
+  CREATE INDEX IF NOT EXISTS history_page ON history(workflowId, startedAt, id);
+  CREATE INDEX IF NOT EXISTS finished_runs ON runs(workflowId, stoppedAt, runId) WHERE state='finished';
+`;
+
 export const sqliteTriggers = `CREATE TRIGGER IF NOT EXISTS compensationApplied AFTER UPDATE OF state ON effects WHEN NEW.state='success'
         BEGIN
           UPDATE compensationSteps SET result=NEW.result WHERE source=NEW.key;

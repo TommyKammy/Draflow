@@ -20,7 +20,35 @@ pnpm automation:check
 | FAIL | テスト失敗または実行環境の不備。Chromium 未導入も失敗になる |
 | SKIP | `DRAFLOW_TEST_POSTGRES` 未設定のため共有台帳の試験を未実施 |
 
-PostgreSQL 18 の**試験専用 DB** を用意し、接続文字列を環境変数 `DRAFLOW_TEST_POSTGRES` に設定して同じコマンドを実行すると、SQLite 単独の試験に加えて共有台帳も確認する。共有台帳を使うのは循環、重複配送と応答消失、外部送信の結果不明、配送遅延の4ケース。業務 DB、時計を差し替える試験、独立した書き手の競合試験は SQLite を使うため、集計は `PostgreSQL + SQLite` と表示する。CI では [test、browser、shared-ledger](../.github/workflows/ci.yml) に分けて実行する。
+PostgreSQL 18 の**試験専用 DB** を用意し、接続文字列を環境変数 `DRAFLOW_TEST_POSTGRES` に設定して同じコマンドを実行すると、SQLite 単独の試験に加えて共有台帳も確認する。共有台帳で共通アダプターの適合性、循環、重複配送と応答消失、外部送信の結果不明、配送遅延を確認する。業務 DB、時計を差し替える試験、独立した書き手の競合試験は SQLite を使うため、集計は `PostgreSQL + SQLite` と表示する。CI では [test、browser、shared-ledger](../.github/workflows/ci.yml) に分けて実行する。
+
+## 共通アダプターと適合性試験
+
+`@draflow/automation` の `createAutomationHostAdapter(ports)` は、イベントから実行を予約し、再配送時に最初の確定結果を返す。ホストは認可済みの組織・プロジェクトごとに接続を作り、公開版、業務 DB のイベント、親の確定記録を `deliver(source, event, parent)` に渡す。[型定義](../packages/automation/src/host.ts) と [SQLite の実装](../examples/automation-wait.mjs) で各関数の入出力を確認できる。
+
+| ホストが実装する関数 | 守ること |
+| --- | --- |
+| `read` | 組織、プロジェクト、自動化 ID、イベント ID の組で照会する。版はキーに含めない。イベントは JSON として保存し、同じキーで内容を変えない |
+| `supports` | 新規受付に対応する操作とワークフローを限定する。既存の予約は保存済みの版で扱う |
+| `commit` | 同じキーをロックして再照会し、先に確定した結果を優先する。予約にはイベントと計画を保存する。見送りと循環停止は監査と一緒に確定する。入力不備などの `rejection` は診断だけ記録し、再試行を許す |
+| `accept` | 保存済みの `schedule.plan.operationId` を重複排除キーにして実行 ID を返す。応答消失後も同じ ID を返せるよう、サンプルは `keepKey: true` を指定する |
+| `attach` | 実行 ID を一度だけ関連付ける。再配送でも呼ばれるため、既存の ID を上書きせず、保存済みの ID と最新の取消状態を返す |
+| `cancel` | 取消済みの実行に停止を要求する。失敗時は例外を返し、元のイベントの再配送で同じ実行 ID に再試行できるようにする。停止済みの実行への再要求は成功として扱う。業務確定時にも取消、権限、現在の入場回を再確認する |
+
+業務側の状態更新、権限管理、公開、通知の確定と外部配送はホストが担当する。配送エラー時は元のイベントを再送する。状態を再び入場時点に戻すと、後から届いた返信が失われる。
+
+組み込み先で次の試験を実行する。空の試験用領域を用意し、実行条件を満たす独立イベントと試験終了後に期限を迎える公開版を使う。外部送信は無効にする。
+
+```ts
+import type { AutomationSource, AutomationOccurrence } from '@draflow/automation';
+import { runAutomationConformance, type AutomationConformanceHost } from '@draflow/automation/conformance';
+
+export async function verifyHost(host: AutomationConformanceHost, source: AutomationSource, event: AutomationOccurrence) {
+  await runAutomationConformance(host, source, event);
+}
+```
+
+`host.deliver` を実際の受付処理につなぎ、`restart` で同じ DB を開き直す。`counts` では予約、実行、停止、停止監査の各件数を永続化された記録から独立に数える。[試験ホストの接続例](../apps/server/test/automation-wait.test.mjs) では、実行が待機に入ってから数える。範囲外のイベント拒否、入力修正後の再試行、同時配送、循環停止、再起動後の版固定、同一 ID での内容変更を検査する。違反時は例外が発生する。
 
 ## 組み込み例
 

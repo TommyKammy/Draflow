@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
-import { inactiveRegistrationTable, ledgerTables, rememberRegistration, temporaryWebhookTable } from './ledger-schema.js';
+import { historyIndexes, inactiveRegistrationTable, ledgerTables, rememberRegistration, temporaryWebhookTable } from './ledger-schema.js';
 
 export interface SharedOptions {
   connectionString: string;
@@ -257,7 +257,7 @@ export class PostgresDatabase {
           ),
         );
       }
-      this.raw(identifiers(temporaryWebhookTable.replaceAll('INTEGER', 'BIGINT') + approvalQueryIndex));
+      this.raw(identifiers(temporaryWebhookTable.replaceAll('INTEGER', 'BIGINT') + approvalQueryIndex + historyIndexes));
       this.commit();
     } catch (error) {
       this.close();

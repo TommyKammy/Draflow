@@ -14,3 +14,5 @@ export type {
 export { runAutomationTrial } from './trial.js';
 export type { AutomationTrial, TrialChange, TrialResult, TrialStep } from './trial.js';
 export { restoreAutomationDraft } from './restore.js';
+export { createAutomationHostAdapter } from './host.js';
+export type { AutomationKey, AutomationRecord, AutomationDelivery, AutomationHostPorts } from './host.js';
