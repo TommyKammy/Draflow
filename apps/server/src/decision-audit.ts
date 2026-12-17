@@ -255,13 +255,19 @@ export class DecisionRecorder {
 
   journal(state: Checkpoint, node: WorkflowNode, live: JournalItem): JournalItem {
     const { nodeId, runIndex } = state.stack[0]!;
+    // This journal spans all attempts of one node visit. A retry reads earlier
+    // successes from the ledger again, but replay consumes one fact per item.
+    const recorded = new Set<number>();
     return async (index, fingerprint, send, scope) => {
       const result = await live(index, fingerprint, send, scope);
       const doc = this.#doc;
-      if (doc) {
+      if (doc && !recorded.has(index)) {
         try {
           const requestDigest = httpDigest(node, fingerprint, scope);
-          this.#capture({ nodeId, runIndex, index, requestDigest, result }, fact => doc.http.push(fact));
+          this.#capture({ nodeId, runIndex, index, requestDigest, result }, fact => {
+            doc.http.push(fact);
+            recorded.add(index);
+          });
         } catch { this.#fail('storage'); }
       }
       return result;

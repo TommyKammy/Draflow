@@ -154,6 +154,35 @@ test('journal replay consumes the exact response, never sends or archives header
   assert.equal(calls, 1);
 });
 
+test('a recorded HTTP retry archives each successful item once and replays without sending', async t => {
+  const { open } = setup(t);
+  const sends = [];
+  const host = open({
+    fetch: async (_url, init) => {
+      const { item } = JSON.parse(init.body);
+      sends.push(item);
+      if (sends.length === 2) return new Response('try again', { status: 503 });
+      return Response.json({ item, attempt: sends.length });
+    },
+  });
+  const workflow = flow([{
+    ...node('notify', 'draflow.httpRequest', {
+      delivery: 'keyed', method: 'POST', url: 'https://receiver.test/notify', body: { item: '={{ $json.item }}' },
+    }),
+    typeVersion: 2,
+    settings: { retryOnFail: true, maxTries: 2, waitBetweenTries: 1 },
+  }], [edge('a', 'notify')]);
+  host.activate('audit', host.publish(workflow));
+  const id = host.accept('audit', 'a', { items: [0, 1].map(item => ({ json: { item } })) });
+  await until(() => host.receipt(id).state === 'finished');
+  assert.equal(host.receipt(id).outcome, 'success');
+  assert.deepEqual(sends, [0, 1, 1]);
+  const { evidence } = host.decisionEvidence(id);
+  assert.deepEqual(evidence.http.map(fact => [fact.index, fact.result.attempt]), [[0, 1], [1, 3]]);
+  assert.equal((await host.replayDecision(id)).status, 'matched');
+  assert.deepEqual(sends, [0, 1, 1]);
+});
+
 test('missing, modified and expired evidence is unavailable, never inferred from history', async t => {
   const { open, archive, decisionAudit } = setup(t);
   const host = open();
