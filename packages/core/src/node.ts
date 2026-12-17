@@ -350,7 +350,11 @@ export type FilterOperator =
   | 'exists'
   | 'notExists';
 
+export type EvidenceKind = 'dependency' | 'decision';
+
 export interface NodeContext {
+  /** Record an immutable decision dependency for an opted-in host. */
+  recordEvidence?(kind: EvidenceKind, value: unknown): void;
   /** Input row of the callable entry associated with this output row. */
   callablePairing?(index: number): PairedItem[];
   resume?: WaitResult;

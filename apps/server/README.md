@@ -44,6 +44,63 @@ before the cutoff are removed. Waiting, interrupted and review runs remain visib
 Receipts, deduplication keys, audit rows, approvals, recovery data and publications keep
 their existing lifetimes. Pruning browsing history alone cannot erase all business data.
 
+## Decision audit
+
+Use this optional trusted host API to verify a completed decision against the same
+inputs and external answers. The default is off. For a single-host deployment,
+create an archive in a private directory and pass it to the existing host.
+
+```js
+import { SqliteDecisionArchive } from './dist/decision-audit.js';
+import { NodeHost } from './dist/host.js';
+
+const archive = new SqliteDecisionArchive('/private/draflow/decisions.db');
+const host = new NodeHost(ledgerPath, {
+  ...hostOptions,
+  decisionAudit: {
+    workflowIds: ['purchase-approval'],
+    buildId: deploymentCommit, // immutable build including engine and node versions
+    archive,
+    retentionMs: 30 * 86_400_000,
+    maxBytes: 4 * 1024 * 1024,
+  },
+});
+
+const verification = await host.replayDecision(runId);
+const comparison = await host.replayDecision(runId, proposedPublishedRevision);
+```
+
+With WorkflowWorker, pass the same option in `host` and call
+`worker.host.replayDecision(runId)`. For Rule Evaluate, also set
+`recordedRuleNode` to `createRecordedRuleNode` from `@draflow/rule-node`.
+This trusted factory uses archived rules and decision tables. Keep the live resolver
+in the production registry only.
+
+A comparison returns `matched`, `different` with node IDs, visit indices and changed
+fields, or `unavailable` with a reason. Missing evidence and incompatible builds
+cannot establish a match. An omitted revision selects the original publication.
+Only a published revision of the same workflow can be compared. No delivery is made
+by the comparison. Opening a normal NodeHost still starts its configured workers.
+
+Supported runs use UTC, stable `id-v1` ordering, explicit event facts and the built-in
+nodes described in [ADR 0008](../../docs/adr/0008-decision-audit.md). Recorded HTTP v2,
+approval, command and wait results can be replayed. Custom nodes, live clock and host
+expressions, child workflows, paging, unsuccessful runs and workflows suppressing
+successful execution data are excluded. The host can read raw private evidence with
+`host.decisionEvidence(runId)`. Authorize this separately and keep its contents out
+of logs and the operator interface.
+
+The archive contains business inputs, decision details, resolved rules and external
+responses. Restrict file access, encrypt the storage and manage backups separately.
+All workers need access to the same archive and policy. For a shared deployment
+supply a synchronous immutable store implementing `put(digest, document, expiresAt)`
+and `get(digest)` with read-after-write consistency. Keep writes short because they
+run on the worker. Storage failures leave the live workflow running and invalidate
+the audit record. The per-run byte limit includes snapshots saved before external
+steps. Expiry starts at acceptance. Schedule `archive.prune()` for the SQLite store
+to delete expired documents, including abandoned snapshots. Close the archive after
+closing the host. History pruning and ledger migration do not manage this store.
+
 ## Delivery and recovery
 
 - A successful accept returns the run ID after the SQLite commit. A queued receipt contains its own work item, payload and publication revision. Switching or deactivating the publication affects subsequent intake. Active and queued publications must have their exact node versions installed on restart.
@@ -457,7 +514,7 @@ database identified by `DRAFLOW_TEST_POSTGRES`.
 
 ## Operator API and console
 
-Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table, version 10 the restore mark `runs.restoredAt`, version 11 operator counters and version 12 delivery fingerprints and the operation event index; SQLite records its version in `PRAGMA user_version` from version 8 on). Follow [Upgrading the ledger](#upgrading-the-ledger) for every version. The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
+Set `DRAFLOW_OPERATOR_PORT`, `DRAFLOW_ORGANIZATION` and `DRAFLOW_OPERATOR_ACCOUNTS` on the CLI serving operators. Open `/operator/` on that port. The listener defaults to `127.0.0.1`; terminate HTTPS at the reverse proxy for remote operators. SQLite uses one organization-bound host. A PostgreSQL intake can serve the console while separate worker and scheduler processes run the workflows. The first upgraded PostgreSQL process upgrades its organization's schema to version 3. Coordinate the binary rollout per organization: version-2 binaries reject version 3 on startup. The same holds for every later version: a binary refuses a ledger newer than it knows (version 8 adds the host command table, version 9 the operation-scoped effect table, version 10 the restore mark `runs.restoredAt`, version 11 operator counters version 12 delivery fingerprints and the operation event index, and version 13 the optional decision archive reference; SQLite records its version in `PRAGMA user_version` from version 8 on). Follow [Upgrading the ledger](#upgrading-the-ledger) for every version. The editor, local JSON-lines CLI, and worker protocol keep their existing entry points. The local CLI and direct host API are trusted deployment interfaces; expose only the authenticated HTTP listener to operators.
 
 The account file is a JSON array. For each person and organization, provision a separate high-entropy bearer token (e.g. 32 random bytes encoded as base64url). Store its lowercase SHA-256 hex digest in the file and deliver the token to the operator privately. Each request authenticates against the current file and then checks the organization's ledger policy inside the same transaction as the operation. Removing the token revokes access on the next request. Browser tokens are held in memory until logout or reload.
 

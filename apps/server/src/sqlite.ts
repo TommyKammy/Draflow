@@ -107,7 +107,7 @@ export function executionTasks(runData: RunData): ExecutionDetail['tasks'] {
  * SQLite keeps it in `PRAGMA user_version` from version 8 on. A ledger newer than this
  * binary is refused.
  */
-export const LEDGER_VERSION = 12;
+export const LEDGER_VERSION = 13;
 
 export class EventConflict extends Error {
   constructor(readonly reason: 'event_id_reused' | 'event_content_unverified') {
@@ -130,7 +130,12 @@ const unfinishedRunStates = ['queued', 'running', 'waiting', 'review'];
 /** Run states a run ends in: `interrupted` is how recovery ends a run it cannot resume. */
 const endedRunStates = ['finished', 'interrupted'];
 
-function encodeCheckpoint(state: Checkpoint) {
+function encodeCheckpoint(state: Checkpoint, decisionRef?: string) {
+  // Optional evidence must never push a valid production checkpoint over its limit.
+  if (decisionRef) {
+    const withRef = JSON.stringify({ ...state, decisionRef });
+    if (Buffer.byteLength(withRef) <= 8 * 1024 * 1024) return withRef;
+  }
   const json = JSON.stringify(state);
   if (Buffer.byteLength(json) > 8 * 1024 * 1024) throw new Error('Checkpoint exceeds 8 MiB');
   return json;
@@ -201,6 +206,8 @@ export class ExecutionLedger {
         // Version 10 (ADR 0004 §7): the mark markRestored leaves on runs restored from a backup.
         if (!this.#prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='restoredAt'").get())
           this.#db.exec('ALTER TABLE runs ADD COLUMN restoredAt INTEGER');
+        if (!this.#prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='decisionRef'").get())
+          this.#db.exec('ALTER TABLE runs ADD COLUMN decisionRef TEXT');
         this.#db.exec(operationEffectSchema);
         if (organization) {
           this.#db.exec(
@@ -1527,7 +1534,7 @@ export class ExecutionLedger {
     const row = this.#prepare('SELECT checkpoint,response FROM continuations WHERE runId=?').get(id);
     if (!row) return;
     return {
-      checkpoint: JSON.parse(String(row.checkpoint)) as Checkpoint,
+      checkpoint: JSON.parse(String(row.checkpoint)) as Checkpoint & { decisionRef?: string },
       ...(row.response && { resume: JSON.parse(String(row.response)) as WaitResult }),
     };
   }
@@ -1552,8 +1559,9 @@ export class ExecutionLedger {
     spec?: CompensationSpec,
     operationScoped?: boolean,
     binding = '',
+    decisionRef?: string,
   ): JournalItem {
-    const json = encodeCheckpoint(state);
+    const json = encodeCheckpoint(state, decisionRef);
     const { runId } = state;
     const { nodeId, runIndex, input } = state.stack[0]!;
     const restored = this.#prepare('SELECT restoredAt FROM runs WHERE runId=?').get(runId)?.restoredAt != null;
@@ -2102,8 +2110,8 @@ export class ExecutionLedger {
     this.#append(summary, { workflow, tasks, transitions: this.transitions(id) });
   }
 
-  suspend(state: Checkpoint, request: SuspensionRequest, now: number) {
-    const json = encodeCheckpoint(state);
+  suspend(state: Checkpoint, request: SuspensionRequest, now: number, decisionRef?: string) {
+    const json = encodeCheckpoint(state, decisionRef);
     if (request.mode === 'host') return this.#suspendHost(state, json, request, now);
     if (request.mode === 'child' || request.mode === 'return' || request.mode === 'pages') {
       this.#transaction(() => {
@@ -3063,7 +3071,12 @@ export class ExecutionLedger {
     this.#prepare('DELETE FROM parallelWork WHERE parent=?').run(id);
   }
 
-  finish(receipt: Receipt, summary: ExecutionSummary, detail: ExecutionDetail, interrupted = false) {
+  decisionRef(runId: string) {
+    const value = this.#snapshot('SELECT decisionRef FROM runs WHERE runId=?').get(runId)?.decisionRef;
+    return typeof value === 'string' ? value : undefined;
+  }
+
+  finish(receipt: Receipt, summary: ExecutionSummary, detail: ExecutionDetail, interrupted = false, decisionRef?: string) {
     this.#transaction(() => {
       // An engine error can also mean that committing the review transition failed.
       // Leave the claim and journal intact so startup can reconcile the external outcome.
@@ -3151,8 +3164,8 @@ export class ExecutionLedger {
           );
       }
       const update = this.#prepare(
-        `UPDATE runs SET state=?,stoppedAt=?,outcome=?,payload=NULL WHERE runId=? AND state='running'`,
-      ).run(interrupted ? 'interrupted' : 'finished', this.#now(), summary.status, receipt.runId);
+        `UPDATE runs SET state=?,stoppedAt=?,outcome=?,payload=NULL,decisionRef=? WHERE runId=? AND state='running'`,
+      ).run(interrupted ? 'interrupted' : 'finished', this.#now(), summary.status, decisionRef ?? null, receipt.runId);
       if (!update.changes) throw new Error('Run no longer owned');
       this.#prepare(
         'UPDATE recoveryPoints SET outcome=? WHERE runId=? AND attempt IS NOT NULL AND outcome IS NULL',

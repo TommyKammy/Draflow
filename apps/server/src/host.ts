@@ -1,3 +1,5 @@
+import { checkAuditOptions, DecisionRecorder, readEvidence, type DecisionAuditOptions } from './decision-audit.js';
+import { compareDecision, type DecisionComparison } from './decision-replay.js';
 import type { BusinessDelivery } from './business.js';
 import type { Identity } from './operator-store.js';
 import { type SharedOptions, OwnershipLost } from './postgres.js';
@@ -54,6 +56,7 @@ export interface BusinessReceiptRequest {
 export type BusinessReceiptStatus = 'applied' | 'skipped' | 'denied' | 'conflict' | 'absent' | 'review';
 
 export interface HostOptions extends Omit<ExecutionEngineOptions, 'credentialFetch'> {
+  decisionAudit?: DecisionAuditOptions;
   scheduleClock?: {
     now(): number;
     arm(callback: () => void, delayMs: number): () => void;
@@ -235,6 +238,7 @@ export class NodeHost {
     path: string,
     private readonly options: HostOptions,
   ) {
+    if (options.decisionAudit) checkAuditOptions(options.decisionAudit);
     this.#scheduleClock = options.scheduleClock ?? {
       now: () => this.#ledger?.shared?.now() ?? Date.now(),
       arm(callback, delay) {
@@ -436,6 +440,29 @@ export class NodeHost {
   receipt(runId: string) {
     return this.#ledger.get(runId);
   }
+  /** Trusted host only. Contains private event data and recorded external responses. */
+  decisionEvidence(runId: string) {
+    const options = this.options.decisionAudit;
+    const receipt = this.receipt(runId);
+    if (!receipt || !options || !options.workflowIds.includes(receipt.workflowId))
+      return { reason: 'not-recorded' } as const;
+    const { workflow } = this.#ledger.publication(receipt.workflowId, receipt.revision);
+    return readEvidence(options, this.organization ?? null, receipt, workflow, this.#ledger.decisionRef(runId));
+  }
+
+  /** Compares against the original publication by default, never the active revision. */
+  async replayDecision(runId: string, revision?: number): Promise<DecisionComparison> {
+    try {
+      const record = this.decisionEvidence(runId);
+      if ('reason' in record) return { status: 'unavailable', reason: record.reason };
+      const receipt = this.receipt(runId)!;
+      const original = this.#ledger.publication(receipt.workflowId, receipt.revision).workflow;
+      const target = revision ?? receipt.revision;
+      const candidate = this.#ledger.publication(receipt.workflowId, target).workflow;
+      return await compareDecision(this.options.decisionAudit!, receipt, original, candidate, target, record.evidence);
+    } catch { return { status: 'unavailable', reason: 'missing' }; }
+  }
+
   cancel(runId: string) {
     this.#ready();
     const ids = this.#ledger.cancelTree(runId);
@@ -1118,11 +1145,17 @@ export class NodeHost {
       this.#ledger.dispatchChild(r, publication.workflow.nodes.find((n) => n.id === entry.nodeId)!);
       return;
     }
+    const saved = this.#ledger.continuation(r.runId);
+    const policy = this.options.decisionAudit;
+    const audit = policy?.workflowIds.includes(r.workflowId) && !effectConfirmed
+      ? new DecisionRecorder(policy, this.organization ?? null, this.#engine, r, publication.workflow, items, saved)
+      : undefined;
     // Run the accepted revision even after a replacement or deactivation.
     const runtime = new MemoryRuntime({
       ...this.#engine,
       persistence: {
-        ...this.#ledger.continuation(r.runId),
+        ...saved,
+        ...(audit && { recordEvidence: audit.record.bind(audit) }),
         beginJournal: (state, mode) => {
           const node = publication.workflow.nodes.find((n) => n.id === state.stack[0]!.nodeId)!;
           const spec = compensationSpec(node);
@@ -1131,11 +1164,12 @@ export class NodeHost {
           if (spec && operationScoped) throw new Error('An operation-scoped recorded send cannot have compensation');
           // The credential header is added after the request is fingerprinted, so name the binding.
           const binding = JSON.stringify([node.parameters.authentication ?? 'none', node.credentials?.httpAuth ?? null]);
-          return this.#ledger.beginJournal(state, mode, spec, operationScoped, binding);
+          const live = this.#ledger.beginJournal(state, mode, spec, operationScoped, binding, audit?.save());
+          return audit ? audit.journal(state, node, live) : live;
         },
         leaveCheckpoint: () => this.#ledger.leaveCheckpoint(r.runId),
         endJournal: () => this.#ledger.endJournal(r.runId),
-        suspend: (state, request) => this.#ledger.suspend(state, request, this.#scheduleClock.now()),
+        suspend: (state, request) => this.#ledger.suspend(state, request, this.#scheduleClock.now(), audit?.suspend(state, request)),
       },
     });
     runtime.restore(publication);
@@ -1174,7 +1208,7 @@ export class NodeHost {
       workflow: publication.workflow,
       tasks,
       ...(result.error && { error: result.error }),
-    });
+    }, false, audit?.save(result));
   }
 
   /**
