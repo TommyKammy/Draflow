@@ -36,7 +36,9 @@ export const switchNode: NodeType = {
             !filter.conditions.every(c => isPlainObject(c) && isFilterOperator(c.operator))) {
           throw new Error('Invalid Switch conditions for ' + cases[slot]);
         }
-        if (filter.conditions.length && evaluateFilter(filter, loose, undefined, 2)) break;
+        const matched = filter.conditions.length > 0 && evaluateFilter(filter, loose, undefined, 2);
+        ctx.recordEvidence?.('decision', { index, slot, filter, loose, matched });
+        if (matched) break;
       }
       main[slot]!.push({ ...item, pairedItem: pairing(item, index) });
       ctx.hint(() => ({ code: 'switch', itemIndex: index, data: { branch: labels[slot]! },

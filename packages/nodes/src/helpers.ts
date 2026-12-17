@@ -172,7 +172,9 @@ export function decideWithHint(
     return { code: 'condition', itemIndex, message: describeFilter(trace, itemIndex) + ' (' + branch + ')',
       data: { ...trace, branch } as unknown as JsonValue };
   });
-  return passed ?? evaluateFilter(filter, loose, undefined, version);
+  const result = passed ?? evaluateFilter(filter, loose, undefined, version);
+  ctx.recordEvidence?.('decision', { itemIndex, filter, loose, result });
+  return result;
 }
 
 /** `Item 2: "blue" equals "green" → false` — the English fallback for a condition hint. */

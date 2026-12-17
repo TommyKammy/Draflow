@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeRegistry, parseWorkflow, serializeWorkflow } from '@draflow/core';
 import { standardNodes } from '@draflow/nodes';
-import { createRuleEvaluateNode, RULE_EVALUATE_NODE_TYPE } from '@draflow/rule-node';
+import { SqliteDecisionArchive } from '../dist/decision-audit.js';
+import { createRecordedRuleNode, createRuleEvaluateNode, RULE_EVALUATE_NODE_TYPE } from '@draflow/rule-node';
 import { NodeHost } from '../dist/host.js';
 import { registry as fixtureRegistry, until } from './fixture.mjs';
 
@@ -283,3 +284,29 @@ test('a UNIQUE conflict fails the run and routes nothing', async (t) => {
   assert.match(route.error.message, /^rule_conflict: .*conflict\/multiple_rows_matched at \/rows \(rows long-delay, short-delay\)$/);
   assert.equal(run.tasks.some((row) => row.nodeId === 'matched' || row.nodeId === 'notMatched'), false);
 });
+
+for (const [pin, catalog] of [[RULE_PIN, publishedRules], [TABLE_PIN, publishedTables]]) {
+  test('offline replay uses the frozen definition and never calls the live resolver for ' + pin.ruleId, async t => {
+    const path = database(t);
+    const rules = catalog(pin.revision);
+    const registry = new NodeRegistry().registerAll(standardNodes).register(createRuleEvaluateNode({ resolve: rules.resolve }));
+    const archive = new SqliteDecisionArchive(':memory:');
+    const host = new NodeHost(path, {
+      registry, ...shared(path), decisionAudit: {
+        archive, workflowIds: ['due-change'], retentionMs: 60_000, buildId: 'rules-test', recordedRuleNode: createRecordedRuleNode,
+      },
+    });
+    t.after(async () => { await host.close(); archive.close(); });
+    const workflow = routing({ pin });
+    workflow.nodes[0].type = 'draflow.manualTrigger';
+    host.activate('due-change', host.publish(workflow));
+    const id = host.accept('due-change', 'a', requests);
+    await until(() => host.receipt(id).state === 'finished');
+    const { evidence } = host.decisionEvidence(id);
+    assert.equal(evidence.rules[0].value.resolved.contentDigest, pin.contentDigest);
+    assert.equal(evidence.decisions[0].value.result.status, 'matched');
+    assert.deepEqual(evidence.decisions[0].value.input, { delayDays: 21 });
+    assert.equal((await host.replayDecision(id)).status, 'matched');
+    assert.equal(rules.calls.length, 1);
+  });
+}

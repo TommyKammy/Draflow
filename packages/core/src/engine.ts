@@ -12,6 +12,7 @@ import type { ExpressionContext } from './expression/context.js';
 import { buildGraph, downstreamOf, hasPath, upstreamOf, type WorkflowGraph } from './graph.js';
 import type {
   CredentialReader,
+  EvidenceKind,
   FetchLike,
   Logger,
   NodeContext,
@@ -88,6 +89,8 @@ export interface Checkpoint {
 }
 
 export interface ExecutionPersistence {
+  /** Optional private evidence sink. Never part of task output or execution history. */
+  recordEvidence?(nodeId: string, runIndex: number, kind: EvidenceKind, evidence: unknown): void;
   checkpoint?: Checkpoint;
   resume?: WaitResult;
   beginJournal?(state: Checkpoint, mode: 'keyed' | 'manual'): JournalItem;
@@ -173,6 +176,14 @@ const DEFAULT_LIMITS: ExecutionLimits = {
   maxItemsPerNode: 10_000,
   executionTimeout: 300_000,
 };
+
+export function executionLimits(settings: Workflow['settings'], limits: Partial<ExecutionLimits> = {}): ExecutionLimits {
+  return {
+    executionTimeout: effectiveLimit(settings.executionTimeout, limits.executionTimeout, DEFAULT_LIMITS.executionTimeout),
+    maxItemsPerNode: effectiveLimit(settings.maxItemsPerNode, limits.maxItemsPerNode, DEFAULT_LIMITS.maxItemsPerNode),
+    maxNodeExecutions: limits.maxNodeExecutions ?? DEFAULT_LIMITS.maxNodeExecutions,
+  };
+}
 
 function effectiveLimit(requested: number | undefined, ceiling: number | undefined, fallback: number) {
   if (requested === undefined) return ceiling ?? fallback;
@@ -316,9 +327,8 @@ export class ExecutionEngine {
     // Older publications may predate normalization at the host boundary.
     const settings = workflow.settings ?? {};
     const timezone = settings.timezone ?? 'UTC';
-    const timeout = effectiveLimit(settings.executionTimeout, this.#limits.executionTimeout, DEFAULT_LIMITS.executionTimeout);
-    const maxItems = effectiveLimit(settings.maxItemsPerNode, this.#limits.maxItemsPerNode, DEFAULT_LIMITS.maxItemsPerNode);
-    const maxExecutions = this.#limits.maxNodeExecutions ?? DEFAULT_LIMITS.maxNodeExecutions;
+    const { executionTimeout: timeout, maxItemsPerNode: maxItems, maxNodeExecutions: maxExecutions } =
+      executionLimits(settings, this.#limits);
     const pinData = options.pinData ?? workflow.pinData ?? {};
     const persistence = this.#persistence;
     const saved = persistence?.checkpoint;
@@ -739,6 +749,9 @@ export class ExecutionEngine {
       itemSourcesByRun: input.itemSourcesByRun,
     });
 
+    const persistence = this.#persistence;
+    if (persistence?.recordEvidence)
+      context.recordEvidence = (kind, value) => persistence.recordEvidence!(node.id, entry.runIndex, kind, value);
     if (input.journalItem) context.journalItem = input.journalItem;
     if (input.resume) context.resume = input.resume;
     const execute = nodeType.execute;

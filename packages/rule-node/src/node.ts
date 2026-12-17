@@ -1,5 +1,6 @@
 import type { Item, JsonObject, JsonValue, NodeContext, NodeType, ParamSchema } from '@draflow/core';
 import {
+  RULES_BUILD,
   evaluateRule,
   validateRuleDefinition,
   type DecisionIssue,
@@ -187,6 +188,7 @@ export function createRuleEvaluateNode(options: RuleEvaluateNodeOptions): NodeTy
       if (limits !== undefined) evaluation.limits = limits;
       if (tableLimits !== undefined) evaluation.tableLimits = tableLimits;
       const found = await resolveExactly(resolve, pinned, evaluation, ctx.signal);
+      ctx.recordEvidence?.('dependency', { build: RULES_BUILD, resolved: found.resolved, limits, tableLimits });
       const fields = Object.keys(found.resolved.definition.inputSchema.fields);
 
       const matched: Item[] = [];
@@ -205,6 +207,7 @@ export function createRuleEvaluateNode(options: RuleEvaluateNodeOptions): NodeTy
           );
         }
         const { value: _decided, ...recorded } = result;
+        ctx.recordEvidence?.('decision', { index, input, result: recorded });
         const routed: Item = {
           ...item,
           json: { ...item.json, [resultField]: recorded as unknown as JsonValue },
@@ -340,4 +343,26 @@ function listIssues(issues: readonly DecisionIssue[]): string {
   });
   const more = issues.length > MAX_LISTED_ISSUES ? `; and ${issues.length - MAX_LISTED_ISSUES} more` : '';
   return listed.join('; ') + more;
+}
+
+/** Re-evaluate an archived dependency using the normal pin checks, without consulting the host. */
+export function createRecordedRuleNode(evidence: readonly unknown[]): NodeType {
+  type Record = Omit<RuleEvaluateNodeOptions, 'resolve'> & { build: string; resolved: ResolvedDefinition };
+  const records = new Map<string, Record>();
+  for (const entry of evidence as Record[]) {
+    const { id, revision } = entry.resolved.definition;
+    const key = JSON.stringify([id, revision]);
+    if (entry.build !== RULES_BUILD || (records.has(key) && JSON.stringify(records.get(key)) !== JSON.stringify(entry)))
+      throw new Error('Rule evaluator or definition differs');
+    records.set(key, entry);
+  }
+  return {
+    ...createRuleEvaluateNode({ resolve: () => undefined }),
+    execute(ctx) {
+      const { id, revision } = readReference(ctx);
+      const record = records.get(JSON.stringify([id, revision]));
+      if (!record) throw new Error('Missing rule evidence');
+      return createRuleEvaluateNode({ ...record, resolve: () => record.resolved }).execute!(ctx);
+    },
+  };
 }

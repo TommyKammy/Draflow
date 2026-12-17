@@ -206,7 +206,7 @@ export class PostgresDatabase {
         // The default also supplies identities when importing Phase 6 active rows.
         this.raw(`ALTER TABLE active ADD COLUMN registration text NOT NULL DEFAULT gen_random_uuid()::text;
           UPDATE ledger_version SET version=2`);
-      } else if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12)
+      } else if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11 && version !== 12 && version !== 13)
         throw Error('Unsupported shared ledger version');
       if (Number(version) < 3) {
         this.raw(identifiers(operatorSchema + postgresReviewClock + seedReviewClock));
@@ -267,6 +267,9 @@ export class PostgresDatabase {
           ADD COLUMN IF NOT EXISTS operationEvent TEXT;
           CREATE UNIQUE INDEX IF NOT EXISTS operationDelivery ON deliveries(operationEvent) WHERE operationEvent IS NOT NULL;
           UPDATE ledger_version SET version=12;`));
+      }
+      if (Number(version) < 13) {
+        this.raw(identifiers('ALTER TABLE runs ADD COLUMN IF NOT EXISTS decisionRef TEXT; UPDATE ledger_version SET version=13;'));
       }
       // PostgreSQL worker coordination only, like leases. No business payload is stored here.
       // A terminal decision can arrive independently while its query is in backoff.

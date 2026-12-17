@@ -7,7 +7,7 @@
  * docs/rules-r1b-plan.md and docs/adr/0005-decision-tables-publication.md section 10.
  */
 
-export { createRuleEvaluateNode, RULE_EVALUATE_NODE_TYPE, RuleEvaluateError } from './node.js';
+export { createRuleEvaluateNode, createRecordedRuleNode, RULE_EVALUATE_NODE_TYPE, RuleEvaluateError } from './node.js';
 export type {
   RuleEvaluateErrorCode,
   RuleEvaluateNodeOptions,
