@@ -238,7 +238,7 @@ export class ExecutionLedger {
     this.history = {
       append: async (summary, detail) => this.#append(summary, detail),
       list: async (id, status) =>
-        this.#prepare(
+        this.#snapshot(
           `SELECT summary, detail IS NOT NULL AS hasDetail
         FROM history WHERE workflowId=? AND (? IS NULL OR status=?) ORDER BY startedAt DESC, rowid DESC`,
         )
@@ -276,7 +276,7 @@ export class ExecutionLedger {
       where += ' AND (startedAt,id)<(?,?)';
       values.push(before.startedAt, before.id);
     }
-    const rows = this.#prepare(
+    const rows = this.#snapshot(
       `SELECT summary, detail IS NOT NULL AS hasDetail FROM history WHERE ${where}
       ORDER BY startedAt DESC,id DESC LIMIT ?`,
     ).all(...values, size + 1);
@@ -311,6 +311,11 @@ export class ExecutionLedger {
       }
       return { cutoff, ids, deleted, hasMore: rows.length > size };
     });
+  }
+
+  // Only use this for a standalone read. Decisions followed by a write stay in #transaction.
+  #snapshot(sql: string) {
+    return this.shared ? this.shared.snapshot(sql) : this.#prepare(sql);
   }
 
   // Node 22 types leave SELECT results unknown. Every projection here uses SQLite column names.
@@ -1340,23 +1345,27 @@ export class ExecutionLedger {
       if (selected == null) throw new Error(`Inactive workflow: ${id}`);
       const revision = Number(selected);
       validate(revision);
-      const now = this.#now();
       const source: DeliverySource =
         ttl === null ? 'schedule' : event.mode === 'webhook' ? 'webhook' : 'trigger';
-      if (event.key !== undefined) {
-        const existing = this.#prepare(
-          `SELECT d.runId FROM deliveries d JOIN runs USING(runId)
-          WHERE d.workflowId=? AND d.triggerNodeId=? AND d.eventKey=? AND d.source=?
-          AND (d.expiresAt=? OR d.expiresAt>? OR runs.state IN ('queued','running','waiting','review','interrupted'))`,
-        ).get(id, trigger, event.key, source, noExpiry, now);
-        if (existing) {
-          this.#count('duplicate:delivery');
-          return String(existing.runId);
-        }
+      // Use one ledger timestamp for expiry and admission. A duplicate succeeds
+      // even at capacity and need not scan the queue. A null key never matches.
+      const admission = this.#prepare(
+        `WITH tick AS MATERIALIZED (SELECT ${this.shared?.clockSql ?? '?'} AS stamp),
+         candidate AS MATERIALIZED (
+           SELECT stamp, (SELECT d.runId FROM deliveries d JOIN runs USING(runId)
+             WHERE d.workflowId=? AND d.triggerNodeId=? AND d.eventKey=? AND d.source=?
+             AND (d.expiresAt=? OR d.expiresAt>tick.stamp
+                  OR runs.state IN ('queued','running','waiting','review','interrupted'))) AS existing FROM tick
+         )
+         SELECT stamp,existing,CASE WHEN existing IS NULL THEN
+           (SELECT COUNT(*) FROM runs WHERE state='queued') END AS queued FROM candidate`,
+      ).get(...(this.shared ? [] : [Date.now()]), id, trigger, event.key ?? null, source, noExpiry)!;
+      if (admission.existing != null) {
+        this.#count('duplicate:delivery');
+        return String(admission.existing);
       }
-      if (Number(this.#prepare("SELECT COUNT(*) AS n FROM runs WHERE state='queued'").get()!.n) >= capacity) {
-        throw new QueueFull();
-      }
+      if (Number(admission.queued) >= capacity) throw new QueueFull();
+      const now = Number(admission.stamp);
       const runId = randomUUID();
       // The queued ledger row is the work item. Neither record can exist alone.
       this.#prepare(
@@ -1382,17 +1391,17 @@ export class ExecutionLedger {
   }
 
   get(run: string): Receipt | undefined {
-    return this.#prepare(`SELECT ${fields} FROM runs WHERE runId=?`).get(run) as unknown as
+    return this.#snapshot(`SELECT ${fields} FROM runs WHERE runId=?`).get(run) as unknown as
       | Receipt
       | undefined;
   }
 
   byEvent(workflowId: string, triggerNodeId: string, eventKey: string, source?: DeliverySource) {
-    const delivery = this.#prepare(
-      `SELECT runId FROM deliveries WHERE workflowId=? AND triggerNodeId=? AND eventKey=?
-        AND (? IS NULL OR source=?) ORDER BY rowid DESC LIMIT 1`,
-    ).get(workflowId, triggerNodeId, eventKey, source ?? null, source ?? null);
-    return delivery && this.get(String(delivery.runId));
+    return this.#snapshot(
+      `SELECT ${fields} FROM runs WHERE runId=(
+        SELECT runId FROM deliveries WHERE workflowId=? AND triggerNodeId=? AND eventKey=?
+        AND (? IS NULL OR source=?) ORDER BY rowid DESC LIMIT 1)`,
+    ).get(workflowId, triggerNodeId, eventKey, source ?? null, source ?? null) as unknown as Receipt | undefined;
   }
 
   /** Called inside the admission transaction, so rejected test requests leave no durable draft. */
@@ -3153,8 +3162,9 @@ export class ExecutionLedger {
 
   #recoverOwned() {
     this.#purgeRecovery();
-    for (const row of this.#prepare("SELECT runId FROM runs WHERE state='running'").all()) {
-      if (this.shared && !this.shared.expired(String(row.runId))) continue;
+    const abandoned =
+      this.shared?.unleasedRuns() ?? this.#prepare("SELECT runId FROM runs WHERE state='running'").all();
+    for (const row of abandoned) {
       const r = this.get(String(row.runId))!;
       if (
         this.#prepare(
@@ -3207,15 +3217,16 @@ export class ExecutionLedger {
   }
 
   stats() {
-    const row = this.#prepare(
+    const row = this.#snapshot(
       `SELECT COUNT(*) FILTER(WHERE state='queued') AS queued,
+      ${this.shared?.clockSql ?? 'NULL'} AS stamp,
       MIN(acceptedAt) FILTER(WHERE state='queued') AS oldest,
       COUNT(*) FILTER(WHERE state='waiting') AS waiting,
       COUNT(*) FILTER(WHERE state='review') AS review,
       COUNT(*) FILTER(WHERE state='interrupted') AS interrupted,
       COUNT(*) FILTER(WHERE state='finished' AND outcome='error') AS failed FROM runs`,
     ).get()!;
-    const oldestQueuedMs = row.oldest === null ? 0 : this.#now() - Number(row.oldest);
+    const oldestQueuedMs = row.oldest === null ? 0 : Number(row.stamp ?? this.#now()) - Number(row.oldest);
     return {
       queued: Number(row.queued),
       waiting: Number(row.waiting),

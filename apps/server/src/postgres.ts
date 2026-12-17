@@ -117,9 +117,11 @@ const schemaSql = ledgerTables
 const nowMs = 'floor(extract(epoch from clock_timestamp())*1000)::bigint';
 
 export class PostgresDatabase {
+  readonly clockSql = nowMs;
   readonly owner = randomUUID();
   readonly leaseMs: number;
   readonly schema: string;
+  readonly #beginSql: string;
   readonly lease = new AsyncLocalStorage<{ id: string; generation: number }>();
   readonly #port;
   readonly #worker;
@@ -145,6 +147,9 @@ export class PostgresDatabase {
       throw Error('Invalid shared rate account mapping');
     validateOrganization(options.organization);
     this.schema = 'df_' + createHash('sha256').update(options.organization).digest('hex').slice(0, 56);
+    // A single simple-query message takes the same transaction lock, including
+    // during bootstrap. The literal contains only the fixed prefix and hex digest.
+    this.#beginSql = `BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('${this.schema}',0))`;
     this.leaseMs = options.leaseMs ?? 15000;
     if (!Number.isSafeInteger(this.leaseMs) || this.leaseMs < 500) throw Error('Invalid lease interval');
     for (const value of [options.maxActiveRuns ?? 32, options.pollMs ?? 250, options.maxTargetRequests ?? 4])
@@ -273,8 +278,7 @@ export class PostgresDatabase {
     const deadline = performance.now() + 20000;
     while (Atomics.load(this.#signal, 0) === 0) {
       if (Atomics.wait(this.#signal, 0, 0, deadline - performance.now()) === 'timed-out') {
-        this.close();
-        queueMicrotask(() => this.onDisconnect?.());
+        this.#discard();
         throw Error('PostgreSQL unavailable; transaction outcome requires verification');
       }
     }
@@ -282,15 +286,30 @@ export class PostgresDatabase {
     if (!reply || reply.error) throw Error(reply?.error ?? 'PostgreSQL session failed');
     return reply;
   }
+  #discard() {
+    if (this.#closed) return;
+    this.close();
+    queueMicrotask(() => this.onDisconnect?.());
+  }
+  #abort(error: unknown): never {
+    // A transport timeout already closed the session. If rollback itself fails,
+    // the session cannot be reused and the original failure still matters.
+    if (!this.#closed) {
+      try {
+        this.rollback();
+      } catch {
+        this.#discard();
+      }
+    }
+    throw error;
+  }
   begin() {
-    this.raw('BEGIN');
-    this.#transaction = true;
     try {
-      this.raw('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [this.schema]);
+      this.raw(this.#beginSql);
+      this.#transaction = true;
       this.assertOwner();
-    } catch (e) {
-      this.rollback();
-      throw e;
+    } catch (error) {
+      this.#abort(error);
     }
   }
   commit() {
@@ -330,9 +349,8 @@ export class PostgresDatabase {
       const value = fn();
       this.commit();
       return value;
-    } catch (e) {
-      this.rollback();
-      throw e;
+    } catch (error) {
+      this.#abort(error);
     }
   }
   exec(sql: string) {
@@ -342,9 +360,20 @@ export class PostgresDatabase {
     throw Error('Unexpected ledger transaction command');
   }
   prepare(sql: string) {
+    return this.#statement(sql, false);
+  }
+  /** Only for explicitly selected, single-statement reads of committed data.
+   * A worker with a lease must still pass the ownership checks around its work. */
+  snapshot(sql: string) {
+    const { get, all } = this.#statement(sql, true);
+    return { get, all };
+  }
+  #statement(sql: string, snapshot: boolean) {
     const statement = querySql(sql);
     const query = (values: Value[]) =>
-      this.#transaction ? this.raw(statement, values) : this.atomic(() => this.raw(statement, values));
+      this.#transaction || (snapshot && !this.lease.getStore())
+        ? this.raw(statement, values)
+        : this.atomic(() => this.raw(statement, values));
     // SQLite exposes rowid only by explicit projection, and predicates as 0/1.
     const read = (values: Value[]) => {
       const rows = query(values).rows;
@@ -374,8 +403,13 @@ export class PostgresDatabase {
     return !!this.raw('SELECT 1 FROM leases WHERE id=$1 AND owner=$2 AND expires>' + nowMs, [id, this.owner])
       .rows.length;
   }
-  expired(id: string) {
-    return !this.raw('SELECT 1 FROM leases WHERE id=$1 AND expires>' + nowMs, [id]).rows.length;
+  // Recovery holds the schema lock throughout selection and repair. A missing
+  // lease (including an imported running row) is recoverable just like an expired one.
+  unleasedRuns() {
+    return this.raw(
+      `SELECT r."runId" FROM runs r WHERE r.state='running'
+       AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.id=r."runId" AND l.expires>${nowMs})`,
+    ).rows;
   }
   now() {
     return Number(this.raw('SELECT ' + nowMs + ' AS t').rows[0]!.t);
@@ -475,7 +509,9 @@ export class PostgresDatabase {
     });
   }
   close() {
+    if (this.#closed) return;
     this.#closed = true;
+    this.#transaction = false;
     this.#port.close();
     void this.#worker.terminate();
   }
