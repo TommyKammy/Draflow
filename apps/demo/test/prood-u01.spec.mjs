@@ -39,8 +39,12 @@ test('a request made and approved on screen shows each D-I5 state on the task un
     const runId = await started(context);
     await requester.reload();
     const reason = panel.getByText('Cannot answer: you are not assigned or do not have permission.', { exact: true });
-    await reason.scrollIntoViewIfNeeded();
-    await expect(reason).toBeInViewport({ ratio: 1 });
+    // The task pane can replace the approval section while the reload settles.
+    // Locate and scroll the current reason again if the previous one detached.
+    await expect(async () => {
+      await reason.scrollIntoViewIfNeeded({ timeout: 1000 });
+      await expect(reason).toBeInViewport({ ratio: 1, timeout: 1000 });
+    }).toPass({ timeout: 5000 });
 
     const approver = await context.page(browser, scene.approver);
     await approver.goto(app.urls.inbox);
