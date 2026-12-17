@@ -28,7 +28,9 @@ const words = {
   en: { running: 'Running', success: 'Success', error: 'Error', canceled: 'Canceled', disabled: 'Disabled', pinned: 'Pinned' },
   ja: { running: '実行中', success: '成功', error: 'エラー', canceled: '停止', disabled: '無効', pinned: 'ピン留め' },
 };
-const portY = (slot: number, total: number) => cardHeight * (slot + 1) / (total + 1);
+const portY = (slot: number, total: number) => total >= 4
+  ? cardHeight * (slot + 0.5) / total
+  : cardHeight * (slot + 1) / (total + 1);
 
 function anchor(card: Card, ref: NodePortRef, output: boolean): Point {
   const ports = output ? card.outputs : card.inputs;
@@ -111,9 +113,13 @@ export class CanvasScene {
       if (!hidden) this.include(node.position.x, node.position.y);
       if (!hidden) this.include(node.position.x + cardWidth, node.position.y + cardHeight);
       const previous = this.cards.get(node.id);
+      const type = registry.get(node.type, node.typeVersion);
+      if (!hidden && (type?.ports.outputs.length ?? 0) >= 4) {
+        // Reserve space for branch counters even when this is the last card in the flow.
+        this.include(node.position.x + cardWidth + 96, node.position.y);
+      }
       if (previous) previous.element.hidden = hidden;
       if (previous?.node === node) continue;
-      const type = registry.get(node.type, node.typeVersion);
       const inputs = type?.ports.inputs ?? [];
       const outputs = [...(type?.ports.outputs ?? [])];
       if (node.settings?.onError === 'errorOutput' && !outputs.some(p => p.type === 'error')) {
@@ -155,7 +161,7 @@ export class CanvasScene {
           element.append(dot);
           if (side === 'output' && ports.length > 1) {
             const tally = document.createElement('span');
-            tally.className = 'port-count';
+            tally.className = ports.length >= 4 ? 'port-count compact' : 'port-count';
             tally.style.top = dot.style.top;
             tally.dataset.port = port.type;
             tally.dataset.index = String(index);

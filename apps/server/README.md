@@ -126,7 +126,22 @@ Add a `draflow.schedule` v1 node and activate its published workflow. The Node h
 | Interval | `{"mode":"interval","intervalSeconds":60}` | Whole seconds from 1 to 31536000. The first occurrence is one interval after activation; later occurrences retain that phase. |
 | Cron | `{"mode":"cron","cron":"30 9 * * 1","timezone":"Asia/Tokyo"}` | Every Monday at 09:30 in Tokyo. The five fields are minute, hour, day of month, month and weekday (Sunday = 0). |
 
-Cron v1 accepts a numeric minute (0–59); each other field accepts one number or `*`. Choose either a day of month or a weekday when restricting the day. Use interval mode for recurring sub-hour periods. A named IANA zone is required. A nonexistent local minute is skipped at a forward clock change; a repeated local minute has one firing at its first occurrence. Invalid schedules reject activation and preserve the previous revision.
+Cron v1 accepts five fields and an explicit IANA time zone. Each field supports
+`*`, a number, a comma-separated list, an inclusive ascending range or a step
+on a wildcard or range. Months and weekdays also accept case-insensitive
+three-letter names (`JAN`–`DEC`, `SUN`–`SAT`). Sunday is 0 or 7. Leave either
+day of month or weekday as `*`. Expressions are limited to 1024 characters.
+
+| Expression | Local firing times |
+| --- | --- |
+| `*/15 9-17 * * MON-FRI` | Weekdays every quarter hour from 09:00 through 17:45 |
+| `0,30 8-12/2 * * 1,3,5` | At the hour and half hour during 08, 10 and 12 on Monday, Wednesday and Friday |
+| `0 9 1 JAN,APR,JUL,OCT *` | At 09:00 on the first day of each quarter |
+
+A nonexistent local minute is skipped at a forward clock change. A repeated
+local minute fires once at its first occurrence. Invalid schedules reject
+activation and preserve the previous revision. Existing single-value and
+wildcard schedules resume from their stored cursors without migration.
 
 Scheduled delivery keys stay reserved with their receipts across deactivation and restart, including when the wall clock moves backwards. The deduplication window for ordinary incoming events still applies to those events. The next due instant is persistent. Advancing it and admitting work share one SQLite transaction. After downtime, each active schedule admits only the **latest** missed occurrence and resumes its original cadence. A full queue retains the cursor and retries, coalescing newly missed times by the same rule. Repeating activation of the same revision preserves its schedule. Switching revisions or reactivating after deactivation starts a new schedule from that activation time. Previously accepted jobs keep their original revision.
 

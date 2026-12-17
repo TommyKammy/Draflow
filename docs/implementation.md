@@ -14,7 +14,7 @@
 | グラフ | 上流・下流、トポロジカル順、サイクル検出、到達判定 |
 | 式 | 字句解析、構文解析、評価、`{{ }}` テンプレート、データプロキシ、拡張関数、日付 |
 | 実行 | スタック、waiting（複数入力）、runIndex、リトライ、エラー 3 モード、ピン、無効化、executeOnce、部分実行、実行制限 |
-| ノード | Manual / NoOp / Set / If / Filter / Merge / HTTP Request |
+| ノード | Manual / NoOp / Set / If / Filter / Switch / Sort / Limit / Remove Duplicates / Merge / HTTP Request など |
 | 永続化 | JSON の読み書き、検証、デフォルト適用 |
 | テスト | 140 tests（Phase 1 完了時点、core 112 / nodes 28） |
 | サイズ | core 38.5 KB gzip + nodes 8.1 KB gzip = **46.6 KB gzip** |
@@ -210,6 +210,17 @@ const result = await engine
 
 - 条件に合う Item だけ出力。
 - If と同じ条件モデル。
+
+### Switch / Sort / Remove Duplicates / Limit
+
+デモの[優先度で振り分け](../apps/demo/public/priority.json)を開いて実行すると、問い合わせ6件から同じ ID の最高点を残し、上位4件を条件別に確認できる。ブラウザでは手動で1回実行する。Node ホストで公開して有効化すると、東京時間の平日 9:00〜17:45 に15分間隔で起動する。[Cron の書式と再起動時の動作](../apps/server/README.md#scheduled-triggers)も参照。
+
+- `draflow.switch` は `case1`、`case2`、`case3` を If v2 と同じ比較規則で順に判定する。空の条件は飛ばし、最初に一致した出力だけに送る。未一致は `main[3]` の「その他」に送る。各条件は AND / OR で最大20行まで指定できる。
+- `draflow.sort` は `fields` の指定順に `field` を `asc` または `desc` で安定ソートする。昇順では真偽値、数値、文字列の順に並べ、文字列は UTF-16 順で比較する。欠損値と null は昇順・降順とも末尾に置く。配列やオブジェクトを直接指定するとエラーになる。
+- `draflow.removeDuplicates` は同じ入力内で `fields` が一致する最初の1件を残す。指定したキーが欠けている場合はエラーになる。キー指定がなければ JSON 全体を比較し、オブジェクトのキー順は無視する。配列の順序と値の型は区別する。
+- `draflow.limit` は `keep` に `first` または `last`、`count` に0以上の整数を指定する。件数の式は先頭アイテムで1回評価し、末尾から残す場合も入力順を保つ。
+
+Sort と Remove Duplicates では入力からキーを挿入できる。手入力では `customer.id` や `prices[0]['unit cost']` が使える。各ノードは残したアイテムのバイナリと元の入力への対応を引き継ぐ。
 
 ### Merge
 

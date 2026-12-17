@@ -12,6 +12,10 @@ import { manualTriggerNode } from './manual.js';
 import { mergeNode } from './merge.js';
 import { noOpNode } from './noop.js';
 import { setNode } from './set.js';
+import { switchNode } from './switch.js';
+import { limitNode, removeDuplicatesNode, sortNode } from './rows.js';
+
+export { switchNode, limitNode, removeDuplicatesNode, sortNode };
 
 export { aggregateNode } from './aggregate.js';
 export { splitOutNode } from './split-out.js';
@@ -38,8 +42,12 @@ export const standardNodes: NodeType[] = [
   setNode,
   ifNode,
   ifNodeV2,
+  switchNode,
   filterNode,
   filterNodeV2,
+  sortNode,
+  limitNode,
+  removeDuplicatesNode,
   aggregateNode,
   splitOutNode,
   mergeNode,

@@ -24,6 +24,7 @@ export interface PublicationImpact {
 const localTypes = new Set([
   'draflow.manualTrigger', 'draflow.webhook', 'draflow.schedule', 'draflow.childInput',
   'draflow.set', 'draflow.noOp', 'draflow.if', 'draflow.filter', 'draflow.splitOut',
+  'draflow.switch', 'draflow.sort', 'draflow.limit', 'draflow.removeDuplicates',
   'draflow.aggregate', 'draflow.merge', 'draflow.wait', 'draflow.call', 'draflow.return',
 ]);
 const localNodes = new Set(standardNodes.filter((node) => localTypes.has(node.type)));

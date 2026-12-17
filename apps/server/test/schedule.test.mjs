@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { scheduleNode, webhookNode } from '@draflow/nodes';
+import { NodeRegistry } from '@draflow/core';
+import { scheduleNode, standardNodes, webhookNode } from '@draflow/nodes';
 import { NodeHost } from '../dist/host.js';
+import { latestDue, nextTime, scheduleFor } from '../dist/schedule.js';
 import { registry, until, workflow } from './fixture.mjs';
 
 function document(parameters, label = 'v1') {
@@ -223,6 +225,80 @@ test('cron applies local weekdays and month/day filters, including leap day', as
   assert.ok(f.receipt('2032-02-29T03:00:00Z'));
   assert.equal(f.receipt('2028-02-29T03:00:00Z'), undefined);
   await until(() => f.calls.length === 3);
+});
+
+test('the browser priority example runs on the first Monday slot after activation', async t => {
+  const flow = JSON.parse(readFileSync(new URL('../../demo/public/priority.json', import.meta.url)));
+  const f = setup(t, '2024-01-05T08:45:00Z', { registry: new NodeRegistry().registerAll(standardNodes) });
+  const revision = f.host.publish(flow);
+  f.host.activate(flow.id, revision);
+  f.advance('2024-01-07T23:59:59Z');
+  assert.equal(f.host.stats().queued, 0);
+  const monday = '2024-01-08T00:00:00.000Z';
+  f.advance(monday);
+  const receipt = f.host.byEvent(flow.id, 'timer', monday);
+  await until(() => f.host.receipt(receipt.runId).state === 'finished');
+  const detail = await f.host.history.get(flow.id, receipt.runId);
+  assert.deepEqual(detail.tasks.at(-1).task.output.main.map(items => items.map(item => item.json.data.id)),
+    [['A'], ['B'], ['E'], ['D']]);
+  assert.deepEqual(f.faults, []);
+});
+
+test('weekday ranges and stepped minutes keep the latest due slot across weekend downtime', async t => {
+  const f = setup(t, '2024-01-05T08:44:00Z');
+  f.install({ mode: 'cron', cron: '*/15 9-11,13-17 * JAN,MAR mon-fri', timezone: 'Asia/Tokyo' });
+  f.advance('2024-01-05T08:45:00Z');
+  assert.ok(f.receipt('2024-01-05T08:45:00Z'));
+  await until(() => f.calls.length === 1);
+  await f.host.close();
+  f.advance('2024-01-08T03:10:00Z');
+  f.reopen();
+  assert.ok(f.receipt('2024-01-08T02:45:00Z'));
+  assert.equal(f.receipt('2024-01-08T03:00:00Z'), undefined);
+  await until(() => f.calls.length === 2);
+  f.advance('2024-01-08T04:00:00Z');
+  assert.ok(f.receipt('2024-01-08T04:00:00Z'));
+  await until(() => f.calls.length === 3);
+  assert.deepEqual(f.faults, []);
+});
+
+const cronSpec = (cron, timezone = 'UTC') => scheduleFor({ parameters: { mode: 'cron', cron, timezone } });
+
+test('cron lists, ranges and steps normalize ordering, Sunday aliases and calendar limits', () => {
+  const next = (cron, after) => new Date(nextTime(cronSpec(cron), Date.parse(after))).toISOString();
+  assert.equal(next('45,0-30/15,15 9 * * 0,7,SUN', '2024-01-07T09:15:00Z'), '2024-01-07T09:30:00.000Z');
+  assert.equal(next('0 0 31 FEB,APR,MAY *', '2024-01-01T00:00:00Z'), '2024-05-31T00:00:00.000Z');
+  assert.equal(next('0 8-18/2 * JAN-MAR 1-5', '2024-03-29T18:00:00Z'), '2025-01-01T08:00:00.000Z');
+  assert.equal(next('* * * * *', '2024-01-01T01:59:59.999Z'), '2024-01-01T02:00:00.000Z');
+  assert.deepEqual(cronSpec('30 9 * * 1'), { timezone: 'UTC', minute: 30, hour: 9, day: null, month: null, weekday: 1 });
+});
+
+test('dense schedules skip gaps and never repeat a minute during a fold, including the exact rollback', () => {
+  const spec = cronSpec('*/10 * * * *', 'America/New_York');
+  const next = time => new Date(nextTime(spec, Date.parse(time))).toISOString();
+  const latest = time => new Date(latestDue(spec, 0, Date.parse(time))).toISOString();
+  assert.equal(next('2024-03-10T06:50:00Z'), '2024-03-10T07:00:00.000Z');
+  assert.equal(latest('2024-03-10T07:04:00Z'), '2024-03-10T07:00:00.000Z');
+  for (const time of ['2024-11-03T05:50:00Z', '2024-11-03T06:00:00Z', '2024-11-03T06:35:00Z']) {
+    assert.equal(latest(time), '2024-11-03T05:50:00.000Z');
+    assert.equal(next(time), '2024-11-03T07:00:00.000Z');
+  }
+  const halfHour = cronSpec('* * * * *', 'Australia/Lord_Howe');
+  assert.equal(latestDue(halfHour, 0, Date.parse('2024-04-06T15:05Z')), Date.parse('2024-04-06T14:59Z'));
+  assert.equal(nextTime(halfHour, Date.parse('2024-04-06T15:05Z')), Date.parse('2024-04-06T15:30Z'));
+});
+
+test('invalid lists, ranges, dates and steps cannot replace an active schedule', async t => {
+  const f = setup(t, '2024-01-01T00:00:00Z');
+  const revision = f.install({ intervalSeconds: 5 });
+  for (const cron of ['*/0 * * * *', '*/99 * * * *', '60,0 * * * *', '0,,5 * * * *', '0 8-7 * * *',
+    '0 0 30,31 FEB *', '0 0 1-5 * MON', '0 0 * 0 *', '0 0 * * FOO', '0 0 * * 1-8',
+    '0 0 * * 1-', '0 0 * * *-2', '0 0 * * 1/2', '0 0 * * 1,', '0 0 * * * *']) {
+    assert.throws(() => f.install({ mode: 'cron', cron, timezone: 'UTC' }), /cron|weekday/i, cron);
+  }
+  f.advance('2024-01-01T00:00:05Z');
+  assert.equal(f.receipt('2024-01-01T00:00:05Z').revision, revision);
+  await until(() => f.calls.length === 1);
 });
 
 test('normal Node host timer automatically admits a published schedule', async (t) => {

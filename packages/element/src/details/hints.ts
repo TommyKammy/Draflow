@@ -14,9 +14,11 @@ export function renderHints(root: HTMLElement, hints: readonly TaskHint[] | unde
   root.hidden = !hints?.length;
   if (!hints?.length) return;
   const heading = document.createElement('h3');
-  heading.textContent = t(hints.some(h => h.code === 'condition') ? 'Condition results' : 'Notes');
+  heading.textContent = t(hints.some(h => h.code === 'condition' || h.code === 'switch') ? 'Condition results' : 'Notes');
   const list = document.createElement('ol');
-  for (const hint of hints.slice(0, shown)) list.append(hint.code === 'condition' ? condition(hint, node, t) : plain(hint));
+  for (const hint of hints.slice(0, shown)) {
+    list.append(hint.code === 'condition' || hint.code === 'switch' ? condition(hint, node, t) : plain(hint));
+  }
   root.append(heading, list);
   const notes = [
     hints.length > shown && t('{n} more').replace('{n}', String(hints.length - shown)),
@@ -37,7 +39,7 @@ function plain(hint: TaskHint) {
 
 function condition(hint: TaskHint, node: WorkflowNode | undefined, t: Translate) {
   const data = isPlainObject(hint.data) ? hint.data : undefined;
-  const conditions = Array.isArray(data?.conditions) ? data.conditions.filter(isPlainObject) : undefined;
+  const conditions = hint.code === 'switch' ? [] : Array.isArray(data?.conditions) ? data.conditions.filter(isPlainObject) : undefined;
   if (!data || !conditions) return plain(hint);
   const li = document.createElement('li');
   li.dataset.branch = String(data.branch ?? '');
@@ -45,6 +47,7 @@ function condition(hint: TaskHint, node: WorkflowNode | undefined, t: Translate)
   title.textContent = [t('Item') + ' ' + ((hint.itemIndex ?? 0) + 1), typeof data.branch === 'string' ? t(data.branch) : '']
     .filter(Boolean).join(' → ');
   li.append(title);
+  if (!conditions.length) return li;
   if (conditions.length > 1) li.append(' (' + t(data.combinator === 'or' ? 'or' : 'and') + ')');
   const raw = rawConditions(node);
   const rows = document.createElement('ul');
