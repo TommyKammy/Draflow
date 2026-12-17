@@ -191,6 +191,39 @@ const reasons = (host, id) => host.transitions(id).map((row) => row.reason).filt
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 // H-A10: queries are retried with backoff, and cancels are resent until confirmed (this file).
+test('shared workers serialize creation, status queries and cancellation for one approval',
+  { skip: !process.env.DRAFLOW_TEST_POSTGRES }, async (t) => {
+    const { open, remote, clock } = setup(t);
+    const host = open();
+    host.activate('approval', host.publish(flow));
+    const operationId = randomUUID();
+    const requestId = 'req-' + operationId;
+    let id;
+    async function hold(kind, start, result) {
+      let release;
+      remote.script[kind].push(new Promise(resolve => { release = resolve; }));
+      try {
+        start();
+        await until(() => remote.calls(kind).length > 0);
+        const peer = open(); // startup sweep while the first worker is still awaiting the port
+        await settle();
+        assert.equal(remote.calls(kind).length, 1, kind);
+        await peer.close();
+      } finally {
+        release(result);
+      }
+    }
+    await hold('create', () => {
+      id = host.accept('approval', 'a', { key: randomUUID(), items: [{ json: { operationId } }] });
+    }, { status: 'created', requestId });
+    await until(() => host.approvalBinding(id)?.createState === 'confirmed');
+    await hold('query', () => clock.advance(QUERY_MS), { status: 'pending' });
+    await until(() => Number(host.approvalBinding(id).queryAt) > clock.now());
+    await hold('cancel', () => host.cancel(id), { status: 'canceled' });
+    await until(() => host.approvalBinding(id)?.cancelState === 'confirmed');
+    assert.deepEqual(remote.log.map(([kind]) => kind), ['create', 'query', 'cancel']);
+  });
+
 test('nothing is queried before the query time, and a pending answer waits another interval', async (t) => {
   const { open, remote, clock } = setup(t);
   const host = open();
@@ -349,7 +382,7 @@ test('a cancel whose create outcome is unknown learns the request with the same 
 });
 
 test('a cancel the host has not confirmed is sent again after a restart', async (t) => {
-  const { open, remote } = setup(t);
+  const { open, remote, clock } = setup(t);
   let host = open();
   host.activate('approval', host.publish(flow));
   const operationId = 'op-' + randomUUID();
@@ -361,6 +394,13 @@ test('a cancel the host has not confirmed is sent again after a restart', async 
   await host.close();
 
   host = open();
+  if (process.env.DRAFLOW_TEST_POSTGRES) {
+    // The restarted worker observes the failed cancel's shared retry deadline.
+    clock.advance(999);
+    await settle();
+    assert.equal(remote.calls('cancel').length, 1);
+    clock.advance(1);
+  }
   await until(() => host.approvalBinding(id)?.cancelState === 'confirmed');
   const cancels = remote.calls('cancel');
   assert.equal(cancels.length, 2);

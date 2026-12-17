@@ -703,6 +703,40 @@ describe('standard nodes', () => {
     }
   });
 
+  it.each([[1], [1, -1]].map(values => ({ values })))(
+    'keeps the live path when an error edge into Merge is silent for $values', async ({ values }) => {
+      const wf = workflow([
+        node('s', 'draflow.manualTrigger', 'Start', 0),
+        node('i', 'draflow.if', 'If', 1, {
+          conditions: { conditions: [{ left: '={{ $json.id }}', operator: 'gt', right: 0 }] },
+        }),
+        node('a', 'draflow.noOp', 'A', 2),
+        { ...node('b', 'draflow.noOp', 'B', 2), settings: { onError: 'errorOutput' } },
+        node('join', 'draflow.merge', 'Merge', 3),
+        node('out', 'draflow.noOp', 'Out', 4),
+      ], [
+        connect('s', 'i'), connect('i', 'a'), connect('i', 'b', 'main', 1),
+        connect('a', 'join'), connect('b', 'join', 'error', 0, 1), connect('join', 'out'),
+      ]);
+      const result = await run(wf, seed(...values.map(id => ({ id }))));
+      expect(result.status).toBe('success');
+      expect(result.runData.join).toHaveLength(1);
+      expect(result.runData.out?.[0]?.output?.main?.[0]?.map(item => item.json)).toEqual([{ id: 1 }]);
+    },
+  );
+
+  it('orders ready joins by stable ID regardless of layout or default collation', async () => {
+    const join = (id: string, y: number) => ({ ...node(id, 'draflow.merge', id, 1), position: { x: 1, y } });
+    for (const y of [-1, 0, 1]) {
+      const wf = workflow([
+        node('s', 'draflow.manualTrigger', 'Start', 0), join('ä', y), join('z', 0),
+      ], ['ä', 'z'].flatMap(id => [connect('s', id), connect('s', id, 'main', 0, 1)]));
+      const result = await run(wf, seed({ id: 1 }));
+      expect(result.status).toBe('success');
+      expect(Object.keys(result.runData)).toEqual(['s', 'z', 'ä']);
+    }
+  });
+
   it('runs a merge when one input branch is empty', async () => {
     const wf = workflow(
       [

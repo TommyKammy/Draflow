@@ -68,6 +68,8 @@ export class MemoryRuntime {
     if (!workflow) throw new Error(`Unknown draft: ${id}`);
     assertValidWorkflow(workflow, this.#engine.registry);
     delete workflow.pinData;
+    workflow.settings ??= {};
+    workflow.settings.joinOrder ??= 'id-v1';
     const releases = this.#releases.get(id);
     let latest = 0;
     for (const revision of releases?.keys() ?? []) latest = Math.max(latest, revision);
@@ -80,6 +82,9 @@ export class MemoryRuntime {
   restore(snapshot: PublishedWorkflow): void {
     const publication = structuredClone(snapshot);
     const { revision, workflow } = publication;
+    // A pre-upgrade publication must finish with the ordering it was published with.
+    workflow.settings ??= {};
+    workflow.settings.joinOrder ??= 'canvas-v1';
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('Invalid publication revision');
     for (const node of workflow.nodes) {
       const installed = this.#engine.registry.get(node.type, node.typeVersion);

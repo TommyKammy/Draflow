@@ -52,6 +52,8 @@ export interface NodePortRef {
 }
 
 export interface WorkflowSettings {
+  /** Tie-break ready joins by UTF-16 node ID. canvas-v1 preserves pre-upgrade publications. */
+  joinOrder?: 'id-v1' | 'canvas-v1';
   timezone?: string;
   executionTimeout?: number;
   maxItemsPerNode?: number;

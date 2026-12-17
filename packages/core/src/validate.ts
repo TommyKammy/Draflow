@@ -19,6 +19,14 @@ export function validateWorkflow(
     });
   }
 
+  const joinOrder = workflow.settings?.joinOrder;
+  if (joinOrder !== undefined && joinOrder !== 'id-v1' && joinOrder !== 'canvas-v1') {
+    issues.push({
+      severity: 'error', code: 'INVALID_JOIN_ORDER', path: 'settings.joinOrder',
+      message: 'settings.joinOrder must be id-v1 or canvas-v1',
+    });
+  }
+
   for (const key of ['executionTimeout', 'maxItemsPerNode'] as const) {
     const value = workflow.settings?.[key];
     if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {

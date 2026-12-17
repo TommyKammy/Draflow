@@ -223,10 +223,11 @@ export class NodeHost {
   #poll?: ReturnType<typeof setInterval>;
   #worker: Promise<void> | undefined;
   #fault: Error | undefined;
-  /** In-process backoff for host port calls with an unknown outcome, by call and key. */
+  /** SQLite has one dispatcher. PostgreSQL workers share their backoff in the ledger. */
   readonly #hostRetry = new Map<string, { attempts: number; at: number }>();
   readonly #hostStop = new AbortController();
   #hostPass: Promise<void> | undefined;
+  #sweeping = false;
   #hostAgain = false;
   #cancelHostRetry: (() => void) | undefined;
 
@@ -1183,7 +1184,7 @@ export class NodeHost {
   #sweepHost() {
     const { approvals, commands } = this.options;
     if ((!approvals && !commands) || this.#stopping || this.#fault || !this.#executes()) return;
-    if (this.#hostPass) {
+    if (this.#sweeping) {
       this.#hostAgain = true;
       return;
     }
@@ -1194,15 +1195,49 @@ export class NodeHost {
       } while (this.#hostAgain && !this.#stopping && !this.#fault);
     };
     const shared = this.#ledger.shared;
+    // Install the guard before a port callback can synchronously request another sweep.
+    this.#sweeping = true;
     this.#hostPass = (shared ? shared.lease.exit(pass) : pass())
       .catch((error) => this.#workerFailed(error))
       .finally(() => {
+        this.#sweeping = false;
         this.#hostPass = undefined;
+        if (this.#hostAgain) this.#sweepHost();
       });
+  }
+
+  /** Hold one key through the caller's loop body (including awaits). A batch may
+   * have gone stale while a different key was being processed, so re-read under
+   * the lock. Create and cancel share a lock because cancellation can retry create. */
+  *#claimCalls<T>(
+    batch: T[],
+    kind: 'approval' | 'command',
+    keyOf: (row: T) => string,
+    reload: (key: string) => T | undefined,
+  ) {
+    const shared = this.#ledger.shared;
+    if (!shared) {
+      yield* batch;
+      return;
+    }
+    for (const candidate of batch) {
+      if (this.#stopping || this.#fault) return;
+      const key = keyOf(candidate);
+      const release = shared.tryHostCall(kind + ':' + key);
+      if (!release) continue;
+      try {
+        const current = reload(key);
+        if (current) yield current;
+      } finally {
+        release();
+      }
+    }
   }
 
   async #sweepHostBatch(approvals: ApprovalPort | undefined, commands: HostCommandPort | undefined) {
     const now = () => this.#scheduleClock.now();
+    const shared = this.#ledger.shared;
+    const getRetry = (key: string) => shared ? shared.hostRetry(key) : this.#hostRetry.get(key);
     const halted = () => this.#stopping || this.#fault !== undefined;
     const live = new Set<string>();
     let next = Infinity;
@@ -1214,7 +1249,7 @@ export class NodeHost {
       read: (value: unknown) => T | undefined,
     ): Promise<T | undefined> => {
       live.add(retryKey);
-      const retry = this.#hostRetry.get(retryKey);
+      const retry = getRetry(retryKey);
       if (retry && retry.at > now()) {
         next = Math.min(next, retry.at);
         return undefined;
@@ -1229,14 +1264,20 @@ export class NodeHost {
       if (result === undefined) {
         const attempts = (retry?.attempts ?? 0) + 1;
         const at = now() + Math.min(MAX_APPROVAL_RETRY_MS, 1000 * 2 ** (attempts - 1));
-        this.#hostRetry.set(retryKey, { attempts, at });
+        if (shared) shared.setHostRetry(retryKey, attempts, at);
+        else this.#hostRetry.set(retryKey, { attempts, at });
         next = Math.min(next, at);
-      } else this.#hostRetry.delete(retryKey);
+      } else if (retry) {
+        if (shared) shared.clearHostRetry(retryKey);
+        else this.#hostRetry.delete(retryKey);
+      }
       return result;
     };
 
     if (approvals) {
-      for (const { key, request } of this.#ledger.pendingApprovalCreates()) {
+      for (const { key, request } of this.#claimCalls(
+        this.#ledger.pendingApprovalCreates(), 'approval', row => row.key, key => this.#ledger.pendingApprovalCreates(key)[0],
+      )) {
         if (halted()) return;
         live.add('create:' + key);
         // A cancel saved since the list was read wins: the create is not sent.
@@ -1246,7 +1287,9 @@ export class NodeHost {
         if (outcome && this.#ledger.settleApprovalCreate(key, outcome)) this.#wake();
       }
 
-      for (const intent of this.#ledger.pendingApprovalCancels()) {
+      for (const intent of this.#claimCalls(
+        this.#ledger.pendingApprovalCancels(), 'approval', row => row.key, key => this.#ledger.pendingApprovalCancels(key)[0],
+      )) {
         if (halted()) return;
         const { key, runId } = intent;
         let requestId = intent.requestId;
@@ -1299,13 +1342,15 @@ export class NodeHost {
 
       const due = this.#ledger.dueApprovalQueries(now());
       const callsBeforeQueries = calls;
-      for (const binding of due) {
+      for (const binding of this.#claimCalls(
+        due, 'approval', row => row.key, key => this.#ledger.dueApprovalQueries(now(), key)[0],
+      )) {
         if (halted()) return;
         const { key, runId, requestId } = binding;
         const answer = await attempt('query:' + key, (signal) => approvals.query(requestId, signal), approvalQueryOutcome);
         if (halted()) return;
         if (!answer) {
-          const retry = this.#hostRetry.get('query:' + key);
+          const retry = getRetry('query:' + key);
           if (retry) this.#ledger.deferApprovalQuery(key, runId, retry.at);
           continue;
         }
@@ -1343,7 +1388,9 @@ export class NodeHost {
       // ID, so the host answers from what it stored.
       const due = this.#ledger.dueHostCommands(now());
       const callsBeforeCommands = calls;
-      for (const command of due) {
+      for (const command of this.#claimCalls(
+        due, 'command', row => row.commandId, key => this.#ledger.dueHostCommands(now(), key)[0],
+      )) {
         if (halted()) return;
         const { type, commandId } = command;
         let outcome: SettledHostCommandOutcome | undefined;
@@ -1358,7 +1405,7 @@ export class NodeHost {
           );
           if (halted()) return;
           if (!known) {
-            const retry = this.#hostRetry.get('command-result:' + commandId);
+            const retry = getRetry('command-result:' + commandId);
             if (retry) this.#ledger.deferHostCommand(commandId, retry.at);
             continue;
           }
@@ -1378,7 +1425,7 @@ export class NodeHost {
           );
           if (halted()) return;
           if (!outcome) {
-            const retry = this.#hostRetry.get('command:' + commandId);
+            const retry = getRetry('command:' + commandId);
             if (retry) this.#ledger.deferHostCommand(commandId, retry.at);
             continue;
           }
