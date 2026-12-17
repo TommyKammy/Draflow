@@ -315,6 +315,56 @@ publishes its cooldown for other workers. A permit expires with a lost owner.
 An upstream request already in flight can outlive that lease. Choose a lease
 that accommodates normal application and database stalls.
 
+### Shared ledger performance
+
+Each host uses a synchronous bridge to a PostgreSQL session on an I/O thread.
+Calls still block the calling Node.js thread. Run separate intake, worker and
+scheduler processes when a slow call must not delay another role's timers.
+
+Standalone receipt, event, stats and history-list/page queries use one PostgreSQL
+statement each. They see committed data without waiting for the organization's
+advisory lock. A reader may see the previous state while a writer is still working.
+Reads inside a transaction stay on that transaction. Lease-bound worker calls
+keep the generation checks. Writes and multi-step operator decisions still take
+the organization lock. Admission checks expiry and queue capacity together,
+using the database clock. Recovery selects all running rows missing a live
+lease under the same lock before repairing them.
+
+If rollback fails, the host discards the session and surfaces the original error.
+A bridge timeout can leave the outcome of a commit unknown. After reconnecting,
+look up the receipt and use the original delivery key when retrying.
+
+To measure the synchronous paths, build the server and set `DRAFLOW_TEST_POSTGRES`
+to a **disposable** PostgreSQL database. Run `node apps/server/test/postgres-bench.mjs`.
+The script leaves test organizations in that database. It reports calls to the
+database worker per operation, elapsed p50/p95 in milliseconds and combined
+operations per second. The 2 ms scenario adds a fixed wait per request in the
+benchmark process to model round-trip costs, including time inside transactions.
+It does not simulate packet loss or an actual remote network.
+
+Each intake runs five warm-up cycles and 40 measured cycles in one shared
+organization. A cycle admits a unique event, reads its receipt and event key,
+then requests stats and an empty history page. No worker drains the queue.
+A separate scenario measures 40 recovery polls with 32 running jobs and live
+leases. The table gives the median of three alternating runs per build on a
+local Docker PostgreSQL 18.4 instance with Node.js 26.13.0. The baseline is
+`1657360`. Results depend on the host, database and workload.
+
+| Intakes | Added delay per request | Mixed operations/s before → after | Admission p95 ms | Receipt p95 ms | Event lookup p95 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 ms | 543 → 894 | 4.17 → 4.68 | 1.36 → 0.68 | 2.64 → 0.73 |
+| 4 | 0 ms | 706 → 1,534 | 14.61 → 14.42 | 11.22 → 0.69 | 7.41 → 0.76 |
+| 1 | 2 ms | 46 → 130 | 38.64 → 26.76 | 14.96 → 3.85 | 30.31 → 4.04 |
+| 4 | 2 ms | 81 → 247 | 114.31 → 72.74 | 92.70 → 3.79 | 61.62 → 3.84 |
+
+The five operations used 31 database requests per cycle before and 11 after.
+Recovery went from 38 to 5 requests per poll, with p95 falling from 15.21 to
+1.76 ms locally and from 141.91 to 17.75 ms with added delay. Single-intake
+admission p95 increased by 0.51 ms in the local sample. Recheck on the intended
+deployment, especially for workloads dominated by writes. CI checks request
+counts, visibility under contention, lease ownership and error handling in
+[`postgres.test.mjs`](test/postgres.test.mjs).
+
 ### Move a Phase 6 SQLite ledger
 
 1. Stop the original host and pause new admissions. Keep a backup of the closed

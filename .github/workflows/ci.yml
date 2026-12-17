@@ -102,7 +102,7 @@ jobs:
       - run: node --test apps/server/test/automation.test.mjs apps/server/test/automation-wait.test.mjs
         env:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
-      - run: node --test --test-concurrency=1 apps/server/test/shared.test.mjs apps/server/test/distributed.test.mjs
+      - run: node --test --test-concurrency=1 apps/server/test/postgres.test.mjs apps/server/test/shared.test.mjs apps/server/test/distributed.test.mjs
         env:
           DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
       - run: node --test apps/server/test/compensation.test.mjs
