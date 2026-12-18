@@ -82,14 +82,17 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     page.on('request', (req) => {
       if (req.resourceType() === 'script') scripts.push(new URL(req.url()).pathname);
     });
-    const studio = (tab) => tab.getByRole('region', { name: 'Automation Studio' });
+    const studio = (tab) => tab.getByTestId('automation-studio');
     const history = (tab) => tab.getByRole('region', { name: 'Execution history' });
-    const status = (tab) => studio(tab).getByRole('status');
+    const status = (tab) => tab.getByTestId('automation-status');
+    const showHistory = async (tab) => {
+      await tab.getByTestId('automation-history-toggle').press('Enter');
+      await expect(history(tab)).toBeVisible();
+    };
 
     // Both tabs stay off Prood's live event stream. A live update re-renders the history
     // panel: it would take the decision buttons away from the tab that has not decided yet,
-    // or the focus from a button between focusing and pressing it. The history is refreshed
-    // with its Refresh button instead.
+    // or the focus from a button between focusing and pressing it. Each tab loads its own history.
     await page.context().route('**/api/v1/workspaces/*/events*', (route) => route.abort());
 
     // The standalone editor's route now opens the project's Automation view.
@@ -98,7 +101,7 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     await expect(page).toHaveURL(/[?&]view=automation(&|$)/);
     await expect(page.getByRole('tab', { name: 'Automation' })).toHaveAttribute('aria-selected', 'true');
     const ui = studio(page);
-    await expect(ui.getByRole('button', { name: 'Test & preview' })).toBeEnabled();
+    await expect(ui.getByTestId('automation-btn-preview')).toBeEnabled();
 
     // When a task moves to In Progress, assign it to the manager, undoably.
     await ui.getByRole('textbox', { name: 'Rule name' }).fill('review');
@@ -107,22 +110,22 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     await expect(ui.getByRole('combobox', { name: 'To', exact: true })).toHaveValue(project.statuses[1].id);
     await ui.getByRole('combobox', { name: 'Field' }).press('a');
     await expect(ui.getByRole('combobox', { name: 'Field' })).toHaveValue('assigneeId');
-    await ui.getByRole('combobox', { name: 'Set value' }).press('m');
-    await expect(ui.getByRole('combobox', { name: 'Set value' })).toHaveValue(user);
+    await ui.getByTestId('automation-action-value').press('m');
+    await expect(ui.getByTestId('automation-action-value')).toHaveValue(user);
     await expect(ui.getByRole('checkbox', { name: 'Allow conditional undo' })).toBeChecked();
-    await expect(ui.getByRole('combobox', { name: 'Sample task for dry-run' })).toHaveValue(task.id);
+    await expect(ui.getByTestId('automation-sample-task')).toHaveValue(task.id);
 
     // The test run writes nothing.
     const before = await db.uow.run((r) => r.outbox.listByWorkspace(workspace));
-    await ui.getByRole('button', { name: 'Test & preview' }).press('Enter');
+    await ui.getByTestId('automation-btn-preview').press('Enter');
     await expect(status(page)).toHaveText('Dry-run and pre-publish review ready.');
-    const dryRun = ui.getByRole('region', { name: 'Dry-run simulation' });
+    const dryRun = ui.getByTestId('automation-dry-run-panel');
     await expect(dryRun).toContainText('Dry-run · 0 writes performed');
-    await expect(dryRun).toContainText('prepared');
+    await expect(dryRun.getByTestId('automation-dry-run-status')).toHaveAttribute('title', /^prepared /);
     expect(await db.uow.run((r) => r.outbox.listByWorkspace(workspace))).toEqual(before);
     expect(await db.kysely.selectFrom('automation_deliveries').selectAll().execute()).toHaveLength(0);
 
-    await ui.getByRole('button', { name: 'Delegate and publish' }).press('Enter');
+    await ui.getByTestId('automation-btn-publish').press('Enter');
     await expect(status(page)).toHaveText('Published review (revision 1).');
     await expect(ui.getByRole('button', { name: 'review (v1)' })).toBeVisible();
 
@@ -142,7 +145,7 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     ).toBe('applied');
 
     // The run is in the history of the rule's events and of the task.
-    await history(page).getByRole('button', { name: 'Refresh' }).press('Enter');
+    await showHistory(page);
     const run = (tab) => history(tab).getByRole('listitem').filter({ hasText: 'review #1' });
     await expect(run(page)).not.toHaveCount(0);
     await history(page).getByRole('combobox', { name: 'Filter by task' }).selectOption(task.id);
@@ -152,6 +155,7 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
     // the other is refused.
     const second = await page.context().newPage();
     await second.goto(page.url());
+    await showHistory(second);
     await history(second).getByRole('combobox', { name: 'Filter by task' }).selectOption(task.id);
     await expect(run(second).getByRole('button', { name: 'Undo' })).toBeVisible();
     const decisions = [page, second].map((tab) =>
@@ -170,11 +174,12 @@ test('project manager tests a reviewer rule, publishes, decides one run from two
       1,
     );
     await second.close();
+    await page.getByTestId('automation-history-toggle').press('Enter');
 
-    await ui.getByRole('button', { name: 'Stop rule' }).press('Enter');
+    await ui.getByTestId('automation-btn-stop').press('Enter');
     await expect(status(page)).toHaveText('Stopped review (revision 2).');
     await expect(ui.getByRole('button', { name: 'review (v2 · Stopped)' })).toBeVisible();
-    await expect(ui.getByRole('button', { name: 'Stop rule' })).toHaveCount(0);
+    await expect(ui.getByTestId('automation-btn-stop')).toHaveCount(0);
     expect(scripts).not.toContain('/automation/studio.js');
   } finally {
     if (server)

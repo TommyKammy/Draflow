@@ -24,7 +24,9 @@ export class SqliteDecisionArchive implements DecisionArchive {
     // Pre-create private files. SQLite otherwise inherits the process umask.
     if (path !== ':memory:') closeSync(openSync(path, 'a', 0o600));
     this.#db = new DatabaseSync(path);
-    this.#db.exec(`PRAGMA secure_delete=ON;
+    // Local replicas may briefly contend while inserting a snapshot or pruning.
+    this.#db.exec(`PRAGMA busy_timeout=250;
+      PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS decisions(digest TEXT PRIMARY KEY, document TEXT NOT NULL, expiresAt INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS decisionExpiry ON decisions(expiresAt)`);
   }

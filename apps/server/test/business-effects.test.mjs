@@ -118,6 +118,13 @@ test(
       assert.equal(child.signal, 'SIGKILL', child.stderr?.toString());
       const prior = await db.uow.run((r) => r.automation.receipt(workspace, run));
       assert.equal(!!prior, phase !== 'before-commit');
+      if (work.lookupBusinessReceipt) {
+        const receipt = await work.lookupBusinessReceipt({
+          organization: workspace, project: project.id, event, rule: 'assign', revision: 1, run,
+        });
+        assert.deepEqual(receipt, { status: prior ? 'applied' : 'review' });
+        assert.deepEqual(await db.uow.run(r => r.automation.receipt(workspace, run)), prior);
+      }
       if (prior) unwrap(await work.updateTask(actor, task.id, { assigneeId: null }));
       host = open();
       await until(() => host.receipt(run).outcome === 'success');

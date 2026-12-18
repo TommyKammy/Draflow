@@ -118,13 +118,27 @@ test(
     await host.close();
     host = open();
     now += 10;
-    assert.equal(
-      await deliverNext(deps, workspace, (d) => {
-        assert.equal(host.acceptBusiness(d), run);
-        return run;
-      }),
-      true,
-    );
+    // Exercise Prood's actual HTTP dispatcher against a test-only adapter. A 2xx
+    // without a durable ID must leave the outbox unconfirmed, even after restart.
+    const { createDraflowHttpDispatcher } = await load('apps/worker/dist/draflow-client.js');
+    const replies = [];
+    const dispatch = createDraflowHttpDispatcher({
+      baseUrl: 'https://bridge.test', serviceToken: 'test-service',
+      fetch: async (url, init) => {
+        assert.equal(url, 'https://bridge.test/api/v1/prood/deliveries');
+        assert.equal(init.method, 'POST');
+        assert.equal(new Headers(init.headers).get('authorization'), 'Bearer test-service');
+        const delivery = JSON.parse(init.body);
+        assert.equal(delivery.organization, workspace);
+        const runId = host.acceptBusiness(delivery);
+        replies.push(runId);
+        return Response.json(replies.length === 1 ? {} : { runId }, { status: 202 });
+      },
+    });
+    await assert.rejects(deliverNext(deps, workspace, dispatch, 5), { code: 'DRAFLOW_MISSING_RECEIPT', retryable: true });
+    now += 10;
+    assert.equal(await deliverNext(deps, workspace, dispatch), true);
+    assert.deepEqual(replies, [run, run]);
     assert.equal((await work.prepareAutomation(workspace, event, 'r', run, neighbor.id, 1)).status, 'denied');
     assert.equal((await work.prepareAutomation(other, event, 'r', run, project.id, 1)).status, 'denied');
     assert.equal(

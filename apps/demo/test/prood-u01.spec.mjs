@@ -30,7 +30,18 @@ test('a request made and approved on screen shows each D-I5 state on the task un
 
     const requester = await context.page(browser, scene.requester);
     await requester.setViewportSize({ width: 375, height: 812 });
+    const expandRequests = async () => {
+      // A reload can replace the entire pane. Resolve the group on each attempt.
+      await expect(async () => {
+        const group = requester.locator('details[data-pane-group="requests"]');
+        await expect(group).toBeVisible({ timeout: 1000 });
+        if (await group.getAttribute('open') === null)
+          await group.locator(':scope > summary').click({ timeout: 1000 });
+        await expect(group).toHaveJSProperty('open', true, { timeout: 1000 });
+      }).toPass({ timeout: 5000 });
+    };
     await requester.goto(app.urls.task);
+    await expandRequests();
     await requester.getByRole('button', { name: 'Request due date change' }).click();
     await requester.getByLabel('New due date').fill(value);
     await requester.getByRole('button', { name: 'Submit request' }).click();
@@ -38,6 +49,7 @@ test('a request made and approved on screen shows each D-I5 state on the task un
     await expect(panel).toContainText(SHOWN.pending);
     const runId = await started(context);
     await requester.reload();
+    await expandRequests();
     const reason = panel.getByText('Cannot answer: you are not assigned or do not have permission.', { exact: true });
     // The task pane can replace the approval section while the reload settles.
     // Locate and scroll the current reason again if the previous one detached.
@@ -54,6 +66,7 @@ test('a request made and approved on screen shows each D-I5 state on the task un
 
     // The decision is not taken yet: approved, but the due date is not updated.
     await requester.reload();
+    await expandRequests();
     await expect(panel).toContainText(SHOWN.approved);
     expect((await kit.record(tenantId)).subject).toBe(before.subject);
 
@@ -63,6 +76,7 @@ test('a request made and approved on screen shows each D-I5 state on the task un
     await until(() => worker.host.receipt(runId).state === 'review');
     expect((await kit.record(tenantId)).subject).toBe(value);
     await requester.reload();
+    await expandRequests();
     await expect(panel).toContainText(SHOWN.unreflected);
 
     // The operator resends it; the run records the reflection with Prood.
@@ -70,6 +84,7 @@ test('a request made and approved on screen shows each D-I5 state on the task un
     expect(worker.host.reconcile(runId, unsent.key, 'notApplied')).toBe(true);
     await finished(context, runId);
     await requester.reload();
+    await expandRequests();
     await expect(panel).toContainText(SHOWN.reflected);
   } finally {
     await context.close?.();
