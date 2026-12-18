@@ -30,9 +30,12 @@ jobs:
       - name: Acceptance matrix cites its evidence (docs/acceptance.md)
         run: pnpm acceptance:check
       - run: pnpm test
-      - run: pnpm build
-      - name: Packed packages install into an empty host
-        run: pnpm package:check
+      - name: Build, test packed packages in empty hosts and verify release assets
+        run: |
+          pnpm release:prepare
+          version=$(node -p "require('./package.json').version")
+          cd "release-dist/v$version"
+          sha256sum --check SHA256SUMS
       - run: node examples/run-workflow.mjs
       - run: pnpm size
       - run: pnpm bench:expression

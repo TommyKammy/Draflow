@@ -55,7 +55,7 @@ Vite が表示した URL を開く。「ワークフローを選択」で選び�
 
 ## パッケージを入手する
 
-Draflow はまだ npm に公開していない。リポジトリの外のホストでは、このリポジトリでパッケージを tarball にしてからインストールする。
+Draflow v0.1.0 は GitHub Releases 向けの Developer Preview。npm レジストリへの公開は予定に含めていない。[配布物の照合とインストール手順](release.md)を参照。ソースからホスト用の tarball を作る場合は、リポジトリのルートで次を実行する。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -63,10 +63,14 @@ pnpm build
 pnpm pack:packages
 ```
 
-`packages-dist/` に5つの tarball ができる。ホストのプロジェクトで、そのすべてをまとめてインストールする。
+`packages-dist/` に下表の12パッケージと、独立した開発用の適合試験キット `@draflow/host-conformance` ができる。キットは公開用の配布物に含めない。以下は基本の5パッケージを空のホストに入れる例。拡張を使う場合は、その依存先も含めて同じ版をまとめて指定する。
 
 ```sh
-npm install /path/to/Draflow/packages-dist/draflow-*.tgz
+DIST=/path/to/Draflow/packages-dist
+npm install --offline --no-audit --no-fund \
+  "$DIST/draflow-core-0.1.0.tgz" "$DIST/draflow-nodes-0.1.0.tgz" \
+  "$DIST/draflow-runtime-0.1.0.tgz" "$DIST/draflow-storage-0.1.0.tgz" \
+  "$DIST/draflow-element-0.1.0.tgz"
 ```
 
 | パッケージ | 用途 | 実行時の依存 |
@@ -76,10 +80,17 @@ npm install /path/to/Draflow/packages-dist/draflow-*.tgz
 | `@draflow/runtime` | 公開とトリガー発火（メモリ内） | `@draflow/core` |
 | `@draflow/storage` | ワークフローと実行履歴のストア | `@draflow/core` |
 | `@draflow/element` | エディタ（Custom Element と関数 API） | `@draflow/core`, `@draflow/storage` |
+| `@draflow/rules` | ルール・決定表・状態遷移の評価 | なし |
+| `@draflow/rule-node` | Rule Evaluate ノード | `@draflow/core`, `@draflow/rules` |
+| `@draflow/rule-designer` | ルールと決定表の編集 | `@draflow/rules` |
+| `@draflow/human-task` | 承認待ちノード | `@draflow/core` |
+| `@draflow/host-command` | ホストへの業務操作の依頼 | `@draflow/core` |
+| `@draflow/automation` | 自動化の定義・検証・試行 | `@draflow/host-command`, `@draflow/rules` |
+| `@draflow/automation-editor` | 自動化ルールの編集 | `@draflow/automation`, `@draflow/rule-designer` |
 
 すべて ESM のみで、TypeScript の型定義を同梱している。UI なしで実行するだけなら `core` と `nodes`（必要なら `runtime` と `storage`）で足り、`element` は不要。
 
-`pnpm pack:packages` は tarball を作るたびに次のことを確かめる。CI でも `pnpm package:check` として同じ確認をしている。
+`pnpm pack:packages` は tarball を作るたびに次のことを確かめる。CI の `pnpm release:prepare` も同じ検査を実行する。
 
 - 公開エントリが tarball に含まれている。
 - 外部パッケージに依存していない。
@@ -87,7 +98,7 @@ npm install /path/to/Draflow/packages-dist/draflow-*.tgz
 - この文書の Custom Element と関数 API の例が、インストールしたパッケージだけで型チェックとバンドルを通る。
 - UI なしの Manual → Set → If が Node で動く。
 - 従来のパッケージ（`core`・`nodes`・`element`・`runtime`・`storage`）だけを入れたプロジェクトで、型チェックと UI なしの実行が通り、上の2つの例が同じバイト列にバンドルされる。
-- 上の2つの例のバンドルに、拡張のパッケージ（`rules`・`rule-node`・`rule-designer`・`human-task`・`host-command`）が入っていない。全部を入れたプロジェクトでも、バンドルの metafile で確かめる。
+- 上の2つの例のバンドルに拡張7パッケージが入っていない。全部を入れたプロジェクトでも、バンドルの metafile で確かめる。
 - `core`・`nodes`・`runtime`・`storage`・`human-task` は、DOM も Node 専用の部品も使わない。ブラウザ向けにバンドルし、ECMAScript の組み込みと Web の標準のグローバルだけを残した環境で、公開したワークフローを動かす。
 
 このリポジトリ内のホストは、`workspace:*` で依存に追加し、ルートで `pnpm build` してから使う。デモのホスト実装は [main.ts](../apps/demo/main.ts) にある。

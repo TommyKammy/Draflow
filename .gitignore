@@ -63,6 +63,7 @@ desktop.ini
 tmp/
 
 # Package and profiling artifacts
+/release-dist/
 *.tgz
 *.cpuprofile
 *.heapsnapshot
