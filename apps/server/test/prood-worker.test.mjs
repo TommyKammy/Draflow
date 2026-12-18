@@ -10,6 +10,8 @@
 // DRAFLOW_TEST_POSTGRES when set. Synthetic data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createProodWorker } from '../src/prood-worker.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -101,7 +103,7 @@ async function proodDatabase(t, dir) {
   return { db, env: { ...env, PROOD_DB_DRIVER: 'sqlite', PROOD_SQLITE_PATH: path } };
 }
 
-test('the Prood worker runs a due-date change and an agent\'s change set on Prood\'s adapters, each in its own workflow', { skip }, async (t) => {
+async function scenario(t) {
   const { createDraflowHostAdapter, createSystemIdGenerator, createWorkUseCases, createWorkflowApprovalUseCases } = application;
   const dir = mkdtempSync(join(tmpdir(), 'draflow-prood-worker-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -176,10 +178,28 @@ test('the Prood worker runs a due-date change and an agent\'s change set on Proo
   publisher.host.activate(CHANGE_SET_WORKFLOW_ID, publisher.host.publish(sets));
   await publisher.close();
 
+  const decisionAudit = {
+    workflowIds: [WORKFLOW_ID, CHANGE_SET_WORKFLOW_ID], buildId: 'prood-e2e', retentionMs: 120_000,
+    maxBytes: 4 * 1024 * 1024, archivePath: join(dir, 'private.sqlite'),
+  };
+  const options = {
+    application, deps, organization: workspace, ledgerPath, routes, decisionAudit,
+    ...(shared && { shared: { connectionString: shared, pollMs: 50 } }),
+  };
+  return { options, env, work, approvals, unwrap, workspace, admin, requester, approver, as, task, targets, remote };
+}
+
+test('the Prood worker runs a due-date change and an agent\'s change set on Prood\'s adapters, each in its own workflow', { skip }, async (t) => {
+  const { options, env, work, approvals, unwrap, workspace, admin, requester, approver, as, task, targets, remote } = await scenario(t);
+  const { ledgerPath, routes, decisionAudit } = options;
+  const shared = options.shared?.connectionString;
   // The worker process, as deployed.
   let output = '';
   const worker = spawn(process.execPath, [WORKER, checkout, workspace, ledgerPath], {
-    env: { ...env, DRAFLOW_WORKFLOW_ROUTES: JSON.stringify(routes), ...(shared && { DRAFLOW_POSTGRES_URL: shared }) },
+    env: {
+      ...env, DRAFLOW_WORKFLOW_ROUTES: JSON.stringify(routes), DRAFLOW_DECISION_AUDIT: JSON.stringify(decisionAudit),
+      ...(shared && { DRAFLOW_POSTGRES_URL: shared }),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   for (const stream of [worker.stdout, worker.stderr]) stream.on('data', (chunk) => (output += chunk));
@@ -267,4 +287,166 @@ test('the Prood worker runs a due-date change and an agent\'s change set on Proo
   // A stop request ends the process cleanly.
   worker.kill('SIGTERM');
   assert.deepEqual(await exited, { code: 0, signal: null }, log());
+  // The CLI actually wrote the selected records, including both pinned rules.
+  const db = new DatabaseSync(decisionAudit.archivePath, { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT document FROM decisions WHERE json_type(document, '$.result') = 'object'").all();
+    const docs = rows.map(row => JSON.parse(row.document));
+    assert.deepEqual(docs.map(doc => doc.workflowId).sort(), [WORKFLOW_ID, CHANGE_SET_WORKFLOW_ID].sort());
+    assert.ok(docs.every(doc => doc.environment.buildId === decisionAudit.buildId && doc.rules.length === 1));
+  } finally { db.close(); }
 });
+
+test('Prood authorizes replay across worker restart and shared archive connections without dispatch', { skip }, async t => {
+  const { options, work, approvals, unwrap, workspace, admin, requester, approver, as, task, remote } = await scenario(t);
+  if (typeof approvals.verifyDraflowDecision !== 'function') return t.skip('Prood predates decision verification');
+  const calls = [];
+  const monitored = {
+    ...application,
+    createDraflowHostAdapter(...args) {
+      const adapter = application.createDraflowHostAdapter(...args);
+      for (const [port, name] of [[adapter, 'resolveRule'], [adapter.approvals, 'create'], [adapter.commands, 'execute']]) {
+        const operation = port[name].bind(port);
+        port[name] = (...input) => { calls.push(name); return operation(...input); };
+      }
+      return adapter;
+    },
+  };
+  const open = (overrides = {}) => createProodWorker({ ...options, application: monitored, ...overrides });
+  const log = () => calls.join(', ');
+  let runtime = await open();
+  let peer;
+  try {
+    const agent = { userId: requester, actorType: 'agent', channel: 'mcp', clientId: 'release-agent' };
+    const { request } = unwrap(await approvals.requestAgentTaskChangeSet(agent, {
+      workspaceId: workspace, agentId: agent.clientId,
+      changes: [{ taskRef: task.id, dueOn: '2027-02-14' }], idempotencyKey: 'agent-change',
+    }));
+    const started = await runtime.worker.deliverNext();
+    assert.equal(started.status, 'started');
+    assert.equal(started.confirmed, true);
+    const { runId } = started;
+    const pending = await eventually(async () =>
+      unwrap(await approvals.listPendingApprovalRequests(as(approver), workspace)).items
+        .find(item => item.operationId === request.operationId), log);
+    await eventually(() => runtime.host.approvalBinding(runId)?.createState === 'confirmed', log);
+
+    // Hand off a suspended run. A second PostgreSQL worker stays up while the first exits.
+    if (options.shared) peer = await open();
+    await runtime.close();
+    runtime = peer ?? await open();
+    peer = undefined;
+    const answer = unwrap(await approvals.answerPendingApprovalRequest(as(approver), workspace,
+      pending.requestId, { answer: 'approve', requestKey: 'worker-handoff' }));
+    assert.equal(answer.status, 'accepted');
+    assert.equal((await runtime.worker.deliverNext()).status, 'decision');
+    await eventually(() => runtime.host.receipt(runId).state === 'finished', log);
+    assert.equal(runtime.host.receipt(runId).outcome, 'success');
+    const applied = unwrap(await work.getTask(as(admin), task.id)).task;
+    assert.equal(applied.dueOn, '2027-02-14');
+    assert.deepEqual(calls, ['resolveRule', 'create', 'execute']);
+    assert.equal(remote.sent.length, 1);
+    const verify = (actor = as(admin), revision) => runtime.verifyDraflowDecision(actor, runId, revision);
+    const denied = { status: 'unavailable', reason: 'missing' };
+    assert.deepEqual(await verify(as(requester)), denied);
+    assert.deepEqual(await verify({ ...agent, userId: admin }), denied);
+    assert.deepEqual(await verify(), { status: 'matched', revision: 1, comparedRevision: 1, differences: [] });
+    assert.equal((await verify(as(admin), 1)).status, 'matched');
+    if (options.shared) {
+      peer = await open();
+      assert.equal((await peer.verifyDraflowDecision(as(admin), runId)).status, 'matched');
+      await peer.close();
+      peer = undefined;
+    }
+    await runtime.close();
+    // The embedding's current authorization evaluator must reach Prood even for
+    // a previously authorized administrator and an unchanged archived run.
+    let deniedResource = 'audit_log';
+    const authzEvaluator = {
+      getMode: () => 'dual',
+      evaluate: ({ resourceType }) => ({
+        allowed: resourceType !== deniedResource, deniedByDualEnforcement: resourceType === deniedResource,
+      }),
+    };
+    runtime = await open({ deps: { ...options.deps, authzEvaluator } });
+    assert.deepEqual(await verify(), denied);
+    deniedResource = 'task';
+    assert.deepEqual(await verify(), denied);
+    await runtime.close();
+    runtime = await open({ decisionAudit: { ...options.decisionAudit, buildId: 'another-build' } });
+    assert.deepEqual(await verify(), { status: 'unavailable', reason: 'environment' });
+    await runtime.close();
+    runtime = await open();
+    const { digest, evidence } = runtime.host.decisionEvidence(runId);
+    const clock = t.mock.method(Date, 'now', () => evidence.expiresAt);
+    try { assert.deepEqual(await verify(), { status: 'unavailable', reason: 'expired' }); }
+    finally { clock.mock.restore(); }
+    const archive = new DatabaseSync(options.decisionAudit.archivePath);
+    try { assert.equal(archive.prepare('DELETE FROM decisions WHERE digest=?').run(digest).changes, 1); }
+    finally { archive.close(); }
+    assert.deepEqual(await verify(), denied);
+    assert.deepEqual(calls, ['resolveRule', 'create', 'execute']);
+    assert.equal(remote.sent.length, 1);
+    assert.deepEqual(unwrap(await work.getTask(as(admin), task.id)).task, applied);
+  } finally {
+    await peer?.close();
+    await runtime.close();
+  }
+});
+
+for (const workflows of [false, true]) {
+  for (const legacy of [false, true]) {
+    const mode = workflows ? 'WorkflowWorker' : 'NodeHost';
+    test(mode + (legacy ? ' retains the old Prood probe' : ' keeps a missing receipt in review after cancellation'), async t => {
+      const dir = mkdtempSync(join(tmpdir(), 'prood-receipt-'));
+      const organization = randomUUID();
+      const identity = { organization, event: 'event', project: 'project', rule: 'rule', revision: 2 };
+      const writes = [], probes = [];
+      let receipt = 'review';
+      const work = {
+        async executeAutomation(org, event, rule, run, project, revision, probe) {
+          const request = { organization: org, event, rule, run, project, revision };
+          if (probe) {
+            assert.ok(legacy);
+            probes.push(request);
+            return { status: 'applied' };
+          }
+          writes.push(request);
+          throw Error('lost response');
+        },
+        ...(!legacy && {
+          lookupBusinessReceipt: async request => {
+            probes.push(request);
+            return { status: receipt };
+          },
+        }),
+      };
+      const runtime = await createProodWorker({
+        application: {
+          createWorkUseCases: () => work,
+          createDraflowHostAdapter: () => ({ delivery: {}, commands: {}, approvals: {} }),
+        },
+        organization, ledgerPath: join(dir, 'ledger'),
+        ...(workflows && { routes: { operation: { workflowId: 'flow', triggerNodeId: 'event' } } }),
+        ...(process.env.DRAFLOW_TEST_POSTGRES && { shared: { connectionString: process.env.DRAFLOW_TEST_POSTGRES, pollMs: 50 } }),
+      });
+      t.after(async () => { await runtime.close(); rmSync(dir, { recursive: true, force: true }); });
+      const { host } = runtime;
+      assert.equal(Boolean(runtime.worker), workflows);
+      const run = host.acceptBusiness({ ...identity, proposal: { definition: { apply: true } } });
+      const expected = { ...identity, run };
+      const status = () => host.receipt(run);
+      await eventually(() => legacy ? status().outcome === 'success' : status().state === 'review', () => status().state);
+      assert.deepEqual(probes, [expected]);
+      if (!legacy) {
+        assert.ok(host.cancel(run));
+        await eventually(() => probes.length >= 2 && status().state === 'review', () => status().state);
+        receipt = 'applied';
+        assert.equal(host.reconcile(run, run, 'applied'), true);
+        await eventually(() => status().outcome === 'success', () => status().state);
+        assert.deepEqual(probes, [expected, expected, expected]);
+      }
+      assert.deepEqual(writes, [expected, expected, expected]);
+    });
+  }
+}

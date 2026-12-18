@@ -162,7 +162,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: TommyKammy/Prood
-          ref: 4279180c218ae2258f045e18081d266d4371d4c0
+          ref: d8955ed991ddaf9c33eae01c362b5582a046269c # Prood PR #109
           path: .prood
           persist-credentials: false
       - uses: pnpm/action-setup@v4
@@ -183,6 +183,15 @@ jobs:
         run: |
           PROOD_TEST_DB=sqlite pnpm exec vitest run --project db-contracts tests/contracts/p1-01-draflow-conformance.test.ts
           PROOD_TEST_DB=postgres pnpm exec vitest run --project db-contracts tests/contracts/p1-01-draflow-conformance.test.ts
+      - name: Prood publication and decision replay against the built Draflow checkout
+        working-directory: .prood
+        env:
+          DRAFLOW_CHECKOUT: ${{ github.workspace }}
+          DATABASE_URL: postgres://postgres:local-ci-only@localhost:5432/postgres
+          DRAFLOW_TEST_POSTGRES: postgres://postgres:local-ci-only@localhost:5432/postgres
+        run: |
+          PROOD_TEST_DB=sqlite pnpm run test:draflow
+          PROOD_TEST_DB=postgres pnpm run test:draflow
       - name: Exercise both ledgers and the authenticated rule preview
         env:
           PROOD_EFFECTS_CHECKOUT: ${{ github.workspace }}/.prood

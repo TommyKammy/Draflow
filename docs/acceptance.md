@@ -14,7 +14,7 @@
 - 「一部」は残りの Issue（`C1-` で始まる）を、「対象外」は見直す条件を書いている。
 - 下の集計が表と合う。
 
-ホスト担当のケースは Draflow のテスト用ホスト（CI の `test`）と、Prood の実際のアプリケーション層で検証する。Draflow の `prood-integration` は Prood の固定コミット `4279180` に取り込まれたキット 0.6.0 の全 84 ケースを SQLite と PostgreSQL で実行する。Prood 自身の CI でも同じ契約試験を実行する。
+ホスト担当のケースは Draflow のテスト用ホスト（CI の `test`）と、Prood の実際のアプリケーション層で検証する。Draflow の `prood-integration` は Prood の固定コミット `d8955ed` に取り込まれたキット 0.6.0 の全 84 ケースを SQLite と PostgreSQL で実行する。Prood 自身の CI でも同じ契約試験を実行する。
 
 **集計：** 確認済み 44・一部 2・対象外 1（計 47）。
 

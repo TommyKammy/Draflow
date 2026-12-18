@@ -803,12 +803,121 @@ process then stops on SIGTERM. Prood is on SQLite, or on PostgreSQL at `DATABASE
 `PROOD_TEST_DB=postgres`; `DRAFLOW_TEST_POSTGRES` puts the ledger in PostgreSQL. It is
 skipped while Prood exports no `createDraflowHostAdapter`.
 
-For PostgreSQL, set `DATABASE_URL` for Prood and `DRAFLOW_POSTGRES_URL` for Draflow (the final path argument may be `:memory:` in shared mode). Run one logical binding per Prood workspace. The bridge claims only business proposals. Normal workers without a Prood callback leave proposals queued for a capable worker. Use separate SQLite files for the bridge and ordinary workers, or share the PostgreSQL ledger. Supervise this process as other Node workers. SQLite mode needs one Draflow writer per file. PostgreSQL supports replicas. Upgrade all Draflow processes per organization for schema v5 before enabling live rules. Offline cutover migrates permanent receipts, attempt counts and immutable publication bindings.
+For PostgreSQL, set `DATABASE_URL` for Prood and `DRAFLOW_POSTGRES_URL` for Draflow (the final path argument may be `:memory:` in shared mode). Run one logical binding per Prood workspace. Without workflow routes the bridge claims only business proposals. Normal workers without a Prood callback leave proposals queued for a capable worker. Use separate SQLite files for the bridge and ordinary workers, or share the PostgreSQL ledger. Supervise this process as other Node workers. SQLite mode needs one Draflow writer per file. PostgreSQL supports replicas. Follow [Upgrading the ledger](#upgrading-the-ledger) for all Draflow processes in the organization. Offline cutover migrates permanent receipts, attempt counts and immutable publication bindings.
 
 The authenticated Prood page at `/automation/review` previews a rule document and requests explicit delegation. Project managers use the same validation via `POST /api/v1/projects/:projectId/automation/:rule` with `op: preview|publish|stop`, the current revision (zero to create), and their own user ID as `delegate` when publishing. A manual start uses `op: start` and a task ID. Earlier events are not backfilled on publication. Rule edits keep already selected revisions; stopping a rule or changing its delegate invalidates earlier delegations. A later edit to the task conservatively skips a stale proposal.
 
 The cross-checkout test is opt-in: set `PROOD_CHECKOUT` to the built Prood checkout and run `node --test apps/server/test/prood-business.test.mjs`. Set `DRAFLOW_TEST_POSTGRES` to a disposable PostgreSQL database to repeat using both PostgreSQL adapters. The Playwright test `apps/demo/test/prood-rule.spec.mjs` takes the same checkout path.
 
+
+### Prood decision verification
+
+The worker uses `work.lookupBusinessReceipt(request)` when the Prood application
+offers it. The same callback serves business-only deployments and deployments with
+workflow routes. A missing record reported as `review` stays uncertain, even after
+cancellation. Only older applications without that method use the original
+`executeAutomation(..., true, canStart)` probe. An error in the dedicated lookup
+never falls back to another write.
+
+Keep Prood's strict validation for new project rules and AI drafts. An approval
+workflow can branch on a decision or command result. For those graphs, use
+[decision audit](#decision-audit) with recorded answers. Existing publications
+keep their own settings.
+
+With `DRAFLOW_WORKFLOW_ROUTES` configured, opt in by setting
+`DRAFLOW_DECISION_AUDIT` to a JSON object. For example, replace the workflow
+IDs and build ID with the actual publication IDs and immutable deployment build.
+
+```json
+{
+  "workflowIds": ["due-change", "agent-change"],
+  "buildId": "release-2026-12-18.1",
+  "retentionMs": 2592000000,
+  "maxBytes": 4194304,
+  "archivePath": "/private/draflow/workspace-decisions.sqlite"
+}
+```
+
+Use a separate protected file per workspace, outside the web root and distinct from
+both databases. Provision the directory and manage encryption and backups. The byte
+budget includes intermediate snapshots. The worker prunes expired rows on startup and
+hourly. The default is no recording. Every replica must see the same objects and use
+the same policy, including across restarts. PostgreSQL shares the execution ledger
+only. Workers on one machine can open the same local SQLite archive. For multiple
+machines, embed the worker with a shared `DecisionArchive` implementation supplied as
+`decisionAudit.archive` in place of `archivePath`. The embedding application manages
+that store's lifetime and expiry.
+
+The CLI exposes no verification listener. A trusted application embedding the worker
+can import the same factory from `apps/server/src/prood-worker.mjs`. Pass the built
+Prood application module, its usual dependencies including the authorization evaluator,
+and the authenticated actor. Reuse the running instance.
+
+```js
+import { createProodWorker } from './src/prood-worker.mjs';
+
+const runtime = await createProodWorker({
+  application, deps, organization: workspaceId, ledgerPath, routes, decisionAudit,
+  // For a shared ledger, also pass shared: { connectionString }.
+});
+const stop = new AbortController();
+const running = runtime.worker.run(stop.signal);
+
+// Call from a trusted handler after authentication. Only return the comparison.
+function verify(actor, runId, revision) {
+  return runtime.verifyDraflowDecision(actor, runId, revision);
+}
+
+// Register this with the application's shutdown handler.
+async function shutdown() {
+  stop.abort();
+  try { await running; } finally { await runtime.close(); }
+}
+```
+
+Create the runtime once at startup and close it at shutdown. The embedding application
+also drives `application.deliverNext(deps, workspaceId, d => runtime.host.acceptBusiness(d))`
+if it consumes project automation deliveries. The CLI drives both loops itself.
+Verification delegates to Prood's `verifyDraflowDecision` with the configured workspace
+and existing `worker.host`. Prood checks current administrator, audit and task access
+and the confirmed delivery. A missing verifier cannot grant access. No raw evidence
+is returned. The comparison does not create approvals, execute business commands,
+resolve live rules or send HTTP. Prood owns all business writes and the authoritative
+audit trail.
+
+CI builds both repositories, sets `DRAFLOW_CHECKOUT` to the Draflow root, and runs
+`pnpm run test:draflow` in Prood with `PROOD_TEST_DB=sqlite` and `PROOD_TEST_DB=postgres`.
+Use disposable databases for `DATABASE_URL` and `DRAFLOW_TEST_POSTGRES`. The worker
+tests also cover handoff during approval, concurrent PostgreSQL workers reading the
+same archive, access denial, expiry, missing evidence and a changed build.
+
+### Forward HTTP delivery contract
+
+Prood's optional HTTP dispatcher defaults to `POST /api/v1/prood/deliveries`.
+**Draflow does not serve this route.** The two-checkout worker above calls
+`host.acceptBusiness(delivery)` directly. The Operator API handles management and
+publication, and its URL alone cannot receive business deliveries.
+
+To use Prood's forward HTTP mode, deploy a separate trusted receiver adapter.
+Configure `PROOD_DRAFLOW_URL`, `PROOD_DRAFLOW_SERVICE_TOKEN` and optionally
+`PROOD_DRAFLOW_DELIVERY_PATH` on the Prood worker. The adapter must:
+
+1. Authenticate the scoped bearer token, authorize the workspace and project, and
+   validate the JSON `Delivery` containing `organization`, `project`, `event`, `rule`,
+   `revision` and `proposal`. Bind the receiver to the correct workspace ledger.
+2. Pass the delivery to `host.acceptBusiness`. Only after the ledger commit, return
+   a success response such as HTTP 202 with `{"runId":"<durable run ID>"}`. This
+   acknowledges durable intake. The final business outcome is determined later by
+   Prood. Never invent a new request ID or return an empty acknowledgement.
+3. For the same organization, project, event and rule, return the original ID for an
+   identical revision and proposal, including after a restart or lost reply. Reject a
+   changed revision or proposal as a conflict (409). Report temporary capacity failure
+   with 429 or 503. Prood retries transport failures, timeouts, missing receipt IDs and
+   retryable responses. Use an explicit error status for rejected deliveries.
+
+`test/prood-business.test.mjs` exercises Prood's real dispatcher with an injected
+test adapter. It verifies the default path, a missing receipt, and recovery of the
+same durable ID after a lost response and a host restart.
 
 ### Applying and reviewing Prood rules
 
