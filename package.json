@@ -1,5 +1,6 @@
 {
   "name": "draflow",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -21,7 +22,8 @@
     "package:check": "node scripts/package-check.mjs",
     "automation:check": "pnpm build && node scripts/automation-check.mjs",
     "acceptance:check": "node scripts/acceptance-check.mjs",
-    "pack:packages": "node scripts/package-check.mjs --out packages-dist"
+    "pack:packages": "node scripts/package-check.mjs --out packages-dist",
+    "release:prepare": "pnpm build && node scripts/package-check.mjs --release"
   },
   "devDependencies": {
     "typescript": "7.0.2",

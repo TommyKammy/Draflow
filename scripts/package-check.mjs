@@ -4,6 +4,7 @@
  *   pnpm build
  *   pnpm package:check                      # pack, verify, install into an empty host
  *   pnpm package:check --out packages-dist  # also keep the tarballs for another host
+ *   pnpm release:prepare                   # build and stage only public packages with SHA256SUMS
  *
  * 1. `pnpm pack` each package (workspace:* becomes the real version).
  * 2. Verify each tarball: every export target exists, no build cache is shipped,
@@ -64,6 +65,30 @@ const webGlobals = [
 
 const outIndex = process.argv.indexOf('--out');
 const out = outIndex === -1 ? undefined : resolve(process.argv[outIndex + 1] ?? 'packages-dist');
+const release = process.argv.includes('--release');
+if (release && out) throw new Error('--release and --out are mutually exclusive');
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+if (release && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Expected a numeric release version in package.json');
+
+// Stage the exact bytes installed by the host checks. The private test kit stays separate.
+function stageRelease(tarballs, files) {
+  const parent = join(root, 'release-dist');
+  const destination = join(parent, `v${version}`);
+  mkdirSync(parent, { recursive: true });
+  mkdirSync(destination); // Never merge with or overwrite a previous candidate.
+  try {
+    const sums = files.map((file) => {
+      const bytes = readFileSync(join(tarballs, file));
+      writeFileSync(join(destination, file), bytes);
+      return `${createHash('sha256').update(bytes).digest('hex')}  ${file}\n`;
+    });
+    writeFileSync(join(destination, 'SHA256SUMS'), sums.join(''));
+    console.log(`Staged ${files.length} packages and SHA256SUMS in ${destination}`);
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
+}
 const work = mkdtempSync(join(tmpdir(), 'draflow-packages-'));
 const problems = [];
 const run = (command, args, cwd) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -171,12 +196,24 @@ try {
     run('pnpm', ['pack', '--pack-destination', tarballs], join(root, 'packages', name));
   }
   const files = readdirSync(tarballs).filter((file) => file.endsWith('.tgz')).sort();
+  if (release) {
+    const missing = packages.filter((name) => !files.includes(`draflow-${name}-${version}.tgz`));
+    if (files.length !== packages.length || missing.length) {
+      throw new Error(`Expected ${packages.length} public v${version} tarballs, found ${files.length}. Missing: ${missing.join(', ')}`);
+    }
+  }
 
   for (const file of files) {
     const tarball = join(tarballs, file);
     const entries = new Set(run('tar', ['-tzf', tarball]).split('\n').filter(Boolean).map((entry) => entry.replace(/^package\//, '')));
     const manifest = JSON.parse(run('tar', ['-xzOf', tarball, 'package/package.json']));
     const where = `${manifest.name} (${file})`;
+    if (release) {
+      if (manifest.private || manifest.version !== version || manifest.name !== '@draflow/' + packageOf(file)) {
+        problems.push(`${where}: expected a public v${version} package matching the filename`);
+      }
+      if (manifest.license !== 'MIT' || !entries.has('LICENSE')) problems.push(`${where}: missing MIT license`);
+    }
     const targets = [manifest.types, ...Object.values(manifest.exports ?? {}).flatMap((entry) =>
       typeof entry === 'string' ? [entry] : Object.values(entry))].filter(Boolean);
     for (const target of targets) {
@@ -725,15 +762,16 @@ console.log('kit: @draflow/host-conformance runs alone in Node; ' + results.leng
   console.log(run('node', ['kit.mjs'], kitHost).trim());
   const kitDigest = createHash('sha256').update(readFileSync(kitPath)).digest('hex');
 
-  if (out) {
-    mkdirSync(out, { recursive: true });
-    for (const file of files) cpSync(join(tarballs, file), join(out, file));
-    cpSync(kitPath, join(out, kitTarball));
-  }
   if (problems.length) {
     console.error(problems.map((problem) => '✗ ' + problem).join('\n'));
     process.exitCode = 1;
   } else {
+    if (release) stageRelease(tarballs, files);
+    if (out) {
+      mkdirSync(out, { recursive: true });
+      for (const file of files) cpSync(join(tarballs, file), join(out, file));
+      cpSync(kitPath, join(out, kitTarball));
+    }
     console.log(`✓ ${files.length} packages install into an empty host; guide snippets build from them (${sizes.join(', ')})`);
     if (out) console.log(`Tarballs: ${relative(process.cwd(), out) || '.'}/ — install with: npm install ${files.map((f) => relative(process.cwd(), join(out, f))).join(' ')}`);
     console.log(`✓ ${kitTarball} has no runtime dependency and passes its own cases alone (sha256 ${kitDigest}${out ? '' : ', not kept: use --out'})`);

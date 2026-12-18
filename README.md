@@ -1,21 +1,34 @@
 # Draflow
 
-**Lightweight, fast, zero-dependency workflow automation — embeddable anywhere.**
+**Embeddable workflow automation with deterministic decisions and an interactive editor.**
+
+**v0.1.0 · Developer Preview** · [Release notes](CHANGELOG.md) ·
+[Installation, checksums and compatibility](docs/release.md)
 
 Draflow is a from-scratch workflow editor and runtime inspired by n8n's interaction
 model: a canvas of nodes, step-by-step execution, side-by-side input/output data,
 drag-to-map expressions, pinning, partial runs, and execution logs.
 
-The goal is not to reimplement n8n's 1,000 integrations. The goal is to port the
-**core loop** — run, inspect, wire, re-run — in a package small enough to embed in
-any web app.
+An application can use Draflow to evaluate a proposed change from a person or
+an AI agent. For example, freeze a proposed due date and the business time as
+input, evaluate a pinned rule, and ask the host to apply the change. The host
+checks current permissions and task state and commits the update and receipt
+together. The editor and headless packages have no third-party runtime dependencies.
+
+- For decisions over fixed inputs, enforce
+  [strict validation](docs/embedding.md#公開前に判断材料を検査する) when publishing.
+  External responses cannot feed later steps in this mode.
+- For flows that branch on approvals or other external replies, the Node host
+  can [record and re-evaluate decisions](apps/server/README.md#decision-audit)
+  using the original replies. Recording is opt-in. Re-evaluation sends no requests.
 
 The browser demo includes a persistent blank canvas, a Manual → Set example,
 a priority routing example and an HTTP example with a host-supplied mock. Follow the
 [embedding guide](docs/embedding.md) to build Manual → Set → If and embed
-the editor using either the custom element or the vanilla API. Draflow is not on
-npm yet: `pnpm build && pnpm pack:packages` writes installable tarballs to
-`packages-dist/` for hosts outside this repository.
+the editor using either the custom element or the vanilla API. This preview targets
+GitHub Releases. From a checkout with dependencies installed, `pnpm release:prepare`
+builds and tests the 12 public packages and writes tarballs and `SHA256SUMS` to
+`release-dist/v0.1.0/`. It does not publish to npm or GitHub.
 
 ## Quick start
 
@@ -163,6 +176,7 @@ use `$("Split lines").itemMatching(index)` with its zero-based output index.
 | [ADR 0001: Rules package](docs/adr/0001-rules-package.md) | Why Rules is a standalone package, and the `strict/1` semantics |
 | [ADR 0002: Rule Evaluate node](docs/adr/0002-rule-node.md) | Why the workflow node is its own opt-in package, and the two core extensions it needs |
 | [ADR 0003: Approval binding](docs/adr/0003-approval-binding.md) | How a workflow waits on a host-owned approval without ever deciding it |
+| [ADR 0007 — Automation trial](docs/adr/0007-automation-trial.md) | Test draft automation with sample events, simulated replies and a virtual clock |
 | [ADR 0008 — Decision audit](docs/adr/0008-decision-audit.md) | How hosts archive decision inputs and compare a past run without sending requests |
 
 ## Direction
