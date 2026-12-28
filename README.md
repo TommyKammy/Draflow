@@ -3,7 +3,7 @@
 **Embeddable workflow automation with deterministic decisions and an interactive editor.**
 
 **v0.1.0 · Developer Preview** · [Release notes](CHANGELOG.md) ·
-[Installation, checksums and compatibility](docs/release.md)
+[Offline installation, checksums and compatibility](docs/release.md)
 
 Draflow is a from-scratch workflow editor and runtime inspired by n8n's interaction
 model: a canvas of nodes, step-by-step execution, side-by-side input/output data,
@@ -22,15 +22,101 @@ together. The editor and headless packages have no third-party runtime dependenc
   can [record and re-evaluate decisions](apps/server/README.md#decision-audit)
   using the original replies. Recording is opt-in. Re-evaluation sends no requests.
 
-The browser demo includes a persistent blank canvas, a Manual → Set example,
-a priority routing example and an HTTP example with a host-supplied mock. Follow the
-[embedding guide](docs/embedding.md) to build Manual → Set → If and embed
-the editor using either the custom element or the vanilla API. This preview targets
-GitHub Releases. From a checkout with dependencies installed, `pnpm release:prepare`
-builds and tests the 12 public packages and writes tarballs and `SHA256SUMS` to
-`release-dist/v0.1.0/`. It does not publish to npm or GitHub.
+## Install from npm
 
-## Quick start
+Use Node.js 22.13.0 or later. In an empty directory, install the workflow
+engine and standard nodes from [npm](https://www.npmjs.com/org/draflow).
+
+```sh
+npm init -y
+npm install @draflow/core@0.1.0 @draflow/nodes@0.1.0
+```
+
+### Run a workflow in Node.js
+
+Save this as `workflow.mjs`. The Manual trigger starts the workflow and the
+Set node adds a message to the output.
+
+```js
+import { createConnection, createNode, createWorkflow } from '@draflow/core';
+
+const manual = createNode({
+  id: 'manual', name: 'Manual', type: 'draflow.manualTrigger',
+  position: { x: 0, y: 0 },
+});
+const set = createNode({
+  id: 'set', name: 'Set', type: 'draflow.set',
+  position: { x: 220, y: 0 },
+  parameters: {
+    mode: 'manual',
+    assignments: [{ name: 'message', value: 'Hello Draflow' }],
+  },
+});
+
+export const workflow = createWorkflow({
+  name: 'Hello Draflow',
+  nodes: [manual, set],
+  connections: [
+    createConnection(
+      { node: manual.id, port: 'main', index: 0 },
+      { node: set.id, port: 'main', index: 0 },
+    ),
+  ],
+});
+```
+
+Save this as `run.mjs` in the same directory.
+
+```js
+import { ExecutionEngine, NodeRegistry } from '@draflow/core';
+import { standardNodes } from '@draflow/nodes';
+import { workflow } from './workflow.mjs';
+
+const registry = new NodeRegistry().registerAll(standardNodes);
+const engine = new ExecutionEngine({ registry });
+const result = await engine.run(workflow).done;
+if (result.status === 'error') throw result.error;
+console.log(JSON.stringify(result.runData.set[0].output.main[0][0].json));
+```
+
+Run `node run.mjs`. It prints `{"message":"Hello Draflow"}`.
+
+### Open the same workflow in a browser
+
+Keep `workflow.mjs` and add the editor. This example uses Vite to resolve the
+npm imports.
+
+```sh
+npm install @draflow/element@0.1.0
+npm install --save-dev vite
+```
+
+Save this as `index.html` next to `workflow.mjs`.
+
+```html
+<!doctype html>
+<title>Draflow example</title>
+<draflow-editor locale="en"></draflow-editor>
+<script type="module">
+  import '@draflow/element/define';
+  import { standardNodes } from '@draflow/nodes';
+  import { workflow } from './workflow.mjs';
+
+  const editor = document.querySelector('draflow-editor');
+  editor.nodeTypes = standardNodes;
+  editor.workflow = workflow;
+</script>
+```
+
+Run `npx vite`, open the local URL and select **Run workflow**. Inspect the
+Set node's output for the same message. See the [embedding guide](docs/embedding.md)
+to save drafts, add branches or use the vanilla API.
+
+## Run the demo from source
+
+The demo includes a persistent blank canvas, Manual → Set, priority routing
+and an HTTP example with a mock response. Run these commands from the
+repository root with pnpm installed.
 
 ```bash
 pnpm install
